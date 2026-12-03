@@ -106,6 +106,8 @@ single_version_override(
     patches = [
         "//patches:ftxui-conpty-input.patch",
         "//patches:ftxui-diff-render.patch",
+        "//patches:ftxui-inline-cell-access.patch",
+        "//patches:ftxui-stencil-clip.patch",
     ],
     patch_strip = 1,
 )

@@ -9,25 +9,30 @@ diff --git a/src/ftxui/component/app.cpp b/src/ftxui/component/app.cpp
  #include <ftxui/component/app.hpp>
  #include <ftxui/component/task.hpp>  // for Task, Closure, AnimationTask
  #include <ftxui/screen/screen.hpp>  // for Cell, Screen::Cursor, Screen, Screen::Cursor::Hidden
-@@ -118,6 +119,17 @@
+@@ -118,6 +119,22 @@
  
    bool frame_valid_ = false;
  
 +  // Incremental output (see Screen::DiffToString). `emitted_cells_` mirrors what
 +  // the terminal currently shows; it is only trusted while `emitted_valid_`.
-+  // A full repaint is still forced every kFullRepaintInterval frames: it is not
-+  // needed for the cell contents (incremental frames clear the screen before
-+  // rendering, so they match the classic path exactly), but it re-syncs anything
-+  // that lives outside the cell grid -- scroll position, the pen, the cursor.
++  //
++  // A full repaint is still forced periodically, as a safety net rather than
++  // because anything in this file needs it: incremental frames clear the screen
++  // before rendering, so they produce the same cells as the classic path. What
++  // it covers is state outside the cell grid -- a terminal that something else
++  // wrote to, a resize event we never saw, a pen left behind by an external
++  // writer. It is on a clock, not a frame count: the frame rate is chosen by the
++  // application (and changes: the spinner runs at 20fps while streaming), and
++  // tying a recovery interval to it made the cost drift with that choice.
 +  std::vector<Cell> emitted_cells_;
 +  bool emitted_valid_ = false;
-+  std::uint64_t frames_since_full_repaint_ = 0;
-+  static constexpr std::uint64_t kFullRepaintInterval = 120;
++  std::chrono::steady_clock::time_point last_full_repaint_{};
++  static constexpr std::chrono::milliseconds kFullRepaintInterval{5000};
 +
    bool force_handle_ctrl_c_ = true;
    bool force_handle_ctrl_z_ = true;
  
-@@ -1006,6 +1018,25 @@
+@@ -1000,6 +1017,25 @@
    return false;
  }
  
@@ -53,19 +58,19 @@ diff --git a/src/ftxui/component/app.cpp b/src/ftxui/component/app.cpp
  void App::Internal::Draw(Component component) {
    if (frame_valid_) {
      return;
-@@ -1039,12 +1070,29 @@
+@@ -1033,12 +1069,29 @@
  
    const bool resized =
        frame_count_ == 0 || (dimx != public_->dimx_) || (dimy != public_->dimy_);
 -  TerminalSend(ResetCursorPosition());
 +
-+  // A full repaint is unconditional and restores every invariant the
-+  // incremental path relies on: the cursor starts from the corner, the terminal
-+  // is cleared where the tree no longer paints, and Screen::Clear() drops the
-+  // hyperlink table (which would otherwise grow for as long as frames skip it).
-+  const bool incremental = DiffRenderEnabled() && !resized &&
-+                           emitted_valid_ &&
-+                           frames_since_full_repaint_ < kFullRepaintInterval;
++  // A full repaint is unconditional: the cursor starts from the corner, the
++  // screen is cleared before rendering, and Screen::ToString() rewrites every
++  // cell. It is also the periodic safety net (see kFullRepaintInterval).
++  const bool incremental =
++      DiffRenderEnabled() && !resized && emitted_valid_ &&
++      std::chrono::steady_clock::now() - last_full_repaint_ <
++          kFullRepaintInterval;
 +
 +  // Consume the inverse of the previous frame's cursor move. Incremental frames
 +  // address the cursor absolutely and must not replay it, but it still has to be
@@ -87,7 +92,7 @@ diff --git a/src/ftxui/component/app.cpp b/src/ftxui/component/app.cpp
  
      // If the terminal width decrease, the terminal emulator will start wrapping
      // lines and make the display dirty. We should clear it completely.
-@@ -1079,6 +1127,17 @@
+@@ -1073,6 +1126,17 @@
                     : std::make_unique<Selection>(
                           selection_data_.start_x, selection_data_.start_y,  //
                           selection_data_.end_x, selection_data_.end_y);
@@ -105,7 +110,7 @@ diff --git a/src/ftxui/component/app.cpp b/src/ftxui/component/app.cpp
    Render(*public_, document.get(), *selection_);
  
    // Set cursor position for user using tools to insert CJK characters.
-@@ -1107,11 +1166,28 @@
+@@ -1101,11 +1165,27 @@
      }
    }
  
@@ -116,14 +121,13 @@ diff --git a/src/ftxui/component/app.cpp b/src/ftxui/component/app.cpp
 +    // it. Taken before Clear(), which blanks the cells.
 +    emitted_cells_ = public_->cells_;
 +    emitted_valid_ = true;
-+    frames_since_full_repaint_ = 0;
++    last_full_repaint_ = std::chrono::steady_clock::now();
 +  } else {
 +    public_->DiffToString(emitted_cells_, output_buffer);
 +    // The incremental path leaves the cursor where the last span ended, but the
 +    // placement below is computed relative to the bottom-right corner.
 +    output_buffer += "\x1B[" + std::to_string(public_->dimy_) + ';' +
 +                     std::to_string(public_->dimx_) + 'H';
-+    frames_since_full_repaint_++;
 +  }
 +
    TerminalSend(set_cursor_position_);
