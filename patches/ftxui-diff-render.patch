@@ -1,0 +1,344 @@
+diff --git a/src/ftxui/component/app.cpp b/src/ftxui/component/app.cpp
+--- a/src/ftxui/component/app.cpp
++++ b/src/ftxui/component/app.cpp
+@@ -8,6 +8,7 @@
+ #include <csignal>  // for signal, SIGTSTP, SIGABRT, SIGWINCH, raise, SIGFPE, SIGILL, SIGINT, SIGSEGV, SIGTERM, __sighandler_t, size_t
+ #include <cstdint>
+ #include <cstdio>  // for fileno, stdin
++#include <cstdlib>  // for getenv (EDGECLAW_DIFF_RENDER)
+ #include <ftxui/component/app.hpp>
+ #include <ftxui/component/task.hpp>  // for Task, Closure, AnimationTask
+ #include <ftxui/screen/screen.hpp>  // for Cell, Screen::Cursor, Screen, Screen::Cursor::Hidden
+@@ -118,6 +119,17 @@
+ 
+   bool frame_valid_ = false;
+ 
++  // Incremental output (see Screen::DiffToString). `emitted_cells_` mirrors what
++  // the terminal currently shows; it is only trusted while `emitted_valid_`.
++  // A full repaint is still forced every kFullRepaintInterval frames: it is not
++  // needed for the cell contents (incremental frames clear the screen before
++  // rendering, so they match the classic path exactly), but it re-syncs anything
++  // that lives outside the cell grid -- scroll position, the pen, the cursor.
++  std::vector<Cell> emitted_cells_;
++  bool emitted_valid_ = false;
++  std::uint64_t frames_since_full_repaint_ = 0;
++  static constexpr std::uint64_t kFullRepaintInterval = 120;
++
+   bool force_handle_ctrl_c_ = true;
+   bool force_handle_ctrl_z_ = true;
+ 
+@@ -1006,6 +1018,25 @@
+   return false;
+ }
+ 
++namespace {
++
++// Incremental rendering is on by default; EDGECLAW_DIFF_RENDER=0 forces the
++// classic full repaint, which is the thing to try first when a frame looks
++// wrong. Read once: the value cannot change under a running app anyway.
++bool DiffRenderEnabled() {
++  static const bool enabled = [] {
++    const char* value = std::getenv("EDGECLAW_DIFF_RENDER");
++    if (value == nullptr || value[0] == '\0') {
++      return true;
++    }
++    const char c = value[0];
++    return c != '0' && c != 'f' && c != 'F' && c != 'n' && c != 'N';
++  }();
++  return enabled;
++}
++
++}  // namespace
++
+ void App::Internal::Draw(Component component) {
+   if (frame_valid_) {
+     return;
+@@ -1039,12 +1070,29 @@
+ 
+   const bool resized =
+       frame_count_ == 0 || (dimx != public_->dimx_) || (dimy != public_->dimy_);
+-  TerminalSend(ResetCursorPosition());
++
++  // A full repaint is unconditional and restores every invariant the
++  // incremental path relies on: the cursor starts from the corner, the terminal
++  // is cleared where the tree no longer paints, and Screen::Clear() drops the
++  // hyperlink table (which would otherwise grow for as long as frames skip it).
++  const bool incremental = DiffRenderEnabled() && !resized &&
++                           emitted_valid_ &&
++                           frames_since_full_repaint_ < kFullRepaintInterval;
++
++  // Consume the inverse of the previous frame's cursor move. Incremental frames
++  // address the cursor absolutely and must not replay it, but it still has to be
++  // taken out of the buffer or a later full repaint would apply it twice.
++  const std::string reset_cursor = ResetCursorPosition();
++  if (!incremental) {
++    TerminalSend(reset_cursor);
++  }
+ 
+   if (frame_count_ != 0) {
+-    // Reset the cursor position to the lower left corner to start drawing the
+-    // new frame.
+-    public_->ResetPosition(output_buffer, resized);
++    if (!incremental) {
++      // Reset the cursor position to the lower left corner to start drawing the
++      // new frame.
++      public_->ResetPosition(output_buffer, resized);
++    }
+ 
+     // If the terminal width decrease, the terminal emulator will start wrapping
+     // lines and make the display dirty. We should clear it completely.
+@@ -1079,6 +1127,17 @@
+                    : std::make_unique<Selection>(
+                          selection_data_.start_x, selection_data_.start_y,  //
+                          selection_data_.end_x, selection_data_.end_y);
++
++  if (incremental) {
++    // Widgets do not necessarily paint every cell of their box: the input box,
++    // for one, leaves the tail of its placeholder untouched once text is typed.
++    // The classic path erases the screen after each frame, which hides that.
++    // Clearing here instead keeps the two paths identical -- every cell the tree
++    // does not paint is blank, so the diff sends a space over whatever the
++    // terminal still shows there.
++    public_->Clear();
++  }
++
+   Render(*public_, document.get(), *selection_);
+ 
+   // Set cursor position for user using tools to insert CJK characters.
+@@ -1107,11 +1166,28 @@
+     }
+   }
+ 
+-  public_->ToString(output_buffer);
++  if (!incremental) {
++    public_->ToString(output_buffer);
++    // Remember what the terminal now shows, so the next frame can diff against
++    // it. Taken before Clear(), which blanks the cells.
++    emitted_cells_ = public_->cells_;
++    emitted_valid_ = true;
++    frames_since_full_repaint_ = 0;
++  } else {
++    public_->DiffToString(emitted_cells_, output_buffer);
++    // The incremental path leaves the cursor where the last span ended, but the
++    // placement below is computed relative to the bottom-right corner.
++    output_buffer += "\x1B[" + std::to_string(public_->dimy_) + ';' +
++                     std::to_string(public_->dimx_) + 'H';
++    frames_since_full_repaint_++;
++  }
++
+   TerminalSend(set_cursor_position_);
+   TerminalFlush();
+ 
+-  public_->Clear();
++  if (!incremental) {
++    public_->Clear();
++  }
+   frame_valid_ = true;
+   frame_count_++;
+ }
+diff --git a/src/ftxui/screen/screen.cpp b/src/ftxui/screen/screen.cpp
+--- a/src/ftxui/screen/screen.cpp
++++ b/src/ftxui/screen/screen.cpp
+@@ -477,6 +477,162 @@
+   UpdateCellStyle(this, ss, *previous_cell_ref, default_cell);
+ }
+ 
++namespace {
++
++// Whether two cells print identically. Mirrors exactly what ToString() reads:
++// the character, the style flags, the hyperlink and the two colors.
++// `automerge` is deliberately absent -- ApplyShader() has already folded it
++// into the character by the time a frame is emitted.
++inline bool SameCell(const Cell& a, const Cell& b) {
++  if (a.character.size() != b.character.size()) {
++    return false;
++  }
++  if (a.character != b.character) {
++    return false;
++  }
++  if (!a.foreground_color.IsSame(b.foreground_color) ||
++      !a.background_color.IsSame(b.background_color)) {
++    return false;
++  }
++  if (a.hyperlink != b.hyperlink) {
++    return false;
++  }
++  return a.bold == b.bold && a.dim == b.dim && a.italic == b.italic &&
++         a.underlined == b.underlined &&
++         a.underlined_double == b.underlined_double &&
++         a.inverted == b.inverted && a.blink == b.blink &&
++         a.strikethrough == b.strikethrough;
++}
++
++// A wide character occupies two cells; the second holds an empty string and the
++// terminal fills it automatically. Re-emitting only the second half would leave
++// half a glyph on screen, so a run that touches either half covers both.
++inline bool IsWide(const std::string& character) {
++  return character.size() > 1 && string_width(character) == 2;
++}
++
++struct DiffSpan {
++  int y;
++  int x_begin;  // inclusive
++  int x_end;    // inclusive
++};
++
++}  // namespace
++
++// NOLINTNEXTLINE(readability-function-cognitive-complexity)
++std::size_t Screen::DiffToString(std::vector<Cell>& previous,
++                                 std::string& ss) const {
++  const std::size_t before = ss.size();
++  const std::size_t cell_count =
++      static_cast<std::size_t>(dimx_) * static_cast<std::size_t>(dimy_);
++
++  if (previous.size() != cell_count) {
++    previous.assign(cell_count, Cell());
++  }
++
++  // Re-emitting a few unchanged cells is cheaper than a cursor move: a CUP is
++  // 6-10 bytes, a plain cell one or two. Merging also keeps the pen steady.
++  constexpr int kMergeGap = 6;
++
++  // Reused between frames: a frame routinely has ~100 spans and this function
++  // runs on every repaint.
++  static thread_local std::vector<DiffSpan> spans;
++
++  spans.clear();
++  for (int y = 0; y < dimy_; ++y) {
++    const std::size_t row = static_cast<std::size_t>(y) *
++                            static_cast<std::size_t>(dimx_);
++    int span_begin = -1;
++    int span_end = -1;
++    bool prev_wide = false;
++    for (int x = 0; x < dimx_; ++x) {
++      const std::size_t i = row + static_cast<std::size_t>(x);
++      const Cell& cell = FastCellAt(x, y);
++      const bool wide = IsWide(cell.character);
++      // A cell's meaning depends on its left neighbour. When the cell to the
++      // left stops (or starts) being a wide glyph, this one has to be repainted
++      // even though it looks unchanged -- otherwise a wide character shrinking
++      // to a narrow one leaves its second half on screen, because the trailing
++      // cell was the empty string in both frames.
++      const bool neighbour_flipped =
++          x > 0 && prev_wide != IsWide(previous[i - 1].character);
++      prev_wide = wide;
++      if (!neighbour_flipped && SameCell(previous[i], cell)) {
++        continue;
++      }
++      // The second half of a wide character cannot be drawn on its own, so any
++      // span covering it has to start one cell earlier.
++      const int begin =
++          (x > 0 && IsWide(FastCellAt(x - 1, y).character)) ? x - 1 : x;
++      if (span_begin >= 0 && begin - span_end <= kMergeGap) {
++        span_end = x;
++        continue;
++      }
++      if (span_begin >= 0) {
++        spans.push_back({y, span_begin, span_end});
++      }
++      span_begin = begin;
++      span_end = x;
++    }
++    if (span_begin >= 0) {
++      // Likewise, a span ending on the first half of a wide character must
++      // carry its second half.
++      if (span_end + 1 < dimx_ && IsWide(FastCellAt(span_end, y).character)) {
++        ++span_end;
++      }
++      spans.push_back({y, span_begin, span_end});
++    }
++  }
++
++  const Cell default_cell;
++  // The pen follows the emitted cells, not the screen: a span can start
++  // anywhere, and SGR is terminal-global state.
++  const Cell* pen = &default_cell;
++
++  for (const DiffSpan& span : spans) {
++    ss += "\x1B[";
++    ss += std::to_string(span.y + 1);
++    ss += ';';
++    ss += std::to_string(span.x_begin + 1);
++    ss += 'H';
++
++    bool skip_continuation = false;
++    for (int x = span.x_begin; x <= span.x_end; ++x) {
++      const Cell& cell = FastCellAt(x, span.y);
++      if (skip_continuation) {
++        // Second half of the wide character emitted just before this one.
++        skip_continuation = false;
++        continue;
++      }
++      UpdateCellStyle(this, ss, *pen, cell);
++      pen = &cell;
++      if (cell.character.empty()) {
++        ss += ' ';
++      } else {
++        ss += cell.character;
++        skip_continuation = IsWide(cell.character);
++      }
++    }
++  }
++
++  // The terminal now shows what this frame holds; remember it for the next one.
++  for (const DiffSpan& span : spans) {
++    for (int x = span.x_begin; x <= span.x_end; ++x) {
++      previous[static_cast<std::size_t>(span.y) *
++                   static_cast<std::size_t>(dimx_) +
++               static_cast<std::size_t>(x)] = FastCellAt(x, span.y);
++    }
++  }
++
++  // Leave the pen at the default attributes so that whatever is appended next
++  // (the cursor placement, a caller's own text) does not inherit a color.
++  if (pen != &default_cell) {
++    UpdateCellStyle(this, ss, *pen, default_cell);
++  }
++
++  return ss.size() - before;
++}
++
+ // Print the Screen to the terminal.
+ void Screen::Print() const {
+   std::cout << ToString() << '\0' << std::flush;
+diff --git a/include/ftxui/screen/screen.hpp b/include/ftxui/screen/screen.hpp
+--- a/include/ftxui/screen/screen.hpp
++++ b/include/ftxui/screen/screen.hpp
+@@ -37,6 +37,18 @@
+   std::string ToString() const;
+   void ToString(std::string& ss) const;
+ 
++  // Append to `ss` only the cells that differ from `previous`, each span
++  // addressed with an absolute cursor move. `previous` is updated in place to
++  // the current contents, so the next frame passes the same buffer back.
++  // Returns the number of bytes appended (0 when nothing changed).
++  //
++  // This is what makes a frame where a spinner advanced one cell cost a few
++  // dozen bytes instead of the whole screen: ToString() cannot skip anything,
++  // because it only knows how to append "\r\n" between rows. Style sequences
++  // are produced by the same code as ToString(), so the two agree byte for
++  // byte on what a given cell looks like.
++  std::size_t DiffToString(std::vector<Cell>& previous, std::string& ss) const;
++
+   // Print the Screen on to the terminal.
+   void Print() const;
+ 
+diff --git a/include/ftxui/screen/color.hpp b/include/ftxui/screen/color.hpp
+--- a/include/ftxui/screen/color.hpp
++++ b/include/ftxui/screen/color.hpp
+@@ -323,6 +323,14 @@
+   void PrintTo(std::string& out, bool is_background_color) const;
+   bool IsOpaque() const { return alpha_ == 255; }
+ 
++  // Whether both colors print identically. Same fields as operator== (alpha
++  // does not reach the terminal), but inline: operator== is an out-of-line
++  // call, and per-cell comparisons run over every cell of every frame.
++  constexpr bool IsSame(const Color& rhs) const {
++    return type_ == rhs.type_ && red_ == rhs.red_ && green_ == rhs.green_ &&
++           blue_ == rhs.blue_;
++  }
++
+  private:
+   enum class ColorType : uint8_t {
+     Palette1,

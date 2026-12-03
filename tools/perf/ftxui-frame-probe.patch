@@ -1,0 +1,239 @@
+diff --git a/src/ftxui/component/app.cpp b/src/ftxui/component/app.cpp
+--- a/src/ftxui/component/app.cpp
++++ b/src/ftxui/component/app.cpp
+@@ -8,6 +8,7 @@
+ #include <csignal>  // for signal, SIGTSTP, SIGABRT, SIGWINCH, raise, SIGFPE, SIGILL, SIGINT, SIGSEGV, SIGTERM, __sighandler_t, size_t
+ #include <cstdint>
+ #include <cstdio>  // for fileno, stdin
++#include <cstdlib>  // for getenv (EDGECLAW_FT_PROBE only)
+ #include <ftxui/component/app.hpp>
+ #include <ftxui/component/task.hpp>  // for Task, Closure, AnimationTask
+ #include <ftxui/screen/screen.hpp>  // for Cell, Screen::Cursor, Screen, Screen::Cursor::Hidden
+@@ -1006,15 +1007,135 @@
+   return false;
+ }
+ 
++// ---------------------------------------------------------------------------
++// EDGECLAW DIAGNOSTIC PROBE (measurement build only -- not upstream code).
++// One line per drawn frame is appended to the file named by
++// $EDGECLAW_FT_PROBE. Nothing is ever written to stdout/stderr: that is the
++// terminal ftxui owns, and interleaving there would corrupt the frame.
++// Mapping to the pipeline stages:
++//   dom      = component->Render()      DOM tree build (EdgeClaw widgets,
++//                                        markdown, syntax highlight)
++//   meanreq  = document->ComputeRequirement()
++//   layout   = Render(screen, document) layout iterations + node Render into
++//                                        screen cells (DOM -> cells)
++//   tostring = Screen::ToString()       cells -> ANSI string
++//   flush    = TerminalFlush()          std::cout << buffer (write to tty)
++//   clear    = Screen::Clear()          blank the cells for the next frame
++// ---------------------------------------------------------------------------
++namespace {
++using edc_probe_clock = std::chrono::steady_clock;
++}  // namespace
++
++// EDGECLAW DIAGNOSTIC PROBE: layout traversal counters, defined (and bumped)
++// in dom/node.cpp.
++extern "C" {
++extern long edc_probe_setbox;
++extern long edc_probe_draw;
++extern long edc_probe_iters;
++}
++
++namespace {
++
++FILE* EdcProbeFile() {
++  static FILE* file = [] {
++    const char* path = std::getenv("EDGECLAW_FT_PROBE");
++    if (path == nullptr || path[0] == '\0') {
++      return static_cast<FILE*>(nullptr);
++    }
++    return std::fopen(path, "w");
++  }();
++  return file;
++}
++
++double EdcProbeMs(edc_probe_clock::time_point from,
++                  edc_probe_clock::time_point to) {
++  return std::chrono::duration<double, std::milli>(to - from).count();
++}
++
++// --- EDGECLAW DIAGNOSTIC PROBE: cell-level diff potential --------------------
++// Measures what a "only send what changed" output path WOULD cost, without
++// implementing it: how many cells differ from the previous frame, how many
++// contiguous runs they form (one cursor jump each), and how many bytes such a
++// diff would emit. Also times the comparison itself (that cost would be paid
++// in production).
++struct EdcDiffStat {
++  long changed = 0;   // cells whose glyph or style differ
++  long runs = 0;      // contiguous changed spans = one cursor move each
++  long dbytes = 0;    // estimated bytes a run-based diff would write
++  double cmp_ms = 0;  // cost of comparing the two cell grids
++};
++
++bool EdcCellEqual(const Cell& a, const Cell& b) {
++  if (a.character != b.character) {
++    return false;
++  }
++  if (a.foreground_color != b.foreground_color ||
++      a.background_color != b.background_color) {
++    return false;
++  }
++  if (a.hyperlink != b.hyperlink) {
++    return false;
++  }
++  return a.blink == b.blink && a.bold == b.bold && a.dim == b.dim &&
++         a.italic == b.italic && a.inverted == b.inverted &&
++         a.underlined == b.underlined &&
++         a.underlined_double == b.underlined_double &&
++         a.strikethrough == b.strikethrough;
++}
++
++// A real diff implementation emits, per run: cursor-to(row;col) (8-11 bytes) +
++// SGR when the pen changed (~18) + the printable glyphs. Counted pessimistically
++// (SGR on every run) so the figure is an upper bound.
++EdcDiffStat EdcMeasureDiff(const Screen& screen,
++                           std::vector<Cell>& previous,
++                           bool& have_previous) {
++  const auto t0 = edc_probe_clock::now();
++  EdcDiffStat stat;
++  const int dimx = screen.dimx();
++  const int dimy = screen.dimy();
++  const size_t n = static_cast<size_t>(dimx) * static_cast<size_t>(dimy);
++  if (!have_previous || previous.size() != n) {
++    previous.assign(n, Cell());
++    have_previous = true;
++  }
++  bool in_run = false;
++  for (int y = 0; y < dimy; ++y) {
++    for (int x = 0; x < dimx; ++x) {
++      const size_t i = static_cast<size_t>(y) * static_cast<size_t>(dimx) +
++                       static_cast<size_t>(x);
++      const Cell& cur = screen.CellAt(x, y);
++      if (EdcCellEqual(previous[i], cur)) {
++        in_run = false;
++        continue;
++      }
++      stat.changed++;
++      stat.dbytes += static_cast<long>(cur.character.size());
++      if (!in_run) {
++        stat.runs++;
++        stat.dbytes += 11 + 18;  // cursor move + one SGR
++        in_run = true;
++      }
++      previous[i] = cur;
++    }
++    in_run = false;  // a run never continues across a row boundary
++  }
++  stat.cmp_ms = EdcProbeMs(t0, edc_probe_clock::now());
++  return stat;
++}
++}  // namespace
++
+ void App::Internal::Draw(Component component) {
+   if (frame_valid_) {
+     return;
+   }
++  const auto edc_t0 = edc_probe_clock::now();
+   auto document = component->Render();
++  const auto edc_t1 = edc_probe_clock::now();
+   int dimx = 0;
+   int dimy = 0;
+   auto terminal = Terminal::Size();
+   document->ComputeRequirement();
++  const auto edc_t2 = edc_probe_clock::now();
+   switch (dimension_) {
+     case AppDimension::Fixed:
+       dimx = public_->dimx_;
+@@ -1080,6 +1201,11 @@
+                          selection_data_.start_x, selection_data_.start_y,  //
+                          selection_data_.end_x, selection_data_.end_y);
+   Render(*public_, document.get(), *selection_);
++  const auto edc_t3 = edc_probe_clock::now();
++  const long edc_setbox = edc_probe_setbox;
++  const long edc_iters_n = edc_probe_iters;
++  edc_probe_setbox = 0;
++  edc_probe_draw = 0;
+ 
+   // Set cursor position for user using tools to insert CJK characters.
+   {
+@@ -1108,10 +1234,40 @@
+   }
+ 
+   public_->ToString(output_buffer);
++  const auto edc_t4 = edc_probe_clock::now();
++  static std::vector<Cell> edc_prev_cells;
++  static bool edc_have_prev = false;
++  const EdcDiffStat edc_diff =
++      EdcMeasureDiff(*public_, edc_prev_cells, edc_have_prev);
+   TerminalSend(set_cursor_position_);
++  const size_t edc_bytes = output_buffer.size();
+   TerminalFlush();
++  const auto edc_t5 = edc_probe_clock::now();
+ 
+   public_->Clear();
++  const auto edc_t6 = edc_probe_clock::now();
++
++  // EDGECLAW DIAGNOSTIC PROBE -- one line per drawn frame.
++  if (FILE* edc_probe = EdcProbeFile()) {
++    std::fprintf(
++        edc_probe,
++        "frame dom=%.3f meanreq=%.3f layout=%.3f tostring=%.3f flush=%.3f "
++        "clear=%.3f total=%.3f bytes=%zu dim=%dx%d resized=%d n=%lu "
++        "changed=%ld runs=%ld dbytes=%ld dcmp=%.3f setbox=%ld iters=%ld\n",
++        EdcProbeMs(edc_t0, edc_t1),   //
++        EdcProbeMs(edc_t1, edc_t2),   //
++        EdcProbeMs(edc_t2, edc_t3),   //
++        EdcProbeMs(edc_t3, edc_t4),   //
++        EdcProbeMs(edc_t4, edc_t5),   //
++        EdcProbeMs(edc_t5, edc_t6),   //
++        EdcProbeMs(edc_t0, edc_t6),   //
++        edc_bytes, public_->dimx_, public_->dimy_, int(resized),
++        static_cast<unsigned long>(frame_count_),   //
++        edc_diff.changed, edc_diff.runs, edc_diff.dbytes, edc_diff.cmp_ms,
++        edc_setbox, edc_iters_n);
++    std::fflush(edc_probe);
++  }
++
+   frame_valid_ = true;
+   frame_count_++;
+ }
+diff --git a/src/ftxui/dom/node.cpp b/src/ftxui/dom/node.cpp
+--- a/src/ftxui/dom/node.cpp
++++ b/src/ftxui/dom/node.cpp
+@@ -37,8 +37,19 @@
+   }
+ }
+ 
++// EDGECLAW DIAGNOSTIC PROBE: counts for one frame, read and reset by app.cpp.
++//   setbox = Node::SetBox calls (layout traversal size)
++//   draw   = Node::Render calls (draw traversal size)
++// Both are whole-tree walks even when a single cell changed.
++extern "C" {
++long edc_probe_setbox = 0;
++long edc_probe_draw = 0;
++long edc_probe_iters = 0;
++}
++
+ /// @brief Assign a position and a dimension to an element for drawing.
+ void Node::SetBox(Box box) {
++  edc_probe_setbox++;
+   box_ = box;
+ }
+ 
+@@ -124,6 +135,7 @@
+     status.iteration++;
+     node->Check(&status);
+   }
++  edc_probe_iters = status.iteration;
+ 
+   // Step 3: Selection
+   if (!selection.IsEmpty()) {
+@@ -171,6 +183,7 @@
+   // Step 4: Draw the element.
+   screen.stencil = box;
+   node->Render(screen);
++  edc_probe_draw++;
+ 
+   // Step 5: Apply shaders
+   screen.ApplyShader();

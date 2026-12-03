@@ -86,3 +86,12 @@ py_binary(
     srcs = ["check_genrule_portability.py"],
     visibility = ["//visibility:public"],
 )
+
+# Developer-only frame-timing kit (tools/perf/). Kept out of the default build on
+# purpose: ftxui-frame-probe.patch edits third-party code, and tools/perf/probe.sh
+# is what puts it in and takes it back out. See tools/perf/README.md.
+filegroup(
+    name = "perf",
+    srcs = glob(["perf/*"]),
+    visibility = ["//visibility:public"],
+)
