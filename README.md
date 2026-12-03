@@ -23,10 +23,17 @@ connect tasks with pipes, or fork a conversation without leaving the input box.
 It ships as a single binary with a full-screen TUI and an embedded workspace. Release
 binaries run without Node.js, Python, or a separate application runtime.
 
-[Quick start](#quick-start) · [Try a workflow](#try-a-workflow) ·
+[Demo](#demo) · [Quick start](#quick-start) · [Try a workflow](#try-a-workflow) ·
 [Installation options](#installation-options) · [Commands](#commands) ·
 [MCP servers](docs/mcp.zh.md) · [Colorschemes](#colorschemes) ·
 [Limitations](docs/limitations.md) · [Contributing](CONTRIBUTING.md)
+
+## Demo
+
+Use `|` to pass one task's output to the next. Here the first task summarizes a project
+brief in three bullets, and the second turns those bullets into a two-sentence announcement.
+
+![EdgeClaw running a two-task pipeline and displaying the resulting announcement](docs/media/task-pipeline.gif)
 
 ## What you get
 
