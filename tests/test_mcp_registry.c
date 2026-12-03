@@ -23,7 +23,8 @@ static int g_pass = 0, g_fail = 0;
 } while (0)
 
 static const char *kServer =
-    "import sys,json\n"
+    "import sys,json,os\n"
+    "extra=sys.argv[1] if len(sys.argv)>1 else ''\n"
     "for line in sys.stdin:\n"
     "    line=line.strip()\n"
     "    if not line: continue\n"
@@ -34,9 +35,13 @@ static const char *kServer =
     "        res={'protocolVersion':'2025-06-18','capabilities':{},'serverInfo':{'name':'fake','version':'1'}}\n"
     "    elif m=='tools/list':\n"
     "        long_name='x'*70\n"
-    "        res={'tools':[{'name':'hello','description':'say hello',"
+    "        tools=[{'name':'hello','description':'say hello',"
     "'inputSchema':{'type':'object','properties':{'who':{'type':'string'}},'required':['who']}},"
-    "{'name':long_name,'description':'long','inputSchema':{'type':'object','properties':{}}}]}\n"
+    "{'name':long_name,'description':'long','inputSchema':{'type':'object','properties':{}}}]\n"
+    "        if extra and os.path.exists(extra):\n"
+    "            tools.append({'name':'extra','description':'added later',"
+    "'inputSchema':{'type':'object','properties':{}}})\n"
+    "        res={'tools':tools}\n"
     "    elif m=='tools/call':\n"
     "        who=(req.get('params',{}).get('arguments') or {}).get('who')\n"
     "        if who=='crash':\n"
@@ -81,10 +86,15 @@ int main(void)
     char script[600], cfgpath[700];
     snprintf(script, sizeof(script), "%s/server.py", home);
     FILE *f = fopen(script, "w"); fputs(kServer, f); fclose(f);
+    /* The server adds a tool to its list once this file exists: the switch for the
+     * "a changed tools/list still registers" half of the refresh test. */
+    char extra_path[600];
+    snprintf(extra_path, sizeof(extra_path), "%s/extra", home);
     snprintf(cfgpath, sizeof(cfgpath), "%s/mcp.json", edcdir);
     f = fopen(cfgpath, "w");
-    fprintf(f, "{\"mcpServers\":{\"fake\":{\"command\":\"python3\",\"args\":[\"%s\"]},"
-              "\"off\":{\"command\":\"python3\",\"args\":[\"%s\"],\"enabled\":false}}}", script, script);
+    fprintf(f, "{\"mcpServers\":{\"fake\":{\"command\":\"python3\",\"args\":[\"%s\",\"%s\"]},"
+              "\"off\":{\"command\":\"python3\",\"args\":[\"%s\"],\"enabled\":false}}}", script,
+            extra_path, script);
     fclose(f);
     /* Generate a valid config.json via the normal init path. */
     if (!edc_init_env(edcdir, true))
@@ -132,6 +142,41 @@ int main(void)
         if (tool)
         {
             CHECK(tool->exposure == EDC_TOOL_EXPOSURE_DEFERRED, "deferred exposure by default");
+            /* A periodic tools/list refresh that returns the SAME set must be a no-op: no
+             * re-registration, and therefore no "toolset changed" notice appended to every
+             * loaded group (which is what logged one line per task per group, once a minute,
+             * forever). The toolbox holds a pointer per registered tool, so "nothing happened"
+             * is observable: the pointer must not change.
+             *
+             * Placed before the abort case below: aborting a call on a stdio server tears the
+             * server down on purpose, and this block needs a live server. */
+            printf("\n-- a repeated tools/list refresh is a no-op\n");
+            struct edc_tool *before_refresh = edc_toolbox_find(tb, "mcp__fake__hello");
+            CHECK(before_refresh != NULL, "the tool is registered before the refresh");
+            edc_mcp_registry_refresh_for_test(r, "fake");
+            for (int i = 0; i < 100; i++) /* ~500ms: the server answers immediately */
+            {
+                uv_run(&loop, UV_RUN_NOWAIT);
+                uv_sleep(5);
+            }
+            CHECK(edc_toolbox_find(tb, "mcp__fake__hello") == before_refresh,
+                  "an unchanged tools/list did not re-register the tool (same object)");
+            /* The refresh really did reach the server: flip the server's list and refresh
+             * again -- a CHANGED set must still register, or the check above would be vacuous
+             * (it would also pass if the refresh never happened). */
+            FILE *mk = fopen(extra_path, "w");
+            if (mk) fclose(mk);
+            edc_mcp_registry_refresh_for_test(r, "fake");
+            for (int i = 0; i < 200 && !edc_toolbox_find(tb, "mcp__fake__extra"); i++)
+            {
+                uv_run(&loop, UV_RUN_NOWAIT);
+                uv_sleep(10);
+            }
+            CHECK(edc_toolbox_find(tb, "mcp__fake__extra") != NULL,
+                  "a changed tools/list did register the new tool (the refresh was real)");
+            CHECK(edc_toolbox_find(tb, "mcp__fake__hello") != before_refresh,
+                  "and the changed set did re-register the existing tools");
+
             struct edc_toolbox_call_ctx *ctx = edc_toolbox_call_ctx_new(tb, 0, NULL, NULL, NULL);
             cJSON *args = cJSON_CreateObject();
             cJSON_AddStringToObject(args, "who", "world");

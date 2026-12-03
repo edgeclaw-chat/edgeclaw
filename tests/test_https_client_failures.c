@@ -21,6 +21,7 @@
  */
 
 #include "edc_https_client.h"
+#include "log.h"
 #include "sds.h"
 #include "uv.h"
 
@@ -145,14 +146,17 @@ struct mcp_plain_server
     int port;
     uv_thread_t thread;
     const char *response;
+    int conns; /* how many connections to serve, one after another */
 };
 static void mcp_plain_server_thread(void *arg)
 {
     struct mcp_plain_server *s = arg;
     char req[2048];
-    int fd = accept(s->listen_fd, NULL, NULL);
-    if (fd >= 0)
+    for (int c = 0; c < s->conns; c++)
     {
+        int fd = accept(s->listen_fd, NULL, NULL);
+        if (fd < 0)
+            continue;
         size_t got = 0;
         while (got < sizeof(req) - 1)
         {
@@ -176,10 +180,11 @@ static void mcp_plain_server_thread(void *arg)
         close(fd);
     }
 }
-static int mcp_plain_server_start(struct mcp_plain_server *s, const char *response)
+static int mcp_plain_server_start_conns(struct mcp_plain_server *s, const char *response, int conns)
 {
     memset(s, 0, sizeof(*s));
     s->response = response;
+    s->conns = conns;
     s->listen_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (s->listen_fd < 0)
         return -1;
@@ -197,6 +202,27 @@ static int mcp_plain_server_start(struct mcp_plain_server *s, const char *respon
     }
     s->port = ntohs(addr.sin_port);
     return uv_thread_create(&s->thread, mcp_plain_server_thread, s) == 0;
+}
+
+static int mcp_plain_server_start(struct mcp_plain_server *s, const char *response)
+{
+    return mcp_plain_server_start_conns(s, response, 1);
+}
+
+/* ── how many plaintext warnings reached the log ──
+ * The warning describes the target server, not the request, so a second request to the same
+ * host must not add a second line: an MCP session over http:// is one POST per tool call, and
+ * per-request warnings are how this log grew by tens of thousands of identical lines. */
+static int g_plaintext_warns = 0;
+
+static void capture_log(log_Event *ev)
+{
+    if (ev->level != LOG_WARN)
+        return;
+    char msg[256];
+    vsnprintf(msg, sizeof(msg), ev->fmt, ev->ap);
+    if (strstr(msg, "plaintext http:// to non-loopback host"))
+        g_plaintext_warns++;
 }
 
 static char g_dir[512];
@@ -691,11 +717,12 @@ static void test_plaintext_http_remote_allowed()
      * The host is 0.0.0.0: our loopback check does NOT classify it as loopback (it is not
      * "localhost", "::1" or "127.x"), so this really takes the remote-plaintext branch -- while
      * connecting to 0.0.0.0 lands on the local server, so the case needs no second interface
-     * and no real network. */
+     * and no real network. Two connections are served so the "warn once per host" rule can be
+     * asserted across two requests. */
     static const char *response =
         "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n" "pong";
     struct mcp_plain_server srv;
-    if (!mcp_plain_server_start(&srv, response))
+    if (!mcp_plain_server_start_conns(&srv, response, 2))
     {
         CHECK(false, "could not start the plaintext server");
         return;
@@ -703,13 +730,33 @@ static void test_plaintext_http_remote_allowed()
     char url[128];
     snprintf(url, sizeof(url), "http://0.0.0.0:%d/mcp", srv.port);
 
+    const int warns_before = g_plaintext_warns;
     struct seen s;
     const bool closed = run(url, &s);
     CHECK(closed && !s.timed_out, "the non-loopback plaintext request completed");
     CHECK(s.status == 200, "got HTTP 200 over remote plaintext (got %d)", s.status);
     CHECK(s.body && strcmp(s.body, "pong") == 0, "got the plain body: '%s'", s.body ? s.body : "(null)");
     CHECK(s.error[0] == '\0', "no error: %.80s", s.error);
+    CHECK(g_plaintext_warns == warns_before + 1,
+          "the plaintext warning was logged once for the host (got %d new lines)",
+          g_plaintext_warns - warns_before);
     free_seen(&s);
+
+    /* A second request to the SAME host: the warning is about the server, not the request, so
+     * the log must not grow. This is the red-check for the per-request warning that put tens of
+     * thousands of lines in the log of a busy MCP session. */
+    {
+        const int before_second = g_plaintext_warns;
+        struct seen s2;
+        const bool closed2 = run(url, &s2);
+        CHECK(closed2 && s2.status == 200, "the second request to the same host also succeeded (got %d)",
+              s2.status);
+        CHECK(g_plaintext_warns == before_second,
+              "no second plaintext warning for the same host (got %d new lines)",
+              g_plaintext_warns - before_second);
+        free_seen(&s2);
+    }
+
     uv_thread_join(&srv.thread);
     close(srv.listen_fd);
 
@@ -1328,6 +1375,8 @@ int main(void)
      * process before any assertion can run. Same guard as test_pppos_agent_stress. */
     signal(SIGPIPE, SIG_IGN);
     setbuf(stdout, NULL); /* a crash must not swallow the log of what already passed */
+    /* Captures the plaintext warning so "once per host" can be asserted, not assumed. */
+    log_add_callback(capture_log, NULL, LOG_INFO);
 
     printf("test_https_client_failures\n");
 

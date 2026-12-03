@@ -219,10 +219,11 @@ bool edc_group_fold_try(struct edc_scheduler *sched, struct edc_session_manager 
                     return true;
                 }
             }
-            if (foldable > 0 || unfolded > 0)
-            {
-                log_debug("L1 fold check: group %s foldable=%zu unfolded=%zu", edc_id_str(g->group_id), foldable, unfolded);
-            }
+            /* No per-tick trace here. The scheduler runs this check on every event, so a group
+             * that sits below the fold threshold logged the same two numbers a couple of times
+             * a second: 178,243 lines in one day of real use, 91% of the whole log. The
+             * decision is already reported where it matters -- "L1 fold trigger" above when a
+             * fold actually starts, and the fold/failure lines below when one runs. */
         }
     }
     return false;

@@ -9,8 +9,10 @@
 #include "uv.h"
 
 #include <arpa/inet.h>
+#include <inttypes.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -92,6 +94,14 @@ static void *handle_conn(void *arg)
         snprintf(alt, sizeof(alt), "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}\n\n");
         payload = alt;
         ctype = "text/event-stream";
+    }
+    else if (strstr(body_buf, "slowresp"))
+    {
+        /* Answer, but only after a delay that is longer than the short deadline the transport
+         * test configures and shorter than the long one. This is how "the configured timeout is
+         * actually in force" becomes observable: with the old hardcoded 15s the short-deadline
+         * call would have received this success reply instead of a timeout. */
+        uv_sleep(700);
     }
     char resp[700];
     snprintf(resp, sizeof(resp),
@@ -187,6 +197,10 @@ static void runner_thread(void *arg)
 int main(void)
 {
     setbuf(stdout, NULL);
+    /* The fake server answers a request whose client already gave up on the deadline, so it
+     * writes to a closed socket: without this a SIGPIPE would kill the process before the
+     * assertions run. */
+    signal(SIGPIPE, SIG_IGN);
     printf("test_mcp_transport_http\n");
     struct fake_server srv;
     if (server_start(&srv) != 0) { fprintf(stderr, "cannot start server\n"); return 1; }
@@ -272,6 +286,57 @@ int main(void)
             CHECK(remotec.replies == 1, "the remote plaintext call got a reply");
             CHECK(remotec.result_ok && remotec.got_error == 0, "and it is the server's normal result");
             edc_mcp_transport_free(remote);
+        }
+    }
+
+    /* The configured timeout_ms must reach the HTTP transport, not be read and discarded.
+     *
+     * The transport used to hardcode a 15s idle deadline in its handshake callback while
+     * mcp.json's timeout_ms went unused, so a user who shortened it saw no effect on an HTTP
+     * server (a real session logged "request timed out after 15000 ms" for exactly this
+     * reason). Both halves are asserted, because either alone is vacuous: a short deadline
+     * must FAIL on a slow server, and a long one must SUCCEED, proving the value is used
+     * rather than merely that some deadline exists. */
+    {
+        struct ctx slowc;
+        memset(&slowc, 0, sizeof(slowc));
+        slowc.loop = &loop;
+        struct edc_mcp_transport *short_t =
+            edc_mcp_transport_http_new(&loop, NULL, url, NULL, 200, on_reply, on_notify, &slowc);
+        CHECK(short_t != NULL, "transport with a 200ms timeout created");
+        if (short_t)
+        {
+            const uint64_t started = uv_hrtime();
+            sds f = edc_mcp_jsonrpc_request(60, "slowresp", NULL);
+            edc_mcp_transport_send(short_t, f);
+            sdsfree(f);
+            for (int i = 0; i < 100 && slowc.replies == 0; i++)
+                uv_sleep(20);
+            const uint64_t elapsed_ms = (uv_hrtime() - started) / 1000000ULL;
+            CHECK(slowc.replies == 1, "the short-deadline call got a reply (got %d)", slowc.replies);
+            CHECK(slowc.got_error == 1, "a 200ms deadline on a slow server surfaces as an error");
+            CHECK(elapsed_ms < 700, "and it failed on the deadline, not on the server's answer "
+                                    "(%" PRIu64 " ms, the server takes 700)", elapsed_ms);
+            edc_mcp_transport_free(short_t);
+        }
+
+        struct ctx patientc;
+        memset(&patientc, 0, sizeof(patientc));
+        patientc.loop = &loop;
+        struct edc_mcp_transport *long_t =
+            edc_mcp_transport_http_new(&loop, NULL, url, NULL, 5000, on_reply, on_notify, &patientc);
+        CHECK(long_t != NULL, "transport with a 5000ms timeout created");
+        if (long_t)
+        {
+            sds f = edc_mcp_jsonrpc_request(61, "slowresp", NULL);
+            edc_mcp_transport_send(long_t, f);
+            sdsfree(f);
+            for (int i = 0; i < 150 && patientc.replies == 0; i++)
+                uv_sleep(20);
+            CHECK(patientc.replies == 1, "the long-deadline call got a reply (got %d)", patientc.replies);
+            CHECK(patientc.got_error == 0 && patientc.result_ok,
+                  "a 5000ms deadline outlives the server's 700ms answer (the configured value is used)");
+            edc_mcp_transport_free(long_t);
         }
     }
 

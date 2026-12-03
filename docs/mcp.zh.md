@@ -35,7 +35,7 @@ EdgeClaw 可以作为 MCP（Model Context Protocol）客户端，把远端或本
 | `args` | stdio | 字符串数组，追加到 command 之后 |
 | `env` | stdio | 传给子进程的环境变量（在最小白名单之外追加） |
 | `headers` | HTTP | 请求头，常用于 `Authorization` |
-| `timeout_ms` | 两者 | 单次 `tools/call` 超时，默认 15000 |
+| `timeout_ms` | 两者 | 单次 `tools/call` 超时，默认 15000；`<= 0` 视同未设置。HTTP 下是空闲超时（每个数据块重新计时），stdio 下是整次调用的硬超时 |
 | `exposure` | 两者 | `deferred`（默认）或 `direct`，见第 4 节 |
 | `enabled` | 两者 | 默认 true；false 的 server 不连接 |
 
@@ -109,4 +109,5 @@ Landlock 只授予白名单路径 `EXECUTE` 权限。白名单 = 系统目录 + 
 - HTTP session 过期（404）只清了 session id，不会重新 `initialize`；短连接模式下下次调用会被 server 当新会话处理。
 - stdio 的取消是 best-effort：不能打断已经开始的执行步骤，取消后忽略迟到结果。
 - 项目级 mcp.json 不支持；要等 EdgeClaw 引入 project trust (`/trust`) 后再作为其消费方接入。
-- 远端 `http://` 是明文：`headers` 里的 `Authorization` 等字段会在网络上裸传，EdgeClaw 只对非 loopback 主机打一条 warning，不做阻止——写 `http://` 就是明确要明文（内网服务常常没有证书）。https→http 的重定向降级仍会被拒绝。
+- 60s 周期性 `tools/list` 只用来兜底没有 push 通道的 server：返回的工具集**与上次完全一致时不做任何事**（不重新注册、不往会话里追加变更通知）。工具集变了才重新注册并给每个已加载的 group 追加一条通知（同一 group 的多个 task 只通知一次）。
+- 远端 `http://` 是明文：`headers` 里的 `Authorization` 等字段会在网络上裸传，EdgeClaw 只对非 loopback 主机打一条 warning，不做阻止——写 `http://` 就是明确要明文（内网服务常常没有证书）。这条 warning 按**主机**去重（每次进程启动后每个 host 一条），MCP 每次工具调用一个 POST，不会把日志刷满。https→http 的重定向降级仍会被拒绝。

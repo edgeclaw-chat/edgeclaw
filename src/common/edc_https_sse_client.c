@@ -52,6 +52,7 @@ struct edc_https_sse_client
     volatile int stopping;
     volatile int current_fd;     /* socket fd of the live connection, -1 when none; guarded by lock */
     char *session_id;            /* guarded by lock; sent as Mcp-Session-Id on connect */
+    int fails;                   /* consecutive failed stream attempts; SSE thread only */
 };
 
 /* ---- blocking mbedtls BIO over a socket fd ---- */
@@ -153,6 +154,28 @@ static bool parse_url(struct edc_https_sse_client *c, const char *url)
                      c->host);
     }
     return c->host && c->path && c->port > 0;
+}
+
+/* One line per outage, not one per retry -- and nothing at all for the retries.
+ *
+ * The reconnect loop below runs for the life of the process (1s…60s backoff). A server that
+ * answers the GET with 405 -- the ordinary case, since server-initiated push is optional in
+ * MCP and most servers do not implement the standalone stream -- made every one of those
+ * attempts a warning: a steady line per minute, tens of thousands over a working week, all
+ * saying the same thing. The first failure is the news; recovery gets its own line with the
+ * attempt count. In between there is silence: a debug build keeps DEBUG lines in the same
+ * file, so "log the repeats at debug" buys nothing but a different label. */
+static void sse_note_failure(struct edc_https_sse_client *c, const char *reason)
+{
+    if (c->fails++ == 0)
+        log_warn("sse: %s -- retrying with backoff (silent from here until it recovers)", reason);
+}
+
+static void sse_note_success(struct edc_https_sse_client *c)
+{
+    if (c->fails > 0)
+        log_info("sse: stream restored after %d failed attempt(s)", c->fails);
+    c->fails = 0;
 }
 
 /* One connect + stream session. Returns when the connection ends (or on fatal setup error). */
@@ -278,7 +301,13 @@ static void stream_once(struct edc_https_sse_client *c)
     }
     if (strncmp(head, "HTTP/1.1 2", 10) != 0 && strncmp(head, "HTTP/1.0 2", 10) != 0)
     {
-        log_warn("sse: non-2xx response: %.60s", head);
+        /* Status line only: the old message pasted 60 bytes of the head, headers and their
+         * CRLFs included, so one failure wrote several log lines. */
+        size_t eol = 0;
+        while (eol < sdslen(head) && head[eol] != '\r' && head[eol] != '\n') eol++;
+        sds reason = sdscatprintf(sdsempty(), "non-2xx response: %.*s", (int)eol, head);
+        sse_note_failure(c, reason);
+        sdsfree(reason);
         sdsfree(head);
         goto cleanup;
     }
@@ -286,9 +315,10 @@ static void stream_once(struct edc_https_sse_client *c)
     sdsfree(head);
     if (!is_sse)
     {
-        log_warn("sse: response is not text/event-stream");
+        sse_note_failure(c, "response is not text/event-stream");
         goto cleanup;
     }
+    sse_note_success(c);
     c->fn(c->ctx, EDC_SSE_EVENT_CONNECTED, NULL);
 
     /* Stream body: accumulate lines, dispatch on blank line. Each event's data: lines are

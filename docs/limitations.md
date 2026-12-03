@@ -40,7 +40,11 @@ and EdgeClaw-as-MCP-server are out of scope for this first pass.
 For HTTP servers EdgeClaw opens a long-lived GET `text/event-stream` alongside its POST calls, so
 server-initiated notifications such as `notifications/tools/list_changed` are received and trigger
 an immediate `tools/list` refresh. A periodic `tools/list` refresh (60s) remains as a fallback for
-servers that do not push. The GET stream reconnects with backoff (1s…60s) on its own; a dropped
+servers that do not push, and it is a **no-op when the returned tool set is identical to the last
+one** (names, descriptions and schemas): an unchanged server costs nothing — no re-registration, no
+"toolset changed" notice in the transcript, no log line. Only a real change re-registers and notifies
+each loaded group, once per group even when the group holds several tasks.
+The GET stream reconnects with backoff (1s…60s) on its own; a dropped
 stream does not affect POST calls (it only removes push notifications until it reconnects). The
 stream uses a dedicated HTTPS client on its own thread (`edc_https_sse_client`) and shares the
 `Mcp-Session-Id` learned from POST responses. Both transports reconnect automatically after a
@@ -50,8 +54,15 @@ disconnect.
 never got a certificate is the case this exists for: writing `http://` in `mcp.json` is the request
 for plaintext, so it is honoured. What that costs is stated rather than hidden: whatever the `headers`
 object carries — typically an `Authorization` token — crosses the network unencrypted, and a warning
-is logged for any non-loopback host. A redirect that downgrades `https://` to `http://` is still
-refused: that would be plaintext by accident rather than by request.
+is logged for any non-loopback host. That warning is deduplicated per host (one line per process
+run, not one per request): an MCP session over `http://` is one POST per tool call, and a warning
+per request buried the log in tens of thousands of identical lines. A redirect that downgrades
+`https://` to `http://` is still refused: that would be plaintext by accident rather than by request.
+
+The GET `text/event-stream` is retried forever, so its failures follow the same rule: one warning
+per outage (the first failed attempt, status line only), nothing at all for the retries, and a single
+`log_info` when the stream comes back. A server that answers 405 because it has no push channel is
+therefore a readably short story in the log rather than one line per reconnect.
 
 ### Remote devices
 

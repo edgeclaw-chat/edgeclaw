@@ -38,4 +38,9 @@ extern struct edc_mcp_registry *edc_mcp_registry_global(void);
 /* Number of automatic reconnect attempts so far (for tests and the /mcp panel). */
 extern int edc_mcp_registry_reconnect_count(struct edc_mcp_registry *r);
 
+/* Test hook: run one server's tools/list refresh now, i.e. what the 60-second periodic timer
+ * does on its own. Exists because that timer is the only thing that exercises the
+ * "identical tool set must be a no-op" path, and a test cannot wait a minute for it. */
+extern void edc_mcp_registry_refresh_for_test(struct edc_mcp_registry *r, const char *name);
+
 #endif /* __EDC_MCP_REGISTRY_H__ */

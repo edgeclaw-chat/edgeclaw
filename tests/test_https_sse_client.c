@@ -3,6 +3,7 @@
  * delivered, and that the session id is sent on the request. */
 
 #include "edc_https_sse_client.h"
+#include "log.h"
 #include "sds.h"
 #include "uv.h"
 
@@ -27,6 +28,7 @@ struct server
     int listen_fd, port;
     pthread_t thread;
     volatile int stop;
+    volatile int served; /* connections accepted so far */
     char last_request[4096];
 };
 
@@ -43,6 +45,7 @@ static void *server_thread(void *arg)
             continue;
         }
         conns++;
+        s->served++;
         char req[4096];
         size_t got = 0;
         while (got < sizeof(req) - 1)
@@ -124,10 +127,29 @@ static void on_sse(void *ctx, int ev, sds data)
     else if (ev == EDC_SSE_EVENT_DISCONNECTED) s->disconnects++;
 }
 
+/* ── how many stream-failure warnings reached the log ──
+ * The reconnect loop never gives up (1s…60s backoff), so a server that answers the GET with a
+ * non-2xx -- ordinary, since push is optional in MCP -- must produce ONE warning for the
+ * outage, not one per retry. Counted here because "the log stayed readable" is the property
+ * being fixed, and only a log assertion can see it. */
+static int g_sse_failure_warns = 0;
+
+static void capture_log(log_Event *ev)
+{
+    if (ev->level != LOG_WARN)
+        return;
+    char msg[256];
+    vsnprintf(msg, sizeof(msg), ev->fmt, ev->ap);
+    if (strstr(msg, "sse: non-2xx response"))
+        g_sse_failure_warns++;
+}
+
 int main(void)
 {
     setbuf(stdout, NULL);
     signal(SIGPIPE, SIG_IGN); /* the fake server writes to clients that close early */
+    /* Captures the stream-failure warning so "one line per outage" can be asserted. */
+    log_add_callback(capture_log, NULL, LOG_INFO);
     printf("test_https_sse_client\n");
 
     /* URL parsing edge cases: invalid URLs return NULL; https (default port, no path) and
@@ -212,6 +234,45 @@ int main(void)
             pthread_join(srv2.thread, NULL);
             close(srv2.listen_fd);
             for (int i = 0; i < 4; i++) if (s2.payloads[i]) sdsfree(s2.payloads[i]);
+        }
+    }
+
+    /* A server with no push channel (404/405 on the GET) is retried forever, at up to one
+     * attempt a minute. That outage is ONE warning; the retries are not news -- per-retry
+     * warnings are how a long-lived session accumulated tens of thousands of identical lines.
+     * The server counts the attempts, so the assertion knows a retry really happened. */
+    {
+        struct server srv3;
+        if (server_start(&srv3) != 0)
+        {
+            CHECK(false, "could not start the non-2xx server");
+        }
+        else
+        {
+            char url3[160];
+            snprintf(url3, sizeof(url3), "http://127.0.0.1:%d/404", srv3.port);
+            struct seen s3;
+            memset(&s3, 0, sizeof(s3));
+            const int before = g_sse_failure_warns;
+            struct edc_https_sse_client *c3 = edc_https_sse_client_new(url3, NULL, NULL, on_sse, &s3);
+            CHECK(c3 != NULL, "sse client created against a non-2xx stream");
+            if (c3)
+            {
+                /* Backoff after the first failure is 1s, so a second attempt lands within ~1s;
+                 * 5s is headroom, and the loop exits as soon as the retry is seen. */
+                for (int i = 0; i < 500 && srv3.served < 2; i++)
+                    uv_sleep(10);
+                CHECK(srv3.served >= 2, "the client retried the stream (server saw %d attempt(s))",
+                      srv3.served);
+                CHECK(g_sse_failure_warns - before == 1,
+                      "one warning for the outage, not one per retry (got %d)",
+                      g_sse_failure_warns - before);
+                edc_https_sse_client_free(c3);
+            }
+            srv3.stop = 1;
+            shutdown(srv3.listen_fd, SHUT_RDWR);
+            pthread_join(srv3.thread, NULL);
+            close(srv3.listen_fd);
         }
     }
     printf("\n=== %d passed, %d failed ===\n", g_pass, g_fail);
