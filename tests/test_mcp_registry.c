@@ -5,11 +5,18 @@
 #include "edc_mcp_registry.h"
 #include "edc_toolbox.h"
 #include "edc_tools.h"
+#include "edc_toolset.h"
 #include "edc_config.h"
 #include "edc_init_env.h"
 #include "edc_error.h"
 #include "edc_path.h"
+#include "edc_scheduler.h"
+#include "edc_session.h"
+#include "edc_session_manager.h"
+#include "edc_task.h"
+#include "edc_task_group.h"
 #include "uv.h"
+#include "test_ws.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +32,7 @@ static int g_pass = 0, g_fail = 0;
 static const char *kServer =
     "import sys,json,os\n"
     "extra=sys.argv[1] if len(sys.argv)>1 else ''\n"
+    "empty=sys.argv[2] if len(sys.argv)>2 else ''\n"
     "for line in sys.stdin:\n"
     "    line=line.strip()\n"
     "    if not line: continue\n"
@@ -38,7 +46,9 @@ static const char *kServer =
     "        tools=[{'name':'hello','description':'say hello',"
     "'inputSchema':{'type':'object','properties':{'who':{'type':'string'}},'required':['who']}},"
     "{'name':long_name,'description':'long','inputSchema':{'type':'object','properties':{}}}]\n"
-    "        if extra and os.path.exists(extra):\n"
+    "        if empty and os.path.exists(empty):\n"
+    "            tools=[]\n"
+    "        elif extra and os.path.exists(extra):\n"
     "            tools.append({'name':'extra','description':'added later',"
     "'inputSchema':{'type':'object','properties':{}}})\n"
     "        res={'tools':tools}\n"
@@ -68,6 +78,62 @@ static void tool_done(struct edc_toolbox_call_ctx *ctx, sds text, EdcError *err)
     if (err) got_error++;
 }
 
+/* ── the back-fill notifies a GROUP once, not once per task in it ─────────────
+ *
+ * edc_session_manager_foreach_task walks tasks, but a group's transcript is a single object:
+ * a group holding N loaded tasks had N identical "the tool set changed" notices appended to
+ * it, and logged N identical lines. On a real session that meant four copies of a 28-tool
+ * manifest per change, once a minute -- the largest single source of growth in both the log
+ * and the context window.
+ *
+ * The assertion is on the notice count itself (tool_deltas), because that is the thing that
+ * was wrong; a log-only assertion would pass while the transcript still grew. */
+static void test_backfill_notifies_each_group_once(struct edc_config *conf, struct edc_toolbox *tb,
+                                                   struct edc_mcp_registry *r,
+                                                   struct edc_scheduler *sched,
+                                                   struct edc_session_manager *sm)
+{
+    printf("\n-- back-fill notifies each group once\n");
+    edc_test_workspace(); /* open the disposable store: creating a session needs it */
+    CHECK(sched && sm, "fixture session manager and scheduler exist");
+    if (!sched || !sm)
+        return;
+    struct edc_session *sess = edc_session_manager_create(sm, "Backfill");
+    CHECK(sess != NULL, "fixture session created");
+    if (!sess)
+        return;
+
+    /* Group A: leader + one member, i.e. TWO tasks sharing ONE transcript. */
+    struct edc_task *leader =
+        edc_task_new(edc_test_id("bf-leader"), sess->session_id, 0, "leader", edc_channel_adapter);
+    struct edc_task_group *ga = edc_task_group_new(leader);
+    edc_session_add_group(sess, ga);
+    struct edc_task *member =
+        edc_task_new(edc_test_id("bf-member"), sess->session_id, 0, "member", edc_channel_adapter);
+    edc_task_group_add_task(ga, member);
+    ga->tools_decl = edc_toolset_resolve(tb, NULL, EDC_TOOL_SCOPE_NORMAL);
+
+    /* Group B: no tools_decl -- the visitor must skip it rather than resolve a set for it. */
+    struct edc_task *lonely =
+        edc_task_new(edc_test_id("bf-lonely"), sess->session_id, 0, "lonely", edc_channel_adapter);
+    struct edc_task_group *gb = edc_task_group_new(lonely);
+    edc_session_add_group(sess, gb);
+    gb->tools_decl = NULL;
+
+    CHECK(ga->member_count == 2, "the fixture group really holds two tasks (got %d)", ga->member_count);
+
+    cJSON *added = cJSON_CreateArray();
+    cJSON *entry = cJSON_CreateObject();
+    cJSON_AddStringToObject(entry, "name", "mcp__fake__hello");
+    cJSON_AddItemToArray(added, entry);
+    edc_mcp_backfill_for_test(r, added);
+    cJSON_Delete(added);
+
+    const int notices = ga->tool_deltas ? cJSON_GetArraySize(ga->tool_deltas) : 0;
+    CHECK(notices == 1, "the two-task group was notified exactly once (got %d notices)", notices);
+    CHECK(gb->tool_deltas == NULL, "the group without a tool declaration was left alone");
+}
+
 int main(void)
 {
     setbuf(stdout, NULL);
@@ -90,11 +156,15 @@ int main(void)
      * "a changed tools/list still registers" half of the refresh test. */
     char extra_path[600];
     snprintf(extra_path, sizeof(extra_path), "%s/extra", home);
+    /* ...and serves an EMPTY tool list once this one exists: the switch for the
+     * "a tools/list with no tools at all" case. */
+    char empty_path[600];
+    snprintf(empty_path, sizeof(empty_path), "%s/empty", home);
     snprintf(cfgpath, sizeof(cfgpath), "%s/mcp.json", edcdir);
     f = fopen(cfgpath, "w");
-    fprintf(f, "{\"mcpServers\":{\"fake\":{\"command\":\"python3\",\"args\":[\"%s\",\"%s\"]},"
+    fprintf(f, "{\"mcpServers\":{\"fake\":{\"command\":\"python3\",\"args\":[\"%s\",\"%s\",\"%s\"]},"
               "\"off\":{\"command\":\"python3\",\"args\":[\"%s\"],\"enabled\":false}}}", script,
-            extra_path, script);
+            extra_path, empty_path, script);
     fclose(f);
     /* Generate a valid config.json via the normal init path. */
     if (!edc_init_env(edcdir, true))
@@ -115,7 +185,13 @@ int main(void)
     uv_loop_t loop;
     uv_loop_init(&loop);
     struct edc_toolbox *tb = edc_toolbox_new(conf, NULL, NULL);
-    struct edc_mcp_registry *r = edc_mcp_registry_new(&loop, conf, tb, NULL, NULL);
+    /* A scheduler (with a borrowed session manager) from the start: the group back-fill runs
+     * through it, and the "notify each group once" case below needs groups to live in it. */
+    struct edc_session_manager *sm = edc_session_manager_new(conf);
+    struct edc_scheduler *sched = edc_scheduler_new(conf);
+    if (sched)
+        sched->sessions = sm; /* borrowed; freed explicitly below */
+    struct edc_mcp_registry *r = edc_mcp_registry_new(&loop, conf, tb, sched, NULL);
     CHECK(r != NULL && edc_mcp_registry_server_count(r) == 1, "one server configured");
     if (r)
     {
@@ -176,6 +252,32 @@ int main(void)
                   "a changed tools/list did register the new tool (the refresh was real)");
             CHECK(edc_toolbox_find(tb, "mcp__fake__hello") != before_refresh,
                   "and the changed set did re-register the existing tools");
+
+            /* A tools/list that returns NO tools at all: the signature is empty, the set is
+             * genuinely different, so the server's tools must be withdrawn. This is also the
+             * only case that reaches the empty-list guard in tool_set_signature. */
+            printf("\n-- a tools/list with no tools withdraws them\n");
+            FILE *mkempty = fopen(empty_path, "w");
+            if (mkempty) fclose(mkempty);
+            edc_mcp_registry_refresh_for_test(r, "fake");
+            for (int i = 0; i < 200 && edc_toolbox_find(tb, "mcp__fake__hello"); i++)
+            {
+                uv_run(&loop, UV_RUN_NOWAIT);
+                uv_sleep(10);
+            }
+            CHECK(edc_toolbox_find(tb, "mcp__fake__hello") == NULL,
+                  "an empty tools/list withdrew the previously registered tool");
+            CHECK(edc_toolbox_find(tb, "mcp__fake__extra") == NULL, "and the other one too");
+            /* Restore, or every later case in this file would run against a tool-less server. */
+            remove(empty_path);
+            edc_mcp_registry_refresh_for_test(r, "fake");
+            for (int i = 0; i < 200 && !edc_toolbox_find(tb, "mcp__fake__hello"); i++)
+            {
+                uv_run(&loop, UV_RUN_NOWAIT);
+                uv_sleep(10);
+            }
+            CHECK(edc_toolbox_find(tb, "mcp__fake__hello") != NULL,
+                  "and a non-empty list brings them back");
 
             struct edc_toolbox_call_ctx *ctx = edc_toolbox_call_ctx_new(tb, 0, NULL, NULL, NULL);
             cJSON *args = cJSON_CreateObject();
@@ -249,6 +351,35 @@ int main(void)
             CHECK(edc_toolbox_find(tb, "mcp__fake__hello") != NULL, "tool re-registered after reconnect");
             free(ctx);
             if (got_text) sdsfree(got_text);
+            got_text = NULL;
+
+            /* A SECOND crash in the same process: retry_count has been reset by the successful
+             * start, and this exercises the backoff re-arm on a server that flaps rather than
+             * dies once -- the case a real long-running session hits. */
+            printf("\n-- a second disconnect reconnects again\n");
+            seen_call = false; got_error = 0;
+            ctx = edc_toolbox_call_ctx_new(tb, 0, NULL, NULL, NULL);
+            cJSON *crash2 = cJSON_CreateObject();
+            cJSON_AddStringToObject(crash2, "who", "crash");
+            edc_toolbox_exec(ctx, "mcp__fake__hello", crash2, tool_done);
+            cJSON_Delete(crash2);
+            const int before_reconnects = edc_mcp_registry_reconnect_count(r);
+            for (int i = 0; i < 500 && edc_mcp_registry_reconnect_count(r) == before_reconnects; i++)
+            {
+                uv_run(&loop, UV_RUN_NOWAIT);
+                uv_sleep(10);
+            }
+            for (int i = 0; i < 100 && !edc_toolbox_find(tb, "mcp__fake__hello"); i++)
+            {
+                uv_run(&loop, UV_RUN_NOWAIT);
+                uv_sleep(10);
+            }
+            CHECK(edc_mcp_registry_reconnect_count(r) > before_reconnects,
+                  "the second disconnect also reconnected (count=%d)", edc_mcp_registry_reconnect_count(r));
+            CHECK(edc_toolbox_find(tb, "mcp__fake__hello") != NULL, "and its tools came back");
+            free(ctx);
+            if (got_text) sdsfree(got_text);
+            got_text = NULL;
 
             /* Manual controls: disable unregisters tools, enable reconnects, reconnect rebuilds.
              * An unknown name is a no-op (covers the name-miss paths). */
@@ -284,12 +415,27 @@ int main(void)
             sds status = edc_mcp_registry_status(r);
             CHECK(status && strstr(status, "fake") != NULL, "status lists the server");
             sdsfree(status);
+
+            printf("\n-- NULL guards on the test hooks\n");
+            /* Both arms of the `!r || !name` guard: a hook that dereferences NULL would take
+             * the whole test binary down, and these are the only callers that can pass NULL. */
+            edc_mcp_registry_refresh_for_test(NULL, "fake");
+            edc_mcp_registry_refresh_for_test(r, NULL);
+            edc_mcp_registry_refresh_for_test(NULL, NULL);
+            edc_mcp_backfill_for_test(NULL, NULL);
+            CHECK(true, "the test hooks tolerate NULL arguments");
+
+            /* Runs last: it creates its own session/group fixtures in |sched|. */
+            test_backfill_notifies_each_group_once(conf, tb, r, sched, sm);
         }
         edc_mcp_registry_free(r);
     }
     edc_toolbox_free(tb);
     for (int i = 0; i < 30; i++) uv_run(&loop, UV_RUN_NOWAIT);
     uv_loop_close(&loop);
+    /* The scheduler borrowed the session manager: free the manager first, then the scheduler. */
+    edc_session_manager_free(sm);
+    edc_scheduler_free(sched);
     edc_config_free(conf);
 
     char cmd[700];

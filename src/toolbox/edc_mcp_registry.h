@@ -10,6 +10,7 @@ struct edc_config;
 struct edc_scheduler;
 struct uv_loop_s;
 struct edc_mcp_registry;
+struct cJSON;
 
 /* Create the registry and start all enabled servers from <edc_home>/mcp.json. Runs on the
  * runner thread. |loop| is the runner loop; |sched| is used for foreach_task tool-set backfill;
@@ -42,5 +43,10 @@ extern int edc_mcp_registry_reconnect_count(struct edc_mcp_registry *r);
  * does on its own. Exists because that timer is the only thing that exercises the
  * "identical tool set must be a no-op" path, and a test cannot wait a minute for it. */
 extern void edc_mcp_registry_refresh_for_test(struct edc_mcp_registry *r, const char *name);
+
+/* Test hook: run the group back-fill directly with a caller-supplied "added" array. The real
+ * path only reaches it through a tools/list that changed, which makes the per-group
+ * deduplication awkward to pin down (it needs a group holding several loaded tasks). */
+extern void edc_mcp_backfill_for_test(struct edc_mcp_registry *r, struct cJSON *added);
 
 #endif /* __EDC_MCP_REGISTRY_H__ */

@@ -67,6 +67,14 @@ static void *server_thread(void *arg)
             const char *h = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
             send(fd, h, strlen(h), 0); close(fd); continue;
         }
+        /* Fail the first attempt, then behave: the outage-then-recovery path. The client's
+         * backoff after the first failure is 1s, so the second attempt is the one that
+         * streams. */
+        if (strncmp(req, "GET /flaky ", 10) == 0 && conns == 1)
+        {
+            const char *h = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n";
+            send(fd, h, strlen(h), 0); close(fd); continue;
+        }
         const char *headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
         send(fd, headers, strlen(headers), 0);
         /* Two events, then hold the connection open -- except the FIRST one, which is closed
@@ -133,15 +141,19 @@ static void on_sse(void *ctx, int ev, sds data)
  * outage, not one per retry. Counted here because "the log stayed readable" is the property
  * being fixed, and only a log assertion can see it. */
 static int g_sse_failure_warns = 0;
+static int g_sse_not_stream_warns = 0;
+static int g_sse_restored = 0;
 
 static void capture_log(log_Event *ev)
 {
-    if (ev->level != LOG_WARN)
-        return;
     char msg[256];
     vsnprintf(msg, sizeof(msg), ev->fmt, ev->ap);
-    if (strstr(msg, "sse: non-2xx response"))
+    if (ev->level == LOG_WARN && strstr(msg, "sse: non-2xx response"))
         g_sse_failure_warns++;
+    else if (ev->level == LOG_WARN && strstr(msg, "is not text/event-stream"))
+        g_sse_not_stream_warns++;
+    else if (ev->level == LOG_INFO && strstr(msg, "stream restored"))
+        g_sse_restored++;
 }
 
 int main(void)
@@ -273,6 +285,81 @@ int main(void)
             shutdown(srv3.listen_fd, SHUT_RDWR);
             pthread_join(srv3.thread, NULL);
             close(srv3.listen_fd);
+        }
+    }
+    /* A 200 response that is NOT an event stream is a different failure from a non-2xx: the
+     * server answered but never opened a stream. It must be reported the same way -- once,
+     * with the reason -- and the client must not treat it as connected. */
+    {
+        struct server srv4;
+        if (server_start(&srv4) != 0)
+        {
+            CHECK(false, "could not start the non-SSE server");
+        }
+        else
+        {
+            char url4[160];
+            snprintf(url4, sizeof(url4), "http://127.0.0.1:%d/bad", srv4.port);
+            struct seen s4;
+            memset(&s4, 0, sizeof(s4));
+            const int before4 = g_sse_not_stream_warns;
+            struct edc_https_sse_client *c4 = edc_https_sse_client_new(url4, NULL, NULL, on_sse, &s4);
+            CHECK(c4 != NULL, "sse client created against a non-SSE response");
+            if (c4)
+            {
+                for (int i = 0; i < 500 && srv4.served < 2; i++)
+                    uv_sleep(10);
+                CHECK(srv4.served >= 2, "the client retried the non-SSE response (got %d)", srv4.served);
+                CHECK(s4.connected == 0, "a non-SSE response is never reported as connected (got %d)",
+                      s4.connected);
+                CHECK(g_sse_not_stream_warns - before4 == 1,
+                      "and it is one warning, not one per retry (got %d)", g_sse_not_stream_warns - before4);
+                edc_https_sse_client_free(c4);
+            }
+            srv4.stop = 1;
+            shutdown(srv4.listen_fd, SHUT_RDWR);
+            pthread_join(srv4.thread, NULL);
+            close(srv4.listen_fd);
+        }
+    }
+
+    /* Outage then recovery: the first attempt fails, the reconnect succeeds. The failure is
+     * the warning; the recovery is its own single line carrying the attempt count, so a
+     * reader can tell a flapping stream from one that never came back. */
+    {
+        struct server srv5;
+        if (server_start(&srv5) != 0)
+        {
+            CHECK(false, "could not start the recovery server");
+        }
+        else
+        {
+            char url5[160];
+            snprintf(url5, sizeof(url5), "http://127.0.0.1:%d/flaky", srv5.port);
+            struct seen s5;
+            memset(&s5, 0, sizeof(s5));
+            const int before5 = g_sse_failure_warns;
+            const int before5r = g_sse_restored;
+            struct edc_https_sse_client *c5 = edc_https_sse_client_new(url5, NULL, NULL, on_sse, &s5);
+            CHECK(c5 != NULL, "sse client created against a flaky stream");
+            if (c5)
+            {
+                /* The first attempt is refused (503); the backoff is 1s, so wait for the
+                 * second attempt to connect, then for the recovery line. */
+                for (int i = 0; i < 600 && s5.connected < 1; i++)
+                    uv_sleep(10);
+                CHECK(s5.connected >= 1, "the reconnect succeeded after the outage (got %d)", s5.connected);
+                CHECK(g_sse_failure_warns - before5 == 1,
+                      "the outage was one warning (got %d)", g_sse_failure_warns - before5);
+                CHECK(g_sse_restored - before5r == 1,
+                      "recovery was reported once (got %d)", g_sse_restored - before5r);
+                edc_https_sse_client_free(c5);
+            }
+            srv5.stop = 1;
+            shutdown(srv5.listen_fd, SHUT_RDWR);
+            pthread_join(srv5.thread, NULL);
+            close(srv5.listen_fd);
+            for (int i = 0; i < 4; i++) if (s5.payloads[i]) sdsfree(s5.payloads[i]);
         }
     }
     printf("\n=== %d passed, %d failed ===\n", g_pass, g_fail);

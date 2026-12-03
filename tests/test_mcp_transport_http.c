@@ -340,6 +340,54 @@ int main(void)
         }
     }
 
+    /* timeout_ms <= 0 means "not configured", not "no deadline": the transport falls back to
+     * the default, exactly like the stdio transport. Without that arm a `0` in mcp.json would
+     * leave the request with no deadline at all.
+     *
+     * The pair is what makes this meaningful: 1ms against the same 700ms server MUST fail, so
+     * "0 succeeded" cannot be explained by the deadline never being installed. (What the pair
+     * does not prove is that the fallback is exactly 15000 -- that would need a server slower
+     * than the default -- so the value itself is pinned by the code comment above
+     * MCP_HTTP_DEFAULT_TIMEOUT_MS rather than by an assertion.) */
+    {
+        struct ctx tinyc;
+        memset(&tinyc, 0, sizeof(tinyc));
+        tinyc.loop = &loop;
+        struct edc_mcp_transport *tiny_t =
+            edc_mcp_transport_http_new(&loop, NULL, url, NULL, 1, on_reply, on_notify, &tinyc);
+        CHECK(tiny_t != NULL, "transport with a 1ms timeout created");
+        if (tiny_t)
+        {
+            sds f = edc_mcp_jsonrpc_request(62, "slowresp", NULL);
+            edc_mcp_transport_send(tiny_t, f);
+            sdsfree(f);
+            for (int i = 0; i < 150 && tinyc.replies == 0; i++)
+                uv_sleep(20);
+            CHECK(tinyc.replies == 1 && tinyc.got_error == 1,
+                  "a 1ms deadline fails on the slow server (control for the case below)");
+            edc_mcp_transport_free(tiny_t);
+        }
+
+        struct ctx defc;
+        memset(&defc, 0, sizeof(defc));
+        defc.loop = &loop;
+        struct edc_mcp_transport *def_t =
+            edc_mcp_transport_http_new(&loop, NULL, url, NULL, 0, on_reply, on_notify, &defc);
+        CHECK(def_t != NULL, "transport with timeout_ms=0 created");
+        if (def_t)
+        {
+            sds f = edc_mcp_jsonrpc_request(63, "slowresp", NULL);
+            edc_mcp_transport_send(def_t, f);
+            sdsfree(f);
+            for (int i = 0; i < 150 && defc.replies == 0; i++)
+                uv_sleep(20);
+            CHECK(defc.replies == 1, "the call got a reply (got %d)", defc.replies);
+            CHECK(defc.got_error == 0 && defc.result_ok,
+                  "timeout_ms=0 fell back to the default deadline, long enough for a 700ms answer");
+            edc_mcp_transport_free(def_t);
+        }
+    }
+
     /* A remote http:// URL that cannot be reached still surfaces as an error reply instead of
      * silently dropping the call. (.invalid is reserved and never resolves.) This is the same
      * guarantee the old synchronous refusal gave, now carried by the async failure path. */

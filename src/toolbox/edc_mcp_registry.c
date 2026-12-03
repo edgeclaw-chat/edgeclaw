@@ -381,12 +381,12 @@ static void on_retry_timer(uv_timer_t *timer)
     if (s->registry->closing || !s->cfg->enabled)
         return;
     s->registry->reconnect_count++;
-    /* A server that stays down is retried once a minute forever; the first attempt is the
-     * news, the rest are the same attempt with a bigger number. */
-    if (s->retry_count == 0)
-        log_info("mcp: reconnecting '%s'", s->cfg->name);
-    else
-        log_debug("mcp: reconnecting '%s' (attempt %d)", s->cfg->name, s->retry_count + 1);
+    /* Debug only, and unconditionally: the news of an outage is the "disconnected" line in
+     * on_server_disconnect below, which fires once because it checks retry_count BEFORE the
+     * increment. Here retry_count is always >= 1 (the disconnect path incremented it before
+     * arming this timer), so an `if (retry_count == 0) log_info(...)` branch here could never
+     * run -- it was dead code with a misleading comment, caught by patch coverage. */
+    log_debug("mcp: reconnecting '%s' (attempt %d)", s->cfg->name, s->retry_count + 1);
     start_server(s);
 }
 
@@ -397,12 +397,13 @@ static void on_server_disconnect(void *ctx, const char *reason)
     struct mcp_server *s = (struct mcp_server *)ctx;
     if (s->registry->closing)
         return;
-    /* Same rule as the retry timer: a flapping server would otherwise write one warning per
-     * flap. The transition is worth a warning; the repetition is not. */
-    if (s->retry_count == 0)
-        log_warn("mcp: server '%s' disconnected: %s", s->cfg->name, reason ? reason : "?");
-    else
-        log_debug("mcp: server '%s' disconnected again: %s", s->cfg->name, reason ? reason : "?");
+    /* One line per disconnect. This used to branch on `retry_count == 0` to demote repeats to
+     * debug, but start_server() resets retry_count on every start attempt, so the "again" arm
+     * could never run -- dead code pretending to suppress something. Removing it is honest:
+     * each disconnect IS a distinct transition out of a working state, and the retry noise the
+     * user reported came from the retry timer (silenced below) and the per-request lines in
+     * edc_https_client, not from this one. */
+    log_warn("mcp: server '%s' disconnected: %s", s->cfg->name, reason ? reason : "?");
     unregister_server_tools(s);
     s->retry_count++;
     int delay_ms = 1000;
@@ -644,4 +645,11 @@ void edc_mcp_registry_refresh_for_test(struct edc_mcp_registry *r, const char *n
                 edc_mcp_client_refresh_tools(s->client);
             return;
         }
+}
+
+void edc_mcp_backfill_for_test(struct edc_mcp_registry *r, struct cJSON *added)
+{
+    if (!r)
+        return;
+    edc_mcp_backfill_groups(r->sched, added, r);
 }
