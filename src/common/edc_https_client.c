@@ -518,6 +518,52 @@ static bool edc_https_url_is_plaintext(const char *url)
     return url && strncasecmp(url, "http://", 7) == 0;
 }
 
+/* ── Warn at most once per (kind, host) ──
+ * These warnings describe a property of the SERVER, not of the request. An MCP server reached
+ * over http:// is one POST per tool call, and the proxy decision is the same for every request
+ * to a host -- so logging per request turned one setting into tens of thousands of identical
+ * lines, buried the line that mattered and made the log unreadable. The first line says
+ * everything the thousandth would; repeats drop to log_debug, which a release build filters out
+ * and a debug build keeps as a trail.
+ *
+ * A small fixed table, not a hash: past EDC_HTTPS_WARNED_MAX distinct (kind, host) pairs we
+ * stop remembering rather than grow without bound. Eight plaintext or proxy-broken hosts in one
+ * process is not a deployment that exists. */
+#define EDC_HTTPS_WARNED_MAX 8
+static uv_once_t warned_once = UV_ONCE_INIT;
+static uv_mutex_t warned_lock;
+static char *warned_keys[EDC_HTTPS_WARNED_MAX];
+static int warned_count;
+
+static void edc_https_warned_init(void)
+{
+    uv_mutex_init(&warned_lock);
+}
+
+static bool edc_https_warn_first_time(const char *kind, const char *host)
+{
+    uv_once(&warned_once, edc_https_warned_init);
+    const char *h = host ? host : "?";
+    bool first = false;
+    uv_mutex_lock(&warned_lock);
+    int i = 0;
+    for (; i < warned_count; i++)
+    {
+        size_t klen = strlen(kind);
+        if (strncmp(warned_keys[i], kind, klen) == 0 && warned_keys[i][klen] == '|' &&
+            strcmp(warned_keys[i] + klen + 1, h) == 0)
+            break;
+    }
+    if (i == warned_count)
+    {
+        first = true; /* not seen before: this line is news */
+        if (warned_count < EDC_HTTPS_WARNED_MAX)
+            warned_keys[warned_count++] = sdscatprintf(sdsempty(), "%s|%s", kind, h);
+    }
+    uv_mutex_unlock(&warned_lock);
+    return first;
+}
+
 static struct edc_https_request *edc_https_request_new(struct edc_https_client *client, const char *url,
                                                        edc_https_event_fn fn, void *priv, int redirects_left)
 {
@@ -571,10 +617,15 @@ static struct edc_https_request *edc_https_request_new(struct edc_https_client *
         /* Not refused, but never silent: this request will put its headers -- possibly
          * Authorization -- on the wire in the clear. A user who wrote http:// for an internal
          * server means it; anyone else should hear about it here rather than from a packet
-         * capture. */
-        log_warn("edc_https_client: plaintext http:// to non-loopback host '%s' -- request headers, "
-                 "including any credentials, are sent unencrypted",
-                 req->url_parser.host ? req->url_parser.host : "?");
+         * capture. Once per host, not once per request: this is a property of the target
+         * server, and a busy MCP session would otherwise repeat it thousands of times. No
+         * repeat at debug level either -- a debug build keeps DEBUG lines in the same file, so
+         * "quieter" has to mean silent or it is not quieter at all. */
+        const char *host = req->url_parser.host ? req->url_parser.host : "?";
+        if (edc_https_warn_first_time("plaintext", host))
+            log_warn("edc_https_client: plaintext http:// to non-loopback host '%s' -- request headers, "
+                     "including any credentials, are sent unencrypted",
+                     host);
     }
     req->port = req->url_parser.port ? req->url_parser.port : (req->plaintext ? 80 : 443);
 
@@ -597,15 +648,22 @@ static struct edc_https_request *edc_https_request_new(struct edc_https_client *
             req->proxy_port = proxy.port;
             req->proxy_auth = proxy.auth;
             req->proxy_state = 0;
-            log_info("edc_https_client: %s via proxy %s:%d", req->url_parser.host, req->proxy_host, req->proxy_port);
+            /* Same route decision for every request to this host: log it once, and stay quiet
+             * after that (a repeated log_debug is not quieter -- a debug build keeps DEBUG
+             * lines in the same file as INFO). */
+            if (edc_https_warn_first_time("proxy", req->url_parser.host))
+                log_info("edc_https_client: %s via proxy %s:%d", req->url_parser.host, req->proxy_host,
+                         req->proxy_port);
         }
         else if (why)
         {
             /* Configured but unusable (a socks proxy, a malformed value). Said out loud rather
              * than silently going direct: a direct connection is exactly what the user's proxy
-             * was meant to prevent, and on a locked-down network it just fails obscurely. */
-            log_warn("edc_https_client: not using a proxy for %s: %s; connecting directly",
-                     req->url_parser.host, why);
+             * was meant to prevent, and on a locked-down network it just fails obscurely. Once
+             * per host -- per request it is the same sentence forever. */
+            if (edc_https_warn_first_time("no-proxy", req->url_parser.host))
+                log_warn("edc_https_client: not using a proxy for %s: %s; connecting directly",
+                         req->url_parser.host, why);
         }
     }
 
@@ -944,7 +1002,12 @@ static void edc_https_on_timeout(uv_timer_t *timer)
     /* Report the deadline actually in force: a per-request override (possibly idle-based) is
      * what the caller configured, not the global default. */
     int ms = req->request_timeout_ms > 0 ? req->request_timeout_ms : edc_https_timeout_ms();
-    log_error("edc_https_client: request timed out after %d ms: %s", ms, req->url ? req->url : "(no url)");
+    /* Name the target, not req->url: yuarel_parse() is destructive and splits it in place, so
+     * by this point req->url holds only the scheme -- a real log line read
+     * "request timed out after 15000 ms: http", which says nothing about WHICH request hung. */
+    log_error("edc_https_client: request timed out after %d ms: %s://%s:%d%s", ms,
+              req->plaintext ? "http" : "https", req->url_parser.host ? req->url_parser.host : "?",
+              req->port, req->request_target ? req->request_target : "/");
 
     sds message = sdscatprintf(sdsnew(NULL), "request timed out after %d ms", ms);
     req->fn(req, EDC_HTTPS_EVENT_ERROR, message);
@@ -1163,7 +1226,9 @@ static bool edc_https_client_drive_mbedtls_read(struct edc_https_request *req)
 
     if (ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
     {
-        log_info("mbedtls ssl : peer close notify.");
+        /* Not logged: every normal TLS response ends this way, so this was one line per
+         * request -- 1785 of them in one day of real use -- and it says nothing a completed
+         * response does not already say. A real read failure below is still an error. */
         edc_https_close_once((uv_handle_t *)req, edc_https_on_tcp_close);
         return false;
     }

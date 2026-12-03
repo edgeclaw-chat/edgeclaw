@@ -56,6 +56,7 @@ struct mcp_server
     struct edc_mcp_registry *registry;
     sds *registered;   /* full tool names we put in the toolbox (owned) */
     int n_registered;
+    sds tool_sig;      /* signature of the last registered set: a refresh that matches is a no-op */
     uv_timer_t retry_timer; /* backoff timer for auto-reconnect (lives on runner loop) */
     int retry_count;        /* consecutive failures, for backoff */
     struct mcp_server *next;
@@ -176,11 +177,65 @@ static void mcp_tool_abort(struct edc_toolbox_call_ctx *ctx)
 }
 
 /* ---- client callbacks ---- */
+
+static int cmp_str_ptr(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+/* A signature of the tool set a tools/list returned: the description and the schema of every
+ * tool, sorted by name so a server that reorders its list is not mistaken for a change.
+ *
+ * Why this exists: on_tools() runs on the initial list, on every push notification AND on the
+ * 60-second periodic refresh (the fallback for servers without a push channel). Every call used
+ * to unregister all tools, re-register them and back-fill every loaded group -- so an unchanged
+ * list still appended a "toolset changed" notice to each group's transcript and logged a line
+ * per task, once a minute, forever. On a real session that was the second-biggest source of log
+ * volume after the HTTPS lines, and it grew the transcript for no reason at all. */
+static sds tool_set_signature(struct edc_mcp_tool_list *list)
+{
+    if (!list || list->count <= 0)
+        return sdsempty();
+    char **parts = calloc((size_t)list->count, sizeof(*parts));
+    if (!parts)
+        return sdsempty();
+    for (int i = 0; i < list->count; i++)
+    {
+        struct edc_mcp_tool_def *d = &list->tools[i];
+        char *schema = d->input_schema ? cJSON_PrintUnformatted(d->input_schema) : NULL;
+        parts[i] = sdscatprintf(sdsempty(), "%s\x1f%s\x1f%s", d->name ? d->name : "",
+                                d->description ? d->description : "", schema ? schema : "");
+        if (schema)
+            cJSON_free(schema);
+    }
+    qsort(parts, (size_t)list->count, sizeof(*parts), cmp_str_ptr);
+    sds sig = sdsempty();
+    for (int i = 0; i < list->count; i++)
+    {
+        sig = sdscatsds(sig, parts[i]);
+        sig = sdscat(sig, "\x1e");
+        sdsfree(parts[i]);
+    }
+    free(parts);
+    return sig;
+}
+
 static void on_tools(void *ctx, struct edc_mcp_client *client, struct edc_mcp_tool_list *list)
 {
     struct mcp_server *s = (struct mcp_server *)ctx;
     struct edc_mcp_registry *r = s->registry;
     const char *server_name = s->cfg->name;
+
+    /* Refresh with an identical set: nothing to register, nothing to tell any group. Returning
+     * here is the whole point -- it keeps the transcript clean and the log quiet. */
+    sds sig = tool_set_signature(list);
+    if (s->tool_sig && strcmp(s->tool_sig, sig) == 0)
+    {
+        sdsfree(sig);
+        return;
+    }
+    sdsfree(s->tool_sig);
+    s->tool_sig = sig;
 
     /* Drop tools registered by a previous list (a refreshed tools/list may change the set). */
     for (int i = 0; i < s->n_registered; i++)
@@ -260,17 +315,31 @@ static void on_call(void *ctx, int64_t id, cJSON *result, const char *error)
 /* edc_toolset_note_change needs a toolbox; the foreach_task callback reaches it through this. */
 static struct edc_toolbox *backfill_tb = NULL;
 
-struct backfill_ctx { cJSON *added; };
+struct backfill_ctx
+{
+    cJSON *added;
+    /* Groups already notified. The walk visits TASKS, and a group with four loaded tasks was
+     * therefore told the same thing four times: four identical log lines and four identical
+     * notices appended to one transcript. The set is tiny (one entry per group, usually one or
+     * two) and this is the rare path, so a linear scan beats any cleverer structure. */
+    struct edc_task_group **seen;
+    size_t n_seen;
+};
+
 static void backfill_visit(void *p, struct edc_task *task)
 {
     struct backfill_ctx *bc = p;
     struct edc_task_group *g = task ? task->group : NULL;
     if (!g || !g->tools_decl)
         return;
-    /* Note: duplicates across tasks in one group are harmless -- note_change with an added
-     * schema that already exists is idempotent on the declaration set, but it would append
-     * multiple notices. Dedup with a marker on the ctx would be ideal; for now the common case
-     * is one active task per group, and a repeated notice is cosmetic. */
+    for (size_t i = 0; i < bc->n_seen; i++)
+        if (bc->seen[i] == g)
+            return; /* this group has already been told */
+    struct edc_task_group **grown = realloc(bc->seen, (bc->n_seen + 1) * sizeof(*grown));
+    if (!grown)
+        return; /* out of memory: skip the duplicate check rather than notify twice */
+    bc->seen = grown;
+    bc->seen[bc->n_seen++] = g;
     edc_toolset_note_change(backfill_tb, g, bc->added, NULL, 0, "mcp tools connected");
 }
 
@@ -278,10 +347,11 @@ static void edc_mcp_backfill_groups(struct edc_scheduler *sched, cJSON *added, s
 {
     if (!sched || !added)
         return;
-    struct backfill_ctx bc = { added };
+    struct backfill_ctx bc = { added, NULL, 0 };
     backfill_tb = r->tb;
     edc_session_manager_foreach_task(sched->sessions, backfill_visit, &bc);
     backfill_tb = NULL;
+    free(bc.seen);
 }
 
 /* ---- lifecycle ---- */
@@ -295,6 +365,13 @@ static void unregister_server_tools(struct mcp_server *s)
     free(s->registered);
     s->registered = NULL;
     s->n_registered = 0;
+    /* Forget the last set too: the next tools/list must be treated as new, or reconnecting to
+     * the same server would match the stale signature and return without re-registering. */
+    if (s->tool_sig)
+    {
+        sdsfree(s->tool_sig);
+        s->tool_sig = NULL;
+    }
 }
 
 /* Backoff reconnect: 1s, 2s, 4s ... capped at 60s. */
@@ -304,7 +381,12 @@ static void on_retry_timer(uv_timer_t *timer)
     if (s->registry->closing || !s->cfg->enabled)
         return;
     s->registry->reconnect_count++;
-    log_info("mcp: reconnecting '%s' (attempt %d)", s->cfg->name, s->retry_count + 1);
+    /* Debug only, and unconditionally: the news of an outage is the "disconnected" line in
+     * on_server_disconnect below, which fires once because it checks retry_count BEFORE the
+     * increment. Here retry_count is always >= 1 (the disconnect path incremented it before
+     * arming this timer), so an `if (retry_count == 0) log_info(...)` branch here could never
+     * run -- it was dead code with a misleading comment, caught by patch coverage. */
+    log_debug("mcp: reconnecting '%s' (attempt %d)", s->cfg->name, s->retry_count + 1);
     start_server(s);
 }
 
@@ -315,6 +397,12 @@ static void on_server_disconnect(void *ctx, const char *reason)
     struct mcp_server *s = (struct mcp_server *)ctx;
     if (s->registry->closing)
         return;
+    /* One line per disconnect. This used to branch on `retry_count == 0` to demote repeats to
+     * debug, but start_server() resets retry_count on every start attempt, so the "again" arm
+     * could never run -- dead code pretending to suppress something. Removing it is honest:
+     * each disconnect IS a distinct transition out of a working state, and the retry noise the
+     * user reported came from the retry timer (silenced below) and the per-request lines in
+     * edc_https_client, not from this one. */
     log_warn("mcp: server '%s' disconnected: %s", s->cfg->name, reason ? reason : "?");
     unregister_server_tools(s);
     s->retry_count++;
@@ -464,6 +552,7 @@ void edc_mcp_registry_free(struct edc_mcp_registry *r)
         }
         if (s->transport) edc_mcp_transport_free(s->transport);
         sdsfree(s->label);
+        if (s->tool_sig) sdsfree(s->tool_sig);
         /* The retry timer handle is embedded in s; libuv writes to it in uv__finish_close, so
          * s may only be freed from the timer's close callback (which touches no field). */
         if (!uv_is_closing((uv_handle_t *)&s->retry_timer))
@@ -543,4 +632,24 @@ int edc_mcp_registry_server_count(struct edc_mcp_registry *r)
 int edc_mcp_registry_reconnect_count(struct edc_mcp_registry *r)
 {
     return r ? r->reconnect_count : 0;
+}
+
+void edc_mcp_registry_refresh_for_test(struct edc_mcp_registry *r, const char *name)
+{
+    if (!r || !name)
+        return;
+    for (struct mcp_server *s = r->servers; s; s = s->next)
+        if (strcmp(s->cfg->name, name) == 0)
+        {
+            if (s->client)
+                edc_mcp_client_refresh_tools(s->client);
+            return;
+        }
+}
+
+void edc_mcp_backfill_for_test(struct edc_mcp_registry *r, struct cJSON *added)
+{
+    if (!r)
+        return;
+    edc_mcp_backfill_groups(r->sched, added, r);
 }

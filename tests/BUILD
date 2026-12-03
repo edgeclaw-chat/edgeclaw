@@ -1745,10 +1745,11 @@ cc_test(
 # Registry end-to-end: mcp.json -> toolbox tool registration and tool call via a stdio server.
 cc_test(
     name = "test_mcp_registry",
-    srcs = ["test_mcp_registry.c"],
+    srcs = ["test_mcp_registry.c", "test_ws.h", "test_fs_util.h"],
     deps = [
         "//src/toolbox:toolbox",
         "//src/common:common",
+        "//src/kernel:kernel",
         "@cjson//:cjson",
         "@sds//:sds",
         "@libuv",

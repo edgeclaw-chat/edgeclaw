@@ -23,8 +23,13 @@ struct http_impl
     sds session_id;          /* Mcp-Session-Id, remembered from responses */
     struct edc_https_sse_client *sse; /* GET SSE stream for server-initiated notifications */
     struct edc_mcp_transport *transport; /* back-pointer for enqueue */
+    int timeout_ms;          /* mcp.json timeout_ms: per-request idle deadline (never 0 here) */
     volatile int closing;
 };
+
+/* Default when mcp.json leaves timeout_ms out or sets it to 0: the same number the stdio
+ * transport uses, so "not configured" means one thing across both transports. */
+#define MCP_HTTP_DEFAULT_TIMEOUT_MS 15000
 
 /* SSE client callback (on the SSE client's network thread): marshal a JSON-RPC notification
  * onto the runner loop through the shared bridge. */
@@ -181,8 +186,12 @@ static void on_http_event(struct edc_https_request *req, int ev, void *data)
             sdsfree(hr->body);
             hr->body = NULL;
         }
-        /* idle deadline resets on each chunk; SSE stream stays alive. */
-        edc_https_request_set_timeout(req, 15000, true);
+        /* Idle deadline, restarting on each chunk so an SSE response that keeps trickling
+         * stays alive. The value is the configured mcp.json timeout_ms -- it used to be a
+         * hardcoded 15000 while the config field was read and then discarded, so a user who
+         * set timeout_ms saw no effect on an HTTP server at all. Same fallback rule as the
+         * stdio transport: <= 0 means "unset", not "no deadline". */
+        edc_https_request_set_timeout(req, impl->timeout_ms, true);
     }
     else if (ev == EDC_HTTPS_EVENT_HEADER)
     {
@@ -304,7 +313,6 @@ struct edc_mcp_transport *edc_mcp_transport_http_new(struct uv_loop_s *loop, con
                                                       edc_mcp_reply_fn reply_fn, edc_mcp_notify_fn notify_fn,
                                                       void *ctx)
 {
-    (void)timeout_ms; /* idle deadline is installed per-request in the HS callback (15s) */
     struct edc_mcp_transport *t = edc_mcp_transport_base_new(loop, reply_fn, notify_fn, ctx);
     if (!t)
         return NULL;
@@ -315,6 +323,7 @@ struct edc_mcp_transport *edc_mcp_transport_http_new(struct uv_loop_s *loop, con
         return NULL;
     }
     impl->transport = t;
+    impl->timeout_ms = timeout_ms > 0 ? timeout_ms : MCP_HTTP_DEFAULT_TIMEOUT_MS;
     impl->url = sdsnew(url);
     impl->headers = headers ? cJSON_Duplicate(headers, 1) : NULL;
     impl->client = edc_https_client_new(cacert_path);
