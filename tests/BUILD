@@ -2295,6 +2295,24 @@ cc_test(
 # Incremental rendering: replays Screen::DiffToString()'s bytes onto a virtual
 # terminal and compares the result cell by cell with a full repaint. A wrong
 # span, a split wide character or a leaked style shows up as a cell mismatch.
+# Style decorators must not sweep cells the stencil excludes: they clip their loop
+# bounds to Intersection(box_, stencil). These pin the ways that can go wrong
+# (clipping to the stencil alone, or an off-by-one leaving a visible cell bare),
+# and that no write reaches the shared out-of-range scratch cell any more.
+cc_test(
+    name = "test_style_clip",
+    srcs = ["test_style_clip.cpp"],
+    deps = [
+        "@ftxui//:dom",
+        "@ftxui//:screen",
+    ],
+    linkstatic = True,
+    linkopts = TUI_TEST_LINK_OPTS + select({
+        "//:windows": [],
+        "//conditions:default": ["-lm"],
+    }),
+)
+
 cc_test(
     name = "test_diff_render",
     srcs = ["test_diff_render.cpp"],

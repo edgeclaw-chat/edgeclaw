@@ -3,6 +3,7 @@ exports_files([
     "ftxui-conpty-input.patch",
     "ftxui-diff-render.patch",
     "ftxui-inline-cell-access.patch",
+    "ftxui-stencil-clip.patch",
     "log-format-attribute.patch",
     "sds-msvc.patch",
     "sed-static-link.patch",

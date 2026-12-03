@@ -1,0 +1,219 @@
+diff --git a/src/ftxui/dom/strikethrough.cpp b/src/ftxui/dom/strikethrough.cpp
+--- a/src/ftxui/dom/strikethrough.cpp
++++ b/src/ftxui/dom/strikethrough.cpp
+@@ -20,8 +20,14 @@
+     using NodeDecorator::NodeDecorator;
+ 
+     void Render(Screen& screen) override {
+-      for (int y = box_.y_min; y <= box_.y_max; ++y) {
+-        for (int x = box_.x_min; x <= box_.x_max; ++x) {
++      // Only the cells that can reach the screen. CellAt() would drop the
++      // rest onto a scratch cell anyway, and a decorator's box routinely
++      // extends past the stencil -- a scrolled bubble's box is in content
++      // coordinates, while the stencil is the visible viewport.
++      const Box area = Box::Intersection(box_, screen.stencil);
++
++      for (int y = area.y_min; y <= area.y_max; ++y) {
++        for (int x = area.x_min; x <= area.x_max; ++x) {
+           screen.CellAt(x, y).strikethrough = true;
+         }
+       }
+diff --git a/src/ftxui/dom/blink.cpp b/src/ftxui/dom/blink.cpp
+--- a/src/ftxui/dom/blink.cpp
++++ b/src/ftxui/dom/blink.cpp
+@@ -18,9 +18,15 @@
+   using NodeDecorator::NodeDecorator;
+ 
+   void Render(Screen& screen) override {
++    // Only the cells that can reach the screen. CellAt() would drop the
++    // rest onto a scratch cell anyway, and a decorator's box routinely
++    // extends past the stencil -- a scrolled bubble's box is in content
++    // coordinates, while the stencil is the visible viewport.
++    const Box area = Box::Intersection(box_, screen.stencil);
++
+     Node::Render(screen);
+-    for (int y = box_.y_min; y <= box_.y_max; ++y) {
+-      for (int x = box_.x_min; x <= box_.x_max; ++x) {
++    for (int y = area.y_min; y <= area.y_max; ++y) {
++      for (int x = area.x_min; x <= area.x_max; ++x) {
+         screen.CellAt(x, y).blink = true;
+       }
+     }
+diff --git a/src/ftxui/dom/inverted.cpp b/src/ftxui/dom/inverted.cpp
+--- a/src/ftxui/dom/inverted.cpp
++++ b/src/ftxui/dom/inverted.cpp
+@@ -18,9 +18,15 @@
+   using NodeDecorator::NodeDecorator;
+ 
+   void Render(Screen& screen) override {
++    // Only the cells that can reach the screen. CellAt() would drop the
++    // rest onto a scratch cell anyway, and a decorator's box routinely
++    // extends past the stencil -- a scrolled bubble's box is in content
++    // coordinates, while the stencil is the visible viewport.
++    const Box area = Box::Intersection(box_, screen.stencil);
++
+     Node::Render(screen);
+-    for (int y = box_.y_min; y <= box_.y_max; ++y) {
+-      for (int x = box_.x_min; x <= box_.x_max; ++x) {
++    for (int y = area.y_min; y <= area.y_max; ++y) {
++      for (int x = area.x_min; x <= area.x_max; ++x) {
+         screen.CellAt(x, y).inverted ^= true;
+       }
+     }
+diff --git a/src/ftxui/dom/underlined_double.cpp b/src/ftxui/dom/underlined_double.cpp
+--- a/src/ftxui/dom/underlined_double.cpp
++++ b/src/ftxui/dom/underlined_double.cpp
+@@ -20,8 +20,14 @@
+     using NodeDecorator::NodeDecorator;
+ 
+     void Render(Screen& screen) override {
+-      for (int y = box_.y_min; y <= box_.y_max; ++y) {
+-        for (int x = box_.x_min; x <= box_.x_max; ++x) {
++      // Only the cells that can reach the screen. CellAt() would drop the
++      // rest onto a scratch cell anyway, and a decorator's box routinely
++      // extends past the stencil -- a scrolled bubble's box is in content
++      // coordinates, while the stencil is the visible viewport.
++      const Box area = Box::Intersection(box_, screen.stencil);
++
++      for (int y = area.y_min; y <= area.y_max; ++y) {
++        for (int x = area.x_min; x <= area.x_max; ++x) {
+           screen.CellAt(x, y).underlined_double = true;
+         }
+       }
+diff --git a/src/ftxui/dom/underlined.cpp b/src/ftxui/dom/underlined.cpp
+--- a/src/ftxui/dom/underlined.cpp
++++ b/src/ftxui/dom/underlined.cpp
+@@ -18,9 +18,15 @@
+   using NodeDecorator::NodeDecorator;
+ 
+   void Render(Screen& screen) override {
++    // Only the cells that can reach the screen. CellAt() would drop the
++    // rest onto a scratch cell anyway, and a decorator's box routinely
++    // extends past the stencil -- a scrolled bubble's box is in content
++    // coordinates, while the stencil is the visible viewport.
++    const Box area = Box::Intersection(box_, screen.stencil);
++
+     Node::Render(screen);
+-    for (int y = box_.y_min; y <= box_.y_max; ++y) {
+-      for (int x = box_.x_min; x <= box_.x_max; ++x) {
++    for (int y = area.y_min; y <= area.y_max; ++y) {
++      for (int x = area.x_min; x <= area.x_max; ++x) {
+         screen.CellAt(x, y).underlined = true;
+       }
+     }
+diff --git a/src/ftxui/dom/italic.cpp b/src/ftxui/dom/italic.cpp
+--- a/src/ftxui/dom/italic.cpp
++++ b/src/ftxui/dom/italic.cpp
+@@ -20,8 +20,14 @@
+     using NodeDecorator::NodeDecorator;
+ 
+     void Render(Screen& screen) override {
+-      for (int y = box_.y_min; y <= box_.y_max; ++y) {
+-        for (int x = box_.x_min; x <= box_.x_max; ++x) {
++      // Only the cells that can reach the screen. CellAt() would drop the
++      // rest onto a scratch cell anyway, and a decorator's box routinely
++      // extends past the stencil -- a scrolled bubble's box is in content
++      // coordinates, while the stencil is the visible viewport.
++      const Box area = Box::Intersection(box_, screen.stencil);
++
++      for (int y = area.y_min; y <= area.y_max; ++y) {
++        for (int x = area.x_min; x <= area.x_max; ++x) {
+           screen.CellAt(x, y).italic = true;
+         }
+       }
+diff --git a/src/ftxui/dom/dim.cpp b/src/ftxui/dom/dim.cpp
+--- a/src/ftxui/dom/dim.cpp
++++ b/src/ftxui/dom/dim.cpp
+@@ -18,9 +18,15 @@
+   using NodeDecorator::NodeDecorator;
+ 
+   void Render(Screen& screen) override {
++    // Only the cells that can reach the screen. CellAt() would drop the
++    // rest onto a scratch cell anyway, and a decorator's box routinely
++    // extends past the stencil -- a scrolled bubble's box is in content
++    // coordinates, while the stencil is the visible viewport.
++    const Box area = Box::Intersection(box_, screen.stencil);
++
+     Node::Render(screen);
+-    for (int y = box_.y_min; y <= box_.y_max; ++y) {
+-      for (int x = box_.x_min; x <= box_.x_max; ++x) {
++    for (int y = area.y_min; y <= area.y_max; ++y) {
++      for (int x = area.x_min; x <= area.x_max; ++x) {
+         screen.CellAt(x, y).dim = true;
+       }
+     }
+diff --git a/src/ftxui/dom/bold.cpp b/src/ftxui/dom/bold.cpp
+--- a/src/ftxui/dom/bold.cpp
++++ b/src/ftxui/dom/bold.cpp
+@@ -18,8 +18,14 @@
+   using NodeDecorator::NodeDecorator;
+ 
+   void Render(Screen& screen) override {
+-    for (int y = box_.y_min; y <= box_.y_max; ++y) {
+-      for (int x = box_.x_min; x <= box_.x_max; ++x) {
++    // Only the cells that can reach the screen. CellAt() would drop the
++    // rest onto a scratch cell anyway, and a decorator's box routinely
++    // extends past the stencil -- a scrolled bubble's box is in content
++    // coordinates, while the stencil is the visible viewport.
++    const Box area = Box::Intersection(box_, screen.stencil);
++
++    for (int y = area.y_min; y <= area.y_max; ++y) {
++      for (int x = area.x_min; x <= area.x_max; ++x) {
+         screen.CellAt(x, y).bold = true;
+       }
+     }
+diff --git a/src/ftxui/dom/color.cpp b/src/ftxui/dom/color.cpp
+--- a/src/ftxui/dom/color.cpp
++++ b/src/ftxui/dom/color.cpp
+@@ -19,15 +19,21 @@
+       : NodeDecorator(std::move(child)), color_(color) {}
+ 
+   void Render(Screen& screen) override {
++    // Only the cells that can reach the screen. CellAt() would drop the
++    // rest onto a scratch cell anyway, and a decorator's box routinely
++    // extends past the stencil -- a scrolled bubble's box is in content
++    // coordinates, while the stencil is the visible viewport.
++    const Box area = Box::Intersection(box_, screen.stencil);
++
+     if (color_.IsOpaque()) {
+-      for (int y = box_.y_min; y <= box_.y_max; ++y) {
+-        for (int x = box_.x_min; x <= box_.x_max; ++x) {
++      for (int y = area.y_min; y <= area.y_max; ++y) {
++        for (int x = area.x_min; x <= area.x_max; ++x) {
+           screen.CellAt(x, y).background_color = color_;
+         }
+       }
+     } else {
+-      for (int y = box_.y_min; y <= box_.y_max; ++y) {
+-        for (int x = box_.x_min; x <= box_.x_max; ++x) {
++      for (int y = area.y_min; y <= area.y_max; ++y) {
++        for (int x = area.x_min; x <= area.x_max; ++x) {
+           Color& color = screen.CellAt(x, y).background_color;
+           color = Color::Blend(color, color_);
+         }
+@@ -45,15 +51,21 @@
+       : NodeDecorator(std::move(child)), color_(color) {}
+ 
+   void Render(Screen& screen) override {
++    // Only the cells that can reach the screen. CellAt() would drop the
++    // rest onto a scratch cell anyway, and a decorator's box routinely
++    // extends past the stencil -- a scrolled bubble's box is in content
++    // coordinates, while the stencil is the visible viewport.
++    const Box area = Box::Intersection(box_, screen.stencil);
++
+     if (color_.IsOpaque()) {
+-      for (int y = box_.y_min; y <= box_.y_max; ++y) {
+-        for (int x = box_.x_min; x <= box_.x_max; ++x) {
++      for (int y = area.y_min; y <= area.y_max; ++y) {
++        for (int x = area.x_min; x <= area.x_max; ++x) {
+           screen.CellAt(x, y).foreground_color = color_;
+         }
+       }
+     } else {
+-      for (int y = box_.y_min; y <= box_.y_max; ++y) {
+-        for (int x = box_.x_min; x <= box_.x_max; ++x) {
++      for (int y = area.y_min; y <= area.y_max; ++y) {
++        for (int x = area.x_min; x <= area.x_max; ++x) {
+           Color& color = screen.CellAt(x, y).foreground_color;
+           color = Color::Blend(color, color_);
+         }
