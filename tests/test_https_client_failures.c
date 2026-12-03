@@ -679,21 +679,92 @@ static void test_plaintext_http_loopback()
     close(srv.listen_fd);
 }
 
-static void test_plaintext_http_remote_refused()
+static void test_plaintext_http_remote_allowed()
 {
-    TEST("http:// to a non-loopback host is refused synchronously");
+    TEST("http:// to a non-loopback host is accepted and speaks plain HTTP");
 
+    /* The gate this replaces refused any non-loopback http:// synchronously. That is exactly
+     * the case an enterprise user has: an MCP server on the internal network that never got a
+     * certificate. Writing an explicit http:// URL is the request for plaintext, so it must be
+     * honoured rather than second-guessed.
+     *
+     * The host is 0.0.0.0: our loopback check does NOT classify it as loopback (it is not
+     * "localhost", "::1" or "127.x"), so this really takes the remote-plaintext branch -- while
+     * connecting to 0.0.0.0 lands on the local server, so the case needs no second interface
+     * and no real network. */
+    static const char *response =
+        "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n" "pong";
+    struct mcp_plain_server srv;
+    if (!mcp_plain_server_start(&srv, response))
+    {
+        CHECK(false, "could not start the plaintext server");
+        return;
+    }
+    char url[128];
+    snprintf(url, sizeof(url), "http://0.0.0.0:%d/mcp", srv.port);
+
+    struct seen s;
+    const bool closed = run(url, &s);
+    CHECK(closed && !s.timed_out, "the non-loopback plaintext request completed");
+    CHECK(s.status == 200, "got HTTP 200 over remote plaintext (got %d)", s.status);
+    CHECK(s.body && strcmp(s.body, "pong") == 0, "got the plain body: '%s'", s.body ? s.body : "(null)");
+    CHECK(s.error[0] == '\0', "no error: %.80s", s.error);
+    free_seen(&s);
+    uv_thread_join(&srv.thread);
+    close(srv.listen_fd);
+
+    /* And the synchronous refusal is gone: connect() now takes ownership and returns 0 for a
+     * remote plaintext URL instead of -1. Nothing is listening at example.com in the sandbox,
+     * so the request itself is left to fail later; only the acceptance is asserted here. */
     struct edc_https_client *client = edc_https_client_new(g_cert);
     CHECK(client != NULL, "client created");
-    if (!client)
-        return;
-    struct seen s;
-    memset(&s, 0, sizeof(s));
-    /* priv ownership stays with the caller on a -1 return (documented contract). */
-    const int rc = edc_https_client_connect(client, "http://example.com/mcp", on_event, &s);
-    CHECK(rc == -1, "connect() refuses remote plaintext synchronously (got %d)", rc);
-    CHECK(s.n_events == 0, "and delivered no event");
-    edc_https_client_free(client);
+    if (client)
+    {
+        struct seen s2;
+        memset(&s2, 0, sizeof(s2));
+        uv_sem_init(&s2.done, 0);
+        const int rc = edc_https_client_connect(client, "http://example.com/mcp", on_event, &s2);
+        CHECK(rc == 0, "connect() accepts remote plaintext (got %d)", rc);
+        edc_https_client_free(client);
+        uv_sem_destroy(&s2.done);
+    }
+
+    /* The default port follows the scheme: a URL with no port must reach :80 when it is
+     * plaintext (internal services are usually on 80, and this used to silently go to :443)
+     * and :443 when it is https. These cases assert the acceptance only -- what is under test
+     * is the decision made in request_new, and nothing is listening at example.invalid to
+     * answer the request afterwards. */
+    {
+        struct edc_https_client *pc = edc_https_client_new(g_cert);
+        CHECK(pc != NULL, "client created for the default-port cases");
+        if (pc)
+        {
+            struct seen s3;
+            memset(&s3, 0, sizeof(s3));
+            uv_sem_init(&s3.done, 0);
+            /* A plaintext URL with NO port: reaches edc_https_request_new, where the default
+             * (:80) is chosen. The request is not awaited -- only the decision is under test,
+             * and nothing is listening on 80 to answer it. */
+            const int rc = edc_https_client_connect(pc, "http://example.invalid/mcp", on_event, &s3);
+            CHECK(rc == 0, "plaintext URL without a port is accepted (defaults to :80)");
+            edc_https_client_free(pc);
+            uv_sem_destroy(&s3.done);
+        }
+
+        struct edc_https_client *sc = edc_https_client_new(g_cert);
+        CHECK(sc != NULL, "client created for the https default-port case");
+        if (sc)
+        {
+            struct seen s4;
+            memset(&s4, 0, sizeof(s4));
+            uv_sem_init(&s4.done, 0);
+            /* The other arm: https with no port defaults to :443. */
+            const int rc = edc_https_client_connect(sc, "https://example.invalid/mcp", on_event, &s4);
+            CHECK(rc == 0, "https URL without a port is accepted (defaults to :443)");
+            edc_https_client_free(sc);
+            uv_sem_destroy(&s4.done);
+        }
+    }
 }
 
 static void test_success_event_sequence()
@@ -1293,7 +1364,7 @@ int main(void)
     test_timeout();
     test_idle_deadline_resets_on_body();
     test_plaintext_http_loopback();
-    test_plaintext_http_remote_refused();
+    test_plaintext_http_remote_allowed();
     test_success_event_sequence();
     test_status_only_bodyless();
 

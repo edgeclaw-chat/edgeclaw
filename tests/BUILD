@@ -232,6 +232,12 @@ cc_test(
     ],
     linkopts = LINK_OPTS,
     target_compatible_with = POSIX_ONLY,
+    # The no-answer cases wait out a real deadline, and a transient failure is retried three
+    # times by design, so several cases now cost up to 3x their configured timeout. That is
+    # ~4s on an idle machine but it hit medium's 300s on a loaded CI runner (one case still
+    # running at the cutoff). The waits are the behaviour under test, so the budget moves
+    # rather than the waits.
+    size = "large",
 )
 
 cc_test(

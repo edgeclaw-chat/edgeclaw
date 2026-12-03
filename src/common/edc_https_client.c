@@ -193,6 +193,12 @@ struct edc_https_request
     bool redirecting;
     bool redirect_failed; /* the chain was abandoned (loop/limit/plaintext); ERROR was emitted */
 
+    /* The port to connect to: the one the URL names, or the scheme's default (80 for plaintext
+     * http, 443 for https). Decided once in edc_https_request_new so that the address lookup,
+     * the forced-IPv6 test hook and the proxy CONNECT all agree -- they used to each carry
+     * their own ": 443" default, which silently sent a plaintext http://host/path to 443. */
+    int port;
+
     /* Whether mbedtls_ssl_setup has already run on |ssl|. The context is set up per CONNECTION,
      * not per request, because a handshake failure hands over to the next address -- and
      * mbedtls_ssl_setup on an already-configured context leaks what it allocated. */
@@ -484,10 +490,18 @@ static int edc_https_timeout_ms(void)
 
 static void edc_https_on_timeout(uv_timer_t *timer);
 
-/* Plaintext HTTP is allowed only for loopback targets -- local MCP servers. A remote http://
- * URL would put headers (possibly Authorization) on the wire in the clear, which the redirect
- * code already refuses for the same reason. Accept the conventional loopback spellings; an
- * IPv6 literal arrives without brackets from yuarel. */
+/* Plaintext http:// is accepted for ANY host, loopback or not.
+ *
+ * It used to be loopback-only. That refused the one case enterprise users actually have: an
+ * MCP server on the internal network speaking http because it never got a certificate. Writing
+ * an explicit http:// URL is the request for plaintext -- there is nothing else it can mean --
+ * so honouring it is the caller's decision, not ours to second-guess. What we must not do is
+ * let plaintext happen by ACCIDENT (a redirect downgrading https to http), which is still
+ * refused; and a remote plaintext target is loud in the log, because headers such as
+ * Authorization cross the network in the clear.
+ *
+ * Accept the conventional loopback spellings; an IPv6 literal arrives without brackets from
+ * yuarel. */
 static bool edc_https_is_loopback_host(const char *host)
 {
     if (!host || !*host)
@@ -497,19 +511,11 @@ static bool edc_https_is_loopback_host(const char *host)
     return strncmp(host, "127.", 4) == 0; /* 127.0.0.1, 127.0.0.2, ... */
 }
 
-/* True when a http:// URL is acceptable: the scheme is plaintext and the host is loopback.
- * Used both at connect() time (to refuse remote plaintext synchronously) and in request_new. */
-static bool edc_https_url_is_plaintext_loopback(const char *url)
+/* True when the URL names plaintext http:// -- loopback or not. Used both at connect() time
+ * and in request_new to pick the transport (raw bytes to llhttp instead of TLS). */
+static bool edc_https_url_is_plaintext(const char *url)
 {
-    if (!url || strncasecmp(url, "http://", 7) != 0)
-        return false;
-    char *copy = strdup(url);
-    if (!copy)
-        return false;
-    struct yuarel parsed;
-    bool ok = yuarel_parse(&parsed, copy) >= 0 && edc_https_is_loopback_host(parsed.host);
-    free(copy);
-    return ok;
+    return url && strncasecmp(url, "http://", 7) == 0;
 }
 
 static struct edc_https_request *edc_https_request_new(struct edc_https_client *client, const char *url,
@@ -559,7 +565,18 @@ static struct edc_https_request *edc_https_request_new(struct edc_https_client *
         free(req);
         return NULL;
     }
-    req->plaintext = edc_https_url_is_plaintext_loopback(url);
+    req->plaintext = edc_https_url_is_plaintext(url);
+    if (req->plaintext && !edc_https_is_loopback_host(req->url_parser.host))
+    {
+        /* Not refused, but never silent: this request will put its headers -- possibly
+         * Authorization -- on the wire in the clear. A user who wrote http:// for an internal
+         * server means it; anyone else should hear about it here rather than from a packet
+         * capture. */
+        log_warn("edc_https_client: plaintext http:// to non-loopback host '%s' -- request headers, "
+                 "including any credentials, are sent unencrypted",
+                 req->url_parser.host ? req->url_parser.host : "?");
+    }
+    req->port = req->url_parser.port ? req->url_parser.port : (req->plaintext ? 80 : 443);
 
     /* yuarel stores the path without a leading '/'. Restore it once, here, so every caller
      * gets a usable request target instead of a fragment it has to know to repair. */
@@ -712,14 +729,11 @@ int edc_https_client_connect(struct edc_https_client *client, const char *url, e
             log_error("edc_https_client: invalid url: %s", url);
             return -1;
         }
-        /* http:// is accepted only for loopback (local MCP servers). A remote plaintext URL
-         * would send headers in the clear; refuse it here so the caller gets a synchronous -1
-         * and keeps ownership of priv, same contract as an invalid URL. */
-        if (strncasecmp(url, "http://", 7) == 0 && !edc_https_url_is_plaintext_loopback(url))
-        {
-            log_error("edc_https_client: plaintext http:// refused for non-loopback host: %s", url);
-            return -1;
-        }
+        /* http:// is accepted for any host, loopback or not: an explicit plaintext URL is the
+         * caller asking for plaintext (an internal MCP server without a certificate is the
+         * ordinary case). request_new() warns when the host is not loopback. A redirect that
+         * DOWNGRADES https to http is still refused -- that one would be plaintext by accident
+         * rather than by request. */
     }
 
     struct edc_work *work = malloc(sizeof(struct edc_work));
@@ -1534,7 +1548,7 @@ static void edc_https_client_on_tcp_connect(uv_connect_t *conn, int status)
 
     if (req->proxy_host && req->proxy_state == 0)
     {
-        const int port = req->url_parser.port ? req->url_parser.port : 443;
+        const int port = req->port;
         sds connect_req = sdscatprintf(sdsempty(),
                                        "CONNECT %s:%d HTTP/1.1\r\n"
                                        "Host: %s:%d\r\n"
@@ -1646,7 +1660,7 @@ static void edc_https_on_resolved(uv_getaddrinfo_t *req, int status, struct addr
             hints6.ai_socktype = SOCK_STREAM;
             hints6.ai_protocol = IPPROTO_TCP;
             char port_s[16];
-            snprintf(port_s, sizeof(port_s), "%d", http_req->url_parser.port ? http_req->url_parser.port : 443);
+            snprintf(port_s, sizeof(port_s), "%d", http_req->port);
             if (getaddrinfo(forced6, port_s, &hints6, &extra) == 0)
             {
                 extra->ai_next = res;
@@ -1712,8 +1726,7 @@ static void on_work_async(uv_async_t *handle)
          * resolved. The target still supplies the TLS hostname and the Host header. */
         const bool tunnelled = http_req->proxy_host != NULL;
         const char *lookup_host = tunnelled ? http_req->proxy_host : http_req->url_parser.host;
-        const int lookup_port = tunnelled ? http_req->proxy_port
-                                          : (http_req->url_parser.port ? http_req->url_parser.port : 443);
+        const int lookup_port = tunnelled ? http_req->proxy_port : http_req->port;
         sds port_s = sdscatprintf(sdsempty(), "%d", lookup_port);
         uv_getaddrinfo(&client->loop, req, edc_https_on_resolved, lookup_host, port_s, &hints);
         sdsfree(port_s);

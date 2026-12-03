@@ -31,7 +31,7 @@ These are decisions, not backlog items.
 MCP client support is being implemented; no release ships it yet. The 2026-10-21 decision to
 defer MCP was reopened: the single-binary promise covers EdgeClaw's own deliverable, not the
 runtime a user chooses for a stdio server they configured themselves. Planned scope is
-**streamable HTTP (including plaintext on loopback) + stdio**, configured only from the
+**streamable HTTP (including plaintext over http://) + stdio**, configured only from the
 user-level `~/.edgeclaw/mcp.json`; project-level configuration stays closed until project
 trust (`/trust`) exists. A configured stdio command is a command the user explicitly trusts
 and executes — EdgeClaw bundles and installs no runtime. Code Mode, OAuth, resources/prompts
@@ -45,6 +45,13 @@ stream does not affect POST calls (it only removes push notifications until it r
 stream uses a dedicated HTTPS client on its own thread (`edc_https_sse_client`) and shares the
 `Mcp-Session-Id` learned from POST responses. Both transports reconnect automatically after a
 disconnect.
+
+**Plaintext `http://` is accepted for any host, not just loopback.** An internal MCP server that
+never got a certificate is the case this exists for: writing `http://` in `mcp.json` is the request
+for plaintext, so it is honoured. What that costs is stated rather than hidden: whatever the `headers`
+object carries — typically an `Authorization` token — crosses the network unencrypted, and a warning
+is logged for any non-loopback host. A redirect that downgrades `https://` to `http://` is still
+refused: that would be plaintext by accident rather than by request.
 
 ### Remote devices
 

@@ -249,8 +249,35 @@ int main(void)
         edc_mcp_transport_free(t);
     }
 
-    /* A remote http:// URL is refused synchronously by edc_https_client; http_send turns that
-     * into an error reply instead of silently dropping the call. */
+    /* A remote plaintext (http://) MCP server is now supported -- the case an enterprise user
+     * has when the internal server never got a certificate. 0.0.0.0 is not classified as
+     * loopback by the HTTPS client, so this really takes the non-loopback branch, while
+     * connecting to 0.0.0.0 lands on the fake server that is bound to loopback. */
+    {
+        struct ctx remotec;
+        memset(&remotec, 0, sizeof(remotec));
+        remotec.loop = &loop;
+        char remote_url[128];
+        snprintf(remote_url, sizeof(remote_url), "http://0.0.0.0:%d/mcp", srv.port);
+        struct edc_mcp_transport *remote =
+            edc_mcp_transport_http_new(&loop, NULL, remote_url, NULL, 15000, on_reply, on_notify, &remotec);
+        CHECK(remote != NULL, "transport with a non-loopback http URL created");
+        if (remote)
+        {
+            sds f = edc_mcp_jsonrpc_request(51, "tools/call", NULL);
+            edc_mcp_transport_send(remote, f);
+            sdsfree(f);
+            for (int i = 0; i < 150 && remotec.replies == 0; i++)
+                uv_sleep(20);
+            CHECK(remotec.replies == 1, "the remote plaintext call got a reply");
+            CHECK(remotec.result_ok && remotec.got_error == 0, "and it is the server's normal result");
+            edc_mcp_transport_free(remote);
+        }
+    }
+
+    /* A remote http:// URL that cannot be reached still surfaces as an error reply instead of
+     * silently dropping the call. (.invalid is reserved and never resolves.) This is the same
+     * guarantee the old synchronous refusal gave, now carried by the async failure path. */
     {
         struct ctx badc;
         memset(&badc, 0, sizeof(badc));
@@ -258,13 +285,13 @@ int main(void)
         struct edc_mcp_transport *bad =
             edc_mcp_transport_http_new(&loop, NULL, "http://example.invalid/mcp", NULL, 15000,
                                        on_reply, on_notify, &badc);
-        CHECK(bad != NULL, "transport with remote http URL created");
+        CHECK(bad != NULL, "transport with an unreachable http URL created");
         if (bad)
         {
             sds f = edc_mcp_jsonrpc_request(50, "tools/call", NULL);
             edc_mcp_transport_send(bad, f); sdsfree(f);
             for (int i = 0; i < 100 && badc.replies == 0; i++) uv_sleep(20);
-            CHECK(badc.replies == 1 && badc.got_error == 1, "refused URL produced an error reply");
+            CHECK(badc.replies == 1 && badc.got_error == 1, "an unreachable URL produced an error reply");
             edc_mcp_transport_free(bad);
         }
     }

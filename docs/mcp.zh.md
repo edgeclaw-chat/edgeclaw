@@ -30,7 +30,7 @@ EdgeClaw 可以作为 MCP（Model Context Protocol）客户端，把远端或本
 
 | 字段 | 适用 | 含义 |
 |---|---|---|
-| `url` | HTTP | MCP 端点 URL。`http://` 只允许 loopback；远端必须 `https://` |
+| `url` | HTTP | MCP 端点 URL。`http://` 与 `https://` 均可；远端 `http://` 走明文，凭据会裸传（见第 8 节） |
 | `command` | stdio | 要执行的程序。与 `url` 二选一，不能都写或都不写 |
 | `args` | stdio | 字符串数组，追加到 command 之后 |
 | `env` | stdio | 传给子进程的环境变量（在最小白名单之外追加） |
@@ -98,7 +98,7 @@ Landlock 只授予白名单路径 `EXECUTE` 权限。白名单 = 系统目录 + 
 | `/mcp` 显示 FAILED，日志 `Permission denied` | 第 6 节的路径白名单问题 |
 | 日志 `environment variable 'X' is not set` | mcp.json 里的 `$X` 没定义；设置环境变量或删掉该引用 |
 | 日志 `Invalid passphrase` / 启动失败 | config.json 用了别的 master key；用 `EDGECLAW_MASTER_KEY` 匹配原来的 key，或重新初始化 |
-| HTTP server 配 `http://` 远端地址被拒 | 明文只允许 loopback；远端改用 `https://` |
+| HTTP server 连不上内网 `http://` 地址 | 已支持远端明文；确认地址端口对（不写端口默认 80），并注意凭据会明文传输 |
 | 工具变化后模型迟迟看不到 | 检查 GET SSE 是否连上（日志/`mcp` 面板）；最多等一个 60s 轮询周期 |
 | stdio server 起不来但没报错 | 看日志里 `mcp stdio stderr:` 行； server 自己的 stderr 会被记录 |
 | 想临时完全关闭 MCP | `--no-mcp` 或 config.json 的 `mcp.enabled: false` |
@@ -109,3 +109,4 @@ Landlock 只授予白名单路径 `EXECUTE` 权限。白名单 = 系统目录 + 
 - HTTP session 过期（404）只清了 session id，不会重新 `initialize`；短连接模式下下次调用会被 server 当新会话处理。
 - stdio 的取消是 best-effort：不能打断已经开始的执行步骤，取消后忽略迟到结果。
 - 项目级 mcp.json 不支持；要等 EdgeClaw 引入 project trust (`/trust`) 后再作为其消费方接入。
+- 远端 `http://` 是明文：`headers` 里的 `Authorization` 等字段会在网络上裸传，EdgeClaw 只对非 loopback 主机打一条 warning，不做阻止——写 `http://` 就是明确要明文（内网服务常常没有证书）。https→http 的重定向降级仍会被拒绝。

@@ -140,6 +140,18 @@ static bool parse_url(struct edc_https_sse_client *c, const char *url)
         c->host = strndup(scheme, slash ? (size_t)(slash - scheme) : strlen(scheme));
     }
     c->path = strdup(slash ? slash : "/");
+    if (c->plaintext && c->host)
+    {
+        const bool loopback = strcasecmp(c->host, "localhost") == 0 || strcmp(c->host, "::1") == 0 ||
+                              strncmp(c->host, "127.", 4) == 0;
+        if (!loopback)
+            /* Same reason as edc_https_client's warning: an explicit http:// URL is the user
+             * asking for plaintext (an internal server without a certificate), but headers --
+             * possibly credentials -- then cross the network unencrypted, so never silently. */
+            log_warn("edc_https_sse_client: plaintext http:// to non-loopback host '%s' -- request headers, "
+                     "including any credentials, are sent unencrypted",
+                     c->host);
+    }
     return c->host && c->path && c->port > 0;
 }
 
