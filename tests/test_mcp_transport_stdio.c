@@ -62,16 +62,27 @@ struct ctx_job
     struct ctx_job *next;
 };
 
-struct ctx
+/* What the callbacks record for one transport.
+ *
+ * One of these per test block, never reused. A transport's callbacks are given
+ * the record that was current when it was created, so a callback that arrives
+ * after its transport was freed writes to a record nobody reads any more
+ * instead of into the next block's counters. */
+struct gen
 {
+    uv_thread_t runner_tid;  /* copy, so a record is self-contained */
     int replies;
-    uv_thread_t runner_tid;
     int reply_on_runner;
     int result_ok;
     int got_error;
     char last_method[128];
     int notifies;
     int64_t got_ids[8];   /* ids of replies, to verify none were lost */
+};
+
+struct ctx
+{
+    uv_thread_t runner_tid;
     uv_loop_t *loop;
     volatile int runner_stop;
 
@@ -88,22 +99,22 @@ struct ctx
  * acquires the count before touching the fields. Without that ordering the
  * reader can see the count and a half-written record -- which is exactly the
  * "server notification delivered: ''" failure this test used to hit. */
-static int ctx_replies(struct ctx *c)
+static int ctx_replies(struct gen *c)
 {
     return __atomic_load_n(&c->replies, __ATOMIC_ACQUIRE);
 }
 
-static void ctx_set_replies(struct ctx *c, int v)
+static void ctx_set_replies(struct gen *c, int v)
 {
     __atomic_store_n(&c->replies, v, __ATOMIC_RELEASE);
 }
 
-static int ctx_notifies(struct ctx *c)
+static int ctx_notifies(struct gen *c)
 {
     return __atomic_load_n(&c->notifies, __ATOMIC_ACQUIRE);
 }
 
-static void ctx_set_notifies(struct ctx *c, int v)
+static void ctx_set_notifies(struct gen *c, int v)
 {
     __atomic_store_n(&c->notifies, v, __ATOMIC_RELEASE);
 }
@@ -180,6 +191,8 @@ static void job_free(void *p)
 
 struct new_arg
 {
+    struct gen *rec;
+    uv_thread_t runner_tid;
     uv_loop_t *loop;
     const char *command;
     cJSON *args;
@@ -194,23 +207,25 @@ static void job_new(void *p)
 {
     struct new_arg *a = p;
     a->out = edc_mcp_transport_stdio_new(a->loop, a->command, a->args, NULL, NULL,
-                                         a->timeout_ms, NULL, a->reply_fn, a->notify_fn, a->ctx);
+                                         a->timeout_ms, NULL, a->reply_fn, a->notify_fn,
+                                         a->rec);
     /* stdio_new copies what it needs, but the array is owned here and the caller
      * deletes it after the handoff, so deleting it here would double free. */
 }
 
-static struct edc_mcp_transport *transport_new_on_loop(struct ctx *c, uv_loop_t *loop, cJSON *args,
+static struct edc_mcp_transport *transport_new_on_loop(struct ctx *c, struct gen *rec,
+                                                       uv_loop_t *loop, cJSON *args,
                                                        int timeout_ms, edc_mcp_reply_fn rf,
                                                        edc_mcp_notify_fn nf)
 {
     struct new_arg a;
+    a.rec = rec;
     a.loop = loop;
     a.command = "python3";
     a.args = args;
     a.timeout_ms = timeout_ms;
     a.reply_fn = rf;
     a.notify_fn = nf;
-    a.ctx = c;
     a.out = NULL;
     ctx_on_loop(c, job_new, &a);
     return a.out;
@@ -241,7 +256,7 @@ static void transport_free_on_loop(struct ctx *c, struct edc_mcp_transport *t)
 
 static void on_reply(void *p, struct edc_mcp_reply *reply)
 {
-    struct ctx *c = p;
+    struct gen *c = p;
     const int n = ctx_replies(c);
     int slot = n < 8 ? n : 7;
     uv_thread_t self = uv_thread_self();
@@ -256,7 +271,7 @@ static void on_reply(void *p, struct edc_mcp_reply *reply)
 
 static void on_notify(void *p, const char *method, cJSON *params)
 {
-    struct ctx *c = p;
+    struct gen *c = p;
     (void)params;
     const int n = ctx_notifies(c);
     /* Method text first, count last: the count is what the reader waits on. */
@@ -297,12 +312,19 @@ int main(void)
     c.loop = &loop;
     uv_mutex_init(&c.job_mx);
     uv_cond_init(&c.job_cv);
+
     uv_thread_create(&c.runner_tid, runner_thread, &c);
+
+    /* One record per block, never reused: see struct gen. */
+    static struct gen g[6];
+    memset(g, 0, sizeof(g));
+    for (int i = 0; i < 6; i++)
+        g[i].runner_tid = c.runner_tid;
 
     cJSON *args = cJSON_CreateArray();
     cJSON_AddItemToArray(args, cJSON_CreateString(script));
     struct edc_mcp_transport *t =
-        transport_new_on_loop(&c, &loop, args, 5000, on_reply, on_notify);
+        transport_new_on_loop(&c, &g[0], &loop, args, 5000, on_reply, on_notify);
     cJSON_Delete(args);
     CHECK(t != NULL, "stdio transport created");
     if (t)
@@ -310,11 +332,11 @@ int main(void)
         sds frame = edc_mcp_jsonrpc_request(7, "tools/call", NULL);
         CHECK(transport_send_on_loop(&c, t, frame), "frame sent to stdin");
         sdsfree(frame);
-        for (int i = 0; i < 200 && ctx_replies(&c) == 0; i++)
+        for (int i = 0; i < 200 && ctx_replies(&g[0]) == 0; i++)
             uv_sleep(10);
-        CHECK(ctx_replies(&c) == 1, "one reply delivered (got %d)", ctx_replies(&c));
-        CHECK(c.reply_on_runner, "reply_fn ran on the runner loop thread");
-        CHECK(c.result_ok, "reply carried the parsed result across the split write");
+        CHECK(ctx_replies(&g[0]) == 1, "one reply delivered (got %d)", ctx_replies(&g[0]));
+        CHECK(g[0].reply_on_runner, "reply_fn ran on the runner loop thread");
+        CHECK(g[0].result_ok, "reply carried the parsed result across the split write");
         transport_free_on_loop(&c, t);
     }
 
@@ -322,12 +344,11 @@ int main(void)
      * writer dropped frames here; the FIFO queue must deliver all three with their own ids. */
     printf("\n-- concurrent writes (3 in-flight tools/call)\n");
     {
-        ctx_set_replies(&c, 0);
-        c.result_ok = 1;
+        g[0].result_ok = 1;
         cJSON *args = cJSON_CreateArray();
         cJSON_AddItemToArray(args, cJSON_CreateString(script));
         struct edc_mcp_transport *t2 =
-            transport_new_on_loop(&c, &loop, args, 5000, on_reply, on_notify);
+            transport_new_on_loop(&c, &g[1], &loop, args, 5000, on_reply, on_notify);
         cJSON_Delete(args);
         CHECK(t2 != NULL, "second transport created");
         if (t2)
@@ -338,12 +359,12 @@ int main(void)
                 transport_send_on_loop(&c, t2, frame);
                 sdsfree(frame);
             }
-            for (int i = 0; i < 800 && ctx_replies(&c) < 3; i++)
+            for (int i = 0; i < 800 && ctx_replies(&g[1]) < 3; i++)
                 uv_sleep(10);
-            CHECK(ctx_replies(&c) == 3, "all three replies delivered (got %d)", ctx_replies(&c));
+            CHECK(ctx_replies(&g[1]) == 3, "all three replies delivered (got %d)", ctx_replies(&g[1]));
             int ids = 0;
-            for (int i = 0; i < ctx_replies(&c) && i < 8; i++)
-                if (c.got_ids[i] >= 11 && c.got_ids[i] <= 13) ids++;
+            for (int i = 0; i < ctx_replies(&g[1]) && i < 8; i++)
+                if (g[1].got_ids[i] >= 11 && g[1].got_ids[i] <= 13) ids++;
             CHECK(ids == 3, "all three ids accounted for (got %d)", ids);
             transport_free_on_loop(&c, t2);
         }
@@ -352,25 +373,24 @@ int main(void)
     /* Error reply, server notification, and malformed line: exercise handle_line branches. */
     printf("\n-- error reply / notification / malformed\n");
     {
-        ctx_set_replies(&c, 0); c.got_error = 0; c.notifies = 0; c.result_ok = 1;
         cJSON *args = cJSON_CreateArray();
         cJSON_AddItemToArray(args, cJSON_CreateString(script));
         struct edc_mcp_transport *t3 =
-            transport_new_on_loop(&c, &loop, args, 5000, on_reply, on_notify);
+            transport_new_on_loop(&c, &g[2], &loop, args, 5000, on_reply, on_notify);
         cJSON_Delete(args);
         CHECK(t3 != NULL, "third transport created");
         if (t3)
         {
             sds f = edc_mcp_jsonrpc_request(21, "rpcmethod", NULL);
             transport_send_on_loop(&c, t3, f); sdsfree(f);
-            for (int i = 0; i < 100 && ctx_replies(&c) == 0; i++) { uv_run(&loop, UV_RUN_NOWAIT); uv_sleep(10); }
-            CHECK(ctx_replies(&c) == 1 && c.got_error == 1, "JSON-RPC error surfaced as error reply");
+            for (int i = 0; i < 100 && ctx_replies(&g[2]) == 0; i++) uv_sleep(10);
+            CHECK(ctx_replies(&g[2]) == 1 && g[2].got_error == 1, "JSON-RPC error surfaced as error reply");
 
             f = edc_mcp_jsonrpc_request(22, "srvnotify", NULL);
             transport_send_on_loop(&c, t3, f); sdsfree(f);
-            for (int i = 0; i < 100 && ctx_notifies(&c) == 0; i++) { uv_run(&loop, UV_RUN_NOWAIT); uv_sleep(10); }
-            CHECK(ctx_notifies(&c) >= 1 && strcmp(c.last_method, "notifications/tools/list_changed") == 0,
-                  "server notification delivered: '%s'", c.last_method);
+            for (int i = 0; i < 100 && ctx_notifies(&g[2]) == 0; i++) uv_sleep(10);
+            CHECK(ctx_notifies(&g[2]) >= 1 && strcmp(g[2].last_method, "notifications/tools/list_changed") == 0,
+                  "server notification delivered: '%s'", g[2].last_method);
 
             f = edc_mcp_jsonrpc_request(23, "malformed", NULL);
             transport_send_on_loop(&c, t3, f); sdsfree(f);
@@ -383,18 +403,17 @@ int main(void)
      * per-inflight timer, not a hung call. */
     printf("\n-- request timeout\n");
     {
-        ctx_set_replies(&c, 0); c.got_error = 0;
         cJSON *args = cJSON_CreateArray();
         cJSON_AddItemToArray(args, cJSON_CreateString(script));
-        struct edc_mcp_transport *t4 = transport_new_on_loop(&c, &loop, args, 200, on_reply, on_notify);
+        struct edc_mcp_transport *t4 = transport_new_on_loop(&c, &g[3], &loop, args, 200, on_reply, on_notify);
         cJSON_Delete(args);
         CHECK(t4 != NULL, "short-timeout transport created");
         if (t4)
         {
             sds f = edc_mcp_jsonrpc_request(31, "hang", NULL);
             transport_send_on_loop(&c, t4, f); sdsfree(f);
-            for (int i = 0; i < 150 && ctx_replies(&c) == 0; i++) { uv_run(&loop, UV_RUN_NOWAIT); uv_sleep(10); }
-            CHECK(ctx_replies(&c) == 1 && c.got_error == 1, "timeout produced an error reply");
+            for (int i = 0; i < 150 && ctx_replies(&g[3]) == 0; i++) uv_sleep(10);
+            CHECK(ctx_replies(&g[3]) == 1 && g[3].got_error == 1, "timeout produced an error reply");
             transport_free_on_loop(&c, t4);
         }
     }
@@ -402,18 +421,17 @@ int main(void)
     /* Server exit while a call is in flight: EOF fails the pending call. */
     printf("\n-- server exit (EOF)\n");
     {
-        ctx_set_replies(&c, 0); c.got_error = 0;
         cJSON *args = cJSON_CreateArray();
         cJSON_AddItemToArray(args, cJSON_CreateString(script));
-        struct edc_mcp_transport *t5 = transport_new_on_loop(&c, &loop, args, 5000, on_reply, on_notify);
+        struct edc_mcp_transport *t5 = transport_new_on_loop(&c, &g[4], &loop, args, 5000, on_reply, on_notify);
         cJSON_Delete(args);
         CHECK(t5 != NULL, "transport created for EOF test");
         if (t5)
         {
             sds f = edc_mcp_jsonrpc_request(32, "quit", NULL);
             transport_send_on_loop(&c, t5, f); sdsfree(f);
-            for (int i = 0; i < 150 && ctx_replies(&c) == 0; i++) { uv_run(&loop, UV_RUN_NOWAIT); uv_sleep(10); }
-            CHECK(ctx_replies(&c) == 1 && c.got_error == 1, "server exit surfaced as error reply");
+            for (int i = 0; i < 150 && ctx_replies(&g[4]) == 0; i++) uv_sleep(10);
+            CHECK(ctx_replies(&g[4]) == 1 && g[4].got_error == 1, "server exit surfaced as error reply");
             transport_free_on_loop(&c, t5);
         }
     }
@@ -422,10 +440,9 @@ int main(void)
      * of inflight_finish and the EOF failure of the remaining calls. */
     printf("\n-- cancel middle inflight\n");
     {
-        ctx_set_replies(&c, 0); c.got_error = 0;
         cJSON *args = cJSON_CreateArray();
         cJSON_AddItemToArray(args, cJSON_CreateString(script));
-        struct edc_mcp_transport *t6 = transport_new_on_loop(&c, &loop, args, 5000, on_reply, on_notify);
+        struct edc_mcp_transport *t6 = transport_new_on_loop(&c, &g[5], &loop, args, 5000, on_reply, on_notify);
         cJSON_Delete(args);
         CHECK(t6 != NULL, "transport created for middle-cancel test");
         if (t6)
@@ -437,8 +454,8 @@ int main(void)
             }
             uv_sleep(50); /* let the server see all three */
             transport_cancel_on_loop(&c, t6, 42);
-            for (int i = 0; i < 200 && ctx_replies(&c) < 3; i++) { uv_run(&loop, UV_RUN_NOWAIT); uv_sleep(10); }
-            CHECK(ctx_replies(&c) >= 1 && c.got_error >= 1, "middle cancel produced error replies");
+            for (int i = 0; i < 200 && ctx_replies(&g[5]) < 3; i++) uv_sleep(10);
+            CHECK(ctx_replies(&g[5]) >= 1 && g[5].got_error >= 1, "middle cancel produced error replies");
             transport_free_on_loop(&c, t6);
         }
     }
