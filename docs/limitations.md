@@ -7,7 +7,7 @@ a limitation nobody wrote down becomes a bug report, and a limitation written do
 If something here is wrong — a feature listed as missing that now exists — that is a bug in
 this file. Fix the file in the same commit that adds the feature.
 
-Last reviewed: 2026-12-03 (v0.1.24 release preparation).
+Last reviewed: 2026-12-03 (v0.1.28 release preparation).
 
 ---
 
@@ -26,16 +26,17 @@ These are decisions, not backlog items.
 
 ## Not shipped yet
 
-### MCP servers (in progress)
+Most of what follows is either not built or built but incomplete. The MCP client is the
+exception: it shipped in v0.1.23, and the notes below describe the parts of it that are
+deliberately limited rather than work still to come.
 
-MCP client support is being implemented; no release ships it yet. The 2026-10-21 decision to
-defer MCP was reopened: the single-binary promise covers EdgeClaw's own deliverable, not the
-runtime a user chooses for a stdio server they configured themselves. Planned scope is
-**streamable HTTP (including plaintext over http://) + stdio**, configured only from the
-user-level `~/.edgeclaw/mcp.json`; project-level configuration stays closed until project
-trust (`/trust`) exists. A configured stdio command is a command the user explicitly trusts
-and executes — EdgeClaw bundles and installs no runtime. Code Mode, OAuth, resources/prompts
-and EdgeClaw-as-MCP-server are out of scope for this first pass.
+### MCP servers
+
+MCP client support shipped in v0.1.23. Scope is **streamable HTTP (including plaintext over
+`http://`) + stdio**, configured only from the user-level `~/.edgeclaw/mcp.json`; project-level
+configuration stays closed until project trust (`/trust`) exists. A configured stdio command is a
+command the user explicitly trusts and executes — EdgeClaw bundles and installs no runtime. Code
+Mode, OAuth, resources/prompts and EdgeClaw-as-MCP-server are not implemented.
 
 For HTTP servers EdgeClaw opens a long-lived GET `text/event-stream` alongside its POST calls, so
 server-initiated notifications such as `notifications/tools/list_changed` are received and trigger
