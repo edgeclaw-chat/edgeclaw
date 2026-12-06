@@ -27,6 +27,8 @@ struct server
 {
     int listen_fd, port;
     pthread_t thread;
+    pthread_t handlers[16]; /* per-connection threads, joined by server_stop before the stack frame ends */
+    int nhandlers;
     volatile int stop;
     volatile int served; /* connections accepted so far */
     volatile int with_session; /* requests that carried Mcp-Session-Id */
@@ -112,11 +114,32 @@ static void *server_thread(void *arg)
         s->served++;
         struct conn_ctx *cc = calloc(1, sizeof(*cc));
         cc->s = s; cc->fd = fd; cc->connno = connno;
-        pthread_t tid;
-        pthread_create(&tid, NULL, handle_conn, cc);
-        pthread_detach(tid);
+        if (s->nhandlers < (int)(sizeof(s->handlers) / sizeof(s->handlers[0])))
+        {
+            /* Joinable, not detached: server_stop waits for every handler so none outlives the
+             * stack-allocated struct server (a held-open stream reads s->stop in its loop). */
+            pthread_create(&s->handlers[s->nhandlers++], NULL, handle_conn, cc);
+        }
+        else
+        {
+            pthread_t tid;
+            pthread_create(&tid, NULL, handle_conn, cc);
+            pthread_detach(tid);
+        }
     }
     return NULL;
+}
+
+/* Stop accepting, let held-open streams observe stop, then join every thread that touches this
+ * server before its stack frame goes away. */
+static void server_stop(struct server *s)
+{
+    s->stop = 1;
+    shutdown(s->listen_fd, SHUT_RDWR);
+    pthread_join(s->thread, NULL); /* accept loop exits after shutdown */
+    for (int i = 0; i < s->nhandlers; i++)
+        pthread_join(s->handlers[i], NULL);
+    close(s->listen_fd);
 }
 
 static int server_start(struct server *s)
@@ -228,10 +251,7 @@ int main(void)
         edc_https_sse_client_free(c);
     }
 
-    srv.stop = 1;
-    shutdown(srv.listen_fd, SHUT_RDWR);
-    pthread_join(srv.thread, NULL);
-    close(srv.listen_fd);
+    server_stop(&srv);
     for (int i = 0; i < 4; i++) if (s.payloads[i]) sdsfree(s.payloads[i]);
 
     /* The same plaintext policy as the POST transport: http:// is accepted for a host that is
@@ -263,10 +283,7 @@ int main(void)
                 CHECK(strstr(srv2.last_request, "GET /mcp ") != NULL, "the request target was sent");
                 edc_https_sse_client_free(c2);
             }
-            srv2.stop = 1;
-            shutdown(srv2.listen_fd, SHUT_RDWR);
-            pthread_join(srv2.thread, NULL);
-            close(srv2.listen_fd);
+            server_stop(&srv2);
             for (int i = 0; i < 4; i++) if (s2.payloads[i]) sdsfree(s2.payloads[i]);
         }
     }
@@ -303,10 +320,7 @@ int main(void)
                       g_sse_failure_warns - before);
                 edc_https_sse_client_free(c3);
             }
-            srv3.stop = 1;
-            shutdown(srv3.listen_fd, SHUT_RDWR);
-            pthread_join(srv3.thread, NULL);
-            close(srv3.listen_fd);
+            server_stop(&srv3);
         }
     }
     /* A 200 response that is NOT an event stream is a different failure from a non-2xx: the
@@ -338,10 +352,7 @@ int main(void)
                       "and it is one warning, not one per retry (got %d)", g_sse_not_stream_warns - before4);
                 edc_https_sse_client_free(c4);
             }
-            srv4.stop = 1;
-            shutdown(srv4.listen_fd, SHUT_RDWR);
-            pthread_join(srv4.thread, NULL);
-            close(srv4.listen_fd);
+            server_stop(&srv4);
         }
     }
 
@@ -377,10 +388,7 @@ int main(void)
                       "recovery was reported once (got %d)", g_sse_restored - before5r);
                 edc_https_sse_client_free(c5);
             }
-            srv5.stop = 1;
-            shutdown(srv5.listen_fd, SHUT_RDWR);
-            pthread_join(srv5.thread, NULL);
-            close(srv5.listen_fd);
+            server_stop(&srv5);
             for (int i = 0; i < 4; i++) if (s5.payloads[i]) sdsfree(s5.payloads[i]);
         }
     }
@@ -423,10 +431,7 @@ int main(void)
                       with_before, srv6.with_session);
                 edc_https_sse_client_free(c6);
             }
-            srv6.stop = 1;
-            shutdown(srv6.listen_fd, SHUT_RDWR);
-            pthread_join(srv6.thread, NULL);
-            close(srv6.listen_fd);
+            server_stop(&srv6);
         }
     }
 
