@@ -104,6 +104,15 @@ static void *handle_conn(void *arg)
         uv_sleep(700);
     }
     char resp[700];
+    if (strstr(body_buf, "expired"))
+    {
+        /* A stale session: the server answers 404 with no body. The transport must turn this
+         * into a session-expired control event (not just silently drop the session id). */
+        const char *e = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send(fd, e, strlen(e), 0);
+        close(fd);
+        return NULL;
+    }
     snprintf(resp, sizeof(resp),
              "HTTP/1.1 200 OK\r\n"
              "Content-Type: %s\r\n"
@@ -159,6 +168,7 @@ struct ctx
     int result_ok;
     int notifies;
     int got_error;
+    int session_expired; /* count of EDC_MCP_SESSION_EXPIRED_METHOD notifications */
     char last_method[128];
     uv_loop_t *loop;
     volatile int runner_stop; /* set by main, polled by runner thread */
@@ -179,6 +189,8 @@ static void on_notify(void *p, const char *method, cJSON *params)
     (void)params;
     struct ctx *c = (struct ctx *)p;
     c->notifies++;
+    if (method && strcmp(method, EDC_MCP_SESSION_EXPIRED_METHOD) == 0)
+        c->session_expired++;
     snprintf(c->last_method, sizeof(c->last_method), "%s", method ? method : "");
 }
 
@@ -246,6 +258,16 @@ int main(void)
         edc_mcp_transport_send(t, ef); sdsfree(ef);
         for (int i = 0; i < 100 && c.replies == 0; i++) uv_sleep(20);
         CHECK(c.replies == 1 && c.got_error == 1, "JSON-RPC error surfaced as error reply");
+
+        /* HTTP 404 (stale session) must raise a session-expired control event so the client can
+         * re-run initialize. Merely clearing the local id left the client READY but sessionless.
+         * The event arrives on the notify channel (drained before replies on the runner loop). */
+        c.session_expired = 0;
+        sds xf = edc_mcp_jsonrpc_request(4, "expired", NULL);
+        edc_mcp_transport_send(t, xf); sdsfree(xf);
+        for (int i = 0; i < 100 && c.session_expired == 0; i++) uv_sleep(20);
+        CHECK(c.session_expired >= 1, "a 404 raised EDC_MCP_SESSION_EXPIRED_METHOD (got %d)",
+              c.session_expired);
 
         /* SSE-formatted POST response: parse_and_deliver's is_sse branch. */
         c.replies = 0; c.result_ok = 0; c.got_error = 0;

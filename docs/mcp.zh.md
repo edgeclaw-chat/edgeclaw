@@ -49,6 +49,8 @@ EdgeClaw 可以作为 MCP（Model Context Protocol）客户端，把远端或本
 - EdgeClaw 另外开一条**长连接 GET SSE**接收服务器主动通知。收到 `notifications/tools/list_changed` 会立即重新 `tools/list`，不用等轮询。
 - 60 秒的 `tools/list` 轮询作为兜底（服务器不推通知时用）。
 - 服务器返回的 `Mcp-Session-Id` 会被记住，后续 POST 和 SSE 重连时带上。
+- GET SSE 的 session id 在 initialize 拿到后立刻生效：首连（早于 initialize，不带 session）会被主动打断并马上重连，用新 id 重新建立流，不必等它自然结束或退避。
+- 如果 POST 收到 HTTP 404（session 过期），EdgeClaw 会清掉旧 session id 并重新走一遍 `initialize`→`initialized`→`tools/list`，用新会话恢复调用；SSE 流同步换成不带旧 id 的重连。
 - GET SSE 断线自己退避重连（1s→2s→…→60s）；它断了不影响 POST 调用，只是暂时没有推送通知。
 
 ### stdio
@@ -105,8 +107,6 @@ Landlock 只授予白名单路径 `EXECUTE` 权限。白名单 = 系统目录 + 
 
 ## 8. 已知限制
 
-- 独立 GET SSE 的 session id 只在重连时生效：首连发生在 initialize 之前（`session=None`），要求 session 的 server 首次 GET 可能被拒，靠重连带上 session。
-- HTTP session 过期（404）只清了 session id，不会重新 `initialize`；短连接模式下下次调用会被 server 当新会话处理。
 - stdio 的取消是 best-effort：不能打断已经开始的执行步骤，取消后忽略迟到结果。
 - 项目级 mcp.json 不支持；要等 EdgeClaw 引入 project trust (`/trust`) 后再作为其消费方接入。
 - 60s 周期性 `tools/list` 只用来兜底没有 push 通道的 server：返回的工具集**与上次完全一致时不做任何事**（不重新注册、不往会话里追加变更通知）。工具集变了才重新注册并给每个已加载的 group 追加一条通知（同一 group 的多个 task 只通知一次）。

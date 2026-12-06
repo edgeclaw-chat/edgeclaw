@@ -229,12 +229,18 @@ static void on_http_event(struct edc_https_request *req, int ev, void *data)
     else if (ev == EDC_HTTPS_EVENT_CLOSE)
     {
         hr->status = edc_https_request_get_status(req);
-        /* Session expired? A 404 means the session id is stale; clear it so the next request
-         * re-initializes. */
+        /* Session expired? A 404 means the session id is stale. Clear it, drop the SSE stream's
+         * copy so it reconnects without the dead id, and tell the client (on the runner loop) to
+         * run initialize again. Merely clearing the id left the client in READY with no session:
+         * the next call went out as a new, uninitialized "session", which strict servers reject
+         * until a fresh initialize/initialized handshake establishes one. */
         if (hr->status == 404)
         {
             sdsfree(impl->session_id);
             impl->session_id = NULL;
+            if (impl->sse)
+                edc_https_sse_client_set_session_id(impl->sse, NULL);
+            edc_mcp_transport_enqueue_notify(impl->transport, EDC_MCP_SESSION_EXPIRED_METHOD, NULL);
         }
         parse_and_deliver(hr);
         sdsfree(hr->body);
