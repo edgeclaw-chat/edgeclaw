@@ -1,3 +1,18 @@
+/* This file verifies with assert(), so NDEBUG must not turn it off.
+ *
+ * `bazel test -c opt` compiles with -DNDEBUG, which made every check here a
+ * no-op. Nothing then stopped the code from continuing after a failed
+ * edc_syntax_highlight() and freeing an uninitialised result -- the test
+ * segfaulted about one run in three under -c opt while passing in the default
+ * (fastbuild) configuration the CI runs. Undefining NDEBUG before <assert.h>
+ * keeps the checks in every configuration, which is what a test wants.
+ *
+ * The alternative -- rewriting 85 asserts into explicit if/return -- is the
+ * same behaviour with more places to get wrong. */
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+
 #include "edc_syntax.h"
 #include "edc_syntax_lang.h"
 
