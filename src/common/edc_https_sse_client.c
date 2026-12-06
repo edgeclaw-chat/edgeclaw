@@ -51,6 +51,7 @@ struct edc_https_sse_client
     uv_mutex_t lock;
     volatile int stopping;
     volatile int current_fd;     /* socket fd of the live connection, -1 when none; guarded by lock */
+    volatile int reconnect_now;  /* set when the session id changes: skip the reconnect backoff */
     char *session_id;            /* guarded by lock; sent as Mcp-Session-Id on connect */
     int fails;                   /* consecutive failed stream attempts; SSE thread only */
 };
@@ -382,11 +383,28 @@ static void sse_thread(void *arg)
     {
         stream_once(c);
         if (c->stopping) break;
+        /* A session-id change interrupts stream_once on purpose: reconnect at once with the new
+         * id, without reporting a spurious "connection lost" or waiting out the backoff. */
+        if (c->reconnect_now)
+        {
+            c->reconnect_now = 0;
+            delay_ms = 1000;
+            continue;
+        }
         if (!c->stopping)
             c->fn(c->ctx, EDC_SSE_EVENT_DISCONNECTED, sdsnew("connection lost"));
-        /* Interruptible backoff sleep. */
+        /* Interruptible backoff sleep. A session change during the sleep shortens it so the
+         * caller learns the new id promptly instead of waiting up to 60s. */
         for (int waited = 0; waited < delay_ms && !c->stopping; waited += 50)
+        {
+            if (c->reconnect_now)
+            {
+                c->reconnect_now = 0;
+                delay_ms = 1000;
+                break;
+            }
             uv_sleep(50);
+        }
         if (delay_ms < 60000) delay_ms *= 2;
     }
 }
@@ -425,9 +443,27 @@ void edc_https_sse_client_set_session_id(struct edc_https_sse_client *c, const c
     if (!c)
         return;
     uv_mutex_lock(&c->lock);
+    bool changed = (session_id ? (c->session_id == NULL || strcmp(c->session_id, session_id) != 0)
+                               : c->session_id != NULL);
     free(c->session_id);
     c->session_id = session_id ? strdup(session_id) : NULL;
+    int fd = changed ? c->current_fd : -1;
+    if (changed)
+        c->reconnect_now = 1;
     uv_mutex_unlock(&c->lock);
+    /* The GET is opened when this client is constructed -- before the POST handshake learns the
+     * session id -- so that first stream carries no Mcp-Session-Id. When the id arrives (or
+     * changes after a 404), interrupt the live stream so the reconnect immediately re-GETs with
+     * the new id instead of waiting out the 1s..60s backoff. shutdown() wakes a thread blocked
+     * in recv()/ssl_read(); stream_once's cleanup clears current_fd and the loop reconnects. */
+    if (fd >= 0)
+    {
+#ifdef _WIN32
+        shutdown((SOCKET)fd, SD_BOTH);
+#else
+        shutdown(fd, SHUT_RDWR);
+#endif
+    }
 }
 
 void edc_https_sse_client_free(struct edc_https_sse_client *c)

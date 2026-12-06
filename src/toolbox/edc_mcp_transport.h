@@ -26,7 +26,15 @@ struct edc_mcp_reply
 typedef void (*edc_mcp_reply_fn)(void *ctx, struct edc_mcp_reply *reply);
 
 /* Notifications from the server (no id), also delivered on the runner thread. |method| and
- * |params| are borrowed for the duration of the call. */
+ * |params| are borrowed for the duration of the call.
+ *
+ * The HTTP transport also uses this channel for one LOCAL control event (not from the server):
+ * EDC_MCP_SESSION_EXPIRED_METHOD, emitted when a POST gets HTTP 404 because the session id is
+ * stale. edc_mcp_client recognizes it and re-runs the initialize handshake to obtain a fresh
+ * session. It is drained before replies, so the 404's own error reply becomes an orphan that the
+ * client ignores. Servers must not send a notification with this reserved name. */
+#define EDC_MCP_SESSION_EXPIRED_METHOD "notifications/session-expired"
+
 typedef void (*edc_mcp_notify_fn)(void *ctx, const char *method, cJSON *params);
 
 /* Called on the RUNNER thread when the transport loses its connection to the server (stdio

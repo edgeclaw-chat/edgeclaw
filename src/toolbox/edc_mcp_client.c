@@ -223,10 +223,39 @@ static void on_reply(void *ctx, struct edc_mcp_reply *reply)
     }
 }
 
+/* Drop every pending request. Used by on_disconnect and by the session-expired reset; pending
+ * CALLs get their error callback so callers are not left waiting on a dead exchange. */
+static void drop_all_pending(struct edc_mcp_client *c, const char *reason)
+{
+    struct pending *p = c->pending;
+    while (p)
+    {
+        struct pending *next = p->next;
+        if (p->kind == PENDING_CALL && c->call_fn)
+            c->call_fn(c->ctx, p->id, NULL, reason);
+        pending_remove_free(c, p);
+        p = next;
+    }
+}
+
 static void on_notify(void *ctx, const char *method, cJSON *params)
 {
     (void)params;
     struct edc_mcp_client *c = (struct edc_mcp_client *)ctx;
+    if (!c || !method)
+        return;
+    /* The HTTP transport reports a stale session (HTTP 404) on this channel. The transport has
+     * already dropped its copy of the session id; re-run the whole handshake to get a fresh one.
+     * Notifications are drained BEFORE replies, so the 404's own error reply arrives afterwards
+     * and is ignored (its pending was removed here). A list_changed arriving after expiry is
+     * harmless: the state is briefly INITIALIZING, so the refresh is skipped. */
+    if (strcmp(method, EDC_MCP_SESSION_EXPIRED_METHOD) == 0)
+    {
+        drop_all_pending(c, "session expired");
+        c->state = EDC_MCP_CLIENT_DISCONNECTED;
+        edc_mcp_client_start(c);
+        return;
+    }
     if (strcmp(method, "notifications/tools/list_changed") == 0 && c->state == EDC_MCP_CLIENT_READY)
         edc_mcp_client_refresh_tools(c);
 }
@@ -237,15 +266,7 @@ static void on_disconnect(void *ctx, const char *reason)
     if (!c || c->state == EDC_MCP_CLIENT_DISCONNECTED)
         return;
     /* Drop every pending request: they will never be answered by a dead server. */
-    struct pending *p = c->pending;
-    while (p)
-    {
-        struct pending *next = p->next;
-        if (p->kind == PENDING_CALL && c->call_fn)
-            c->call_fn(c->ctx, p->id, NULL, reason);
-        pending_remove_free(c, p);
-        p = next;
-    }
+    drop_all_pending(c, reason);
     c->state = EDC_MCP_CLIENT_FAILED;
     if (c->disconnect_cb)
         c->disconnect_cb(c->disconnect_ctx, reason);

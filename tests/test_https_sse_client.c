@@ -29,8 +29,72 @@ struct server
     pthread_t thread;
     volatile int stop;
     volatile int served; /* connections accepted so far */
+    volatile int with_session; /* requests that carried Mcp-Session-Id */
+    volatile int hold_first; /* when set, keep the first stream open (don't force a reconnect) */
     char last_request[4096];
 };
+
+struct conn_ctx { struct server *s; int fd; int connno; };
+
+/* Handle one connection on its own thread. The accept loop must stay free to take a second
+ * connection while the first stream is held open -- otherwise a healthy stream that set_session_id
+ * interrupts cannot reconnect (its TCP connect sits in the backlog). */
+static void *handle_conn(void *arg)
+{
+    struct conn_ctx *cc = arg;
+    struct server *s = cc->s;
+    int fd = cc->fd;
+    int conns = cc->connno;
+    free(cc);
+    char req[4096];
+    size_t got = 0;
+    while (got < sizeof(req) - 1)
+    {
+        ssize_t n = recv(fd, req + got, 1, 0);
+        if (n <= 0) break;
+        got += (size_t)n;
+        req[got] = '\0';
+        if (got >= 4 && strcmp(req + got - 4, "\r\n\r\n") == 0) break;
+    }
+    memcpy(s->last_request, req, got + 1);
+    if (strstr(req, "Mcp-Session-Id:")) s->with_session++;
+    if (strncmp(req, "GET /bad ", 8) == 0)
+    {
+        const char *h = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
+        send(fd, h, strlen(h), 0); close(fd); return NULL;
+    }
+    if (strncmp(req, "GET /404 ", 8) == 0)
+    {
+        const char *h = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+        send(fd, h, strlen(h), 0); close(fd); return NULL;
+    }
+    /* Fail the first attempt, then behave: the outage-then-recovery path. The client's
+     * backoff after the first failure is 1s, so the second attempt is the one that streams. */
+    if (strncmp(req, "GET /flaky ", 10) == 0 && conns == 1)
+    {
+        const char *h = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n";
+        send(fd, h, strlen(h), 0); close(fd); return NULL;
+    }
+    const char *headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
+    send(fd, headers, strlen(headers), 0);
+    /* Two events, then hold the connection open -- except the FIRST one, which is closed
+     * so the client reconnects. See the note in main(): the session id is set after new()
+     * returns, and the very first GET races with that, so the assertion belongs on the
+     * reconnecting request (which is also the documented behaviour). */
+    const char *events =
+        "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n"
+        "data: hello\n\n";
+    send(fd, events, strlen(events), 0);
+    if (conns == 1 && !s->hold_first)
+    {
+        uv_sleep(20);
+        close(fd);
+        return NULL;
+    }
+    while (!s->stop) uv_sleep(10);
+    close(fd);
+    return NULL;
+}
 
 static void *server_thread(void *arg)
 {
@@ -44,55 +108,13 @@ static void *server_thread(void *arg)
             if (s->stop) break;
             continue;
         }
-        conns++;
+        int connno = ++conns;
         s->served++;
-        char req[4096];
-        size_t got = 0;
-        while (got < sizeof(req) - 1)
-        {
-            ssize_t n = recv(fd, req + got, 1, 0);
-            if (n <= 0) break;
-            got += (size_t)n;
-            req[got] = '\0';
-            if (got >= 4 && strcmp(req + got - 4, "\r\n\r\n") == 0) break;
-        }
-        memcpy(s->last_request, req, got + 1);
-        if (strncmp(req, "GET /bad ", 8) == 0)
-        {
-            const char *h = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
-            send(fd, h, strlen(h), 0); close(fd); continue;
-        }
-        if (strncmp(req, "GET /404 ", 8) == 0)
-        {
-            const char *h = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
-            send(fd, h, strlen(h), 0); close(fd); continue;
-        }
-        /* Fail the first attempt, then behave: the outage-then-recovery path. The client's
-         * backoff after the first failure is 1s, so the second attempt is the one that
-         * streams. */
-        if (strncmp(req, "GET /flaky ", 10) == 0 && conns == 1)
-        {
-            const char *h = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n";
-            send(fd, h, strlen(h), 0); close(fd); continue;
-        }
-        const char *headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
-        send(fd, headers, strlen(headers), 0);
-        /* Two events, then hold the connection open -- except the FIRST one, which is closed
-         * so the client reconnects. See the note in main(): the session id is set after new()
-         * returns, and the very first GET races with that, so the assertion belongs on the
-         * reconnecting request (which is also the documented behaviour). */
-        const char *events =
-            "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n"
-            "data: hello\n\n";
-        send(fd, events, strlen(events), 0);
-        if (conns == 1)
-        {
-            uv_sleep(20);
-            close(fd);
-            continue;
-        }
-        while (!s->stop) uv_sleep(10);
-        close(fd);
+        struct conn_ctx *cc = calloc(1, sizeof(*cc));
+        cc->s = s; cc->fd = fd; cc->connno = connno;
+        pthread_t tid;
+        pthread_create(&tid, NULL, handle_conn, cc);
+        pthread_detach(tid);
     }
     return NULL;
 }
@@ -362,6 +384,52 @@ int main(void)
             for (int i = 0; i < 4; i++) if (s5.payloads[i]) sdsfree(s5.payloads[i]);
         }
     }
+    /* Setting the session id must promptly re-GET with it, even while the current stream is
+     * healthy and open. The first GET races with construction and carries no session; without an
+     * explicit interrupt the client would keep that stream until it dropped on its own (or a
+     * server reconnect), leaving notifications unauthenticated for far too long. Here the server
+     * holds the first stream open, so the only thing that can produce a second, id-bearing GET is
+     * set_session_id interrupting the live stream. */
+    {
+        struct server srv6;
+        if (server_start(&srv6) != 0)
+        {
+            CHECK(false, "could not start the session-refresh server");
+        }
+        else
+        {
+            srv6.hold_first = 1; /* first stream stays open: only set_session_id can reopen it */
+            char url6[160];
+            snprintf(url6, sizeof(url6), "http://127.0.0.1:%d/mcp", srv6.port);
+            struct seen s6;
+            memset(&s6, 0, sizeof(s6));
+            struct edc_https_sse_client *c6 = edc_https_sse_client_new(url6, NULL, NULL, on_sse, &s6);
+            CHECK(c6 != NULL, "sse client created for session-refresh case");
+            if (c6)
+            {
+                for (int i = 0; i < 300 && s6.connected < 1; i++) uv_sleep(10);
+                CHECK(s6.connected >= 1, "first stream established (got %d)", s6.connected);
+                const int served_before = srv6.served;
+                const int with_before = srv6.with_session;
+                edc_https_sse_client_set_session_id(c6, "sess-live");
+                /* The server holds streams open, so a second GET within 2s can only come from
+                 * the explicit interrupt -- it is not a natural reconnect. */
+                for (int i = 0; i < 200 && srv6.served < served_before + 1; i++) uv_sleep(10);
+                CHECK(srv6.served >= served_before + 1,
+                      "set_session_id promptly reopened the stream (served %d->%d)",
+                      served_before, srv6.served);
+                CHECK(srv6.with_session > with_before,
+                      "the reopened GET carried the new session id (with_session %d->%d)",
+                      with_before, srv6.with_session);
+                edc_https_sse_client_free(c6);
+            }
+            srv6.stop = 1;
+            shutdown(srv6.listen_fd, SHUT_RDWR);
+            pthread_join(srv6.thread, NULL);
+            close(srv6.listen_fd);
+        }
+    }
+
     printf("\n=== %d passed, %d failed ===\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

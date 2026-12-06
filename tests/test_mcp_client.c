@@ -243,6 +243,57 @@ int main(void)
         CHECK(o.result_calls > before, "in-flight calls were failed on disconnect");
     }
 
+    printf("-- session expired re-runs the initialize handshake\n");
+    {
+        /* A stale session (HTTP 404 in the real transport) arrives as an internal notification.
+         * The client must drop its state, go back through initialize/initialized/tools/list, and
+         * be usable again -- NOT stay READY with a dead session. This starts from the FAILED state
+         * left by the disconnect test above, which is also the state a real 404 finds the client
+         * in when it races with other work. */
+        int frames_before = f->nframes;
+        int tools_before = o.tools_calls;
+        edc_mcp_transport_inject_notify_for_test(t, EDC_MCP_SESSION_EXPIRED_METHOD, NULL);
+        for (int i = 0; i < 3; i++) uv_run(&loop, UV_RUN_NOWAIT);
+        CHECK(f->nframes == frames_before + 1 &&
+                  strstr(f->frames[frames_before], "\"method\":\"initialize\"") != NULL,
+              "session-expired re-sent initialize (frame: %s)",
+              f->nframes > frames_before ? f->frames[frames_before] : "(none)");
+        CHECK(edc_mcp_client_state(c) == EDC_MCP_CLIENT_INITIALIZING, "state INITIALIZING after expiry");
+        /* Complete the new handshake: init reply -> initialized + tools/list, then list reply. */
+        int64_t init_id = 0;
+        {
+            cJSON *sent = cJSON_Parse(f->frames[frames_before]);
+            cJSON *idn = sent ? cJSON_GetObjectItem(sent, "id") : NULL;
+            if (cJSON_IsNumber(idn)) init_id = (int64_t)idn->valuedouble;
+            if (sent) cJSON_Delete(sent);
+        }
+        edc_mcp_transport_inject_reply_for_test(t, reply_with_result(init_id, "{\"protocolVersion\":\"2025-06-18\"}"));
+        for (int i = 0; i < 3; i++) uv_run(&loop, UV_RUN_NOWAIT);
+        CHECK(edc_mcp_client_state(c) == EDC_MCP_CLIENT_READY, "state READY after re-initialize");
+        /* Find the tools/list frame sent after initialize and answer it. */
+        int list_frame = -1;
+        for (int i = frames_before + 1; i < f->nframes; i++)
+            if (strstr(f->frames[i], "\"method\":\"tools/list\"") != NULL) { list_frame = i; break; }
+        CHECK(list_frame >= 0, "tools/list re-sent after re-initialize");
+        if (list_frame >= 0)
+        {
+            cJSON *sent = cJSON_Parse(f->frames[list_frame]);
+            cJSON *idn = sent ? cJSON_GetObjectItem(sent, "id") : NULL;
+            int64_t list_id = cJSON_IsNumber(idn) ? (int64_t)idn->valuedouble : -1;
+            if (sent) cJSON_Delete(sent);
+            edc_mcp_transport_inject_reply_for_test(
+                t, reply_with_result(list_id, "{\"tools\":[{\"name\":\"fresh\"}]}"));
+            for (int i = 0; i < 3; i++) uv_run(&loop, UV_RUN_NOWAIT);
+            CHECK(o.tools_calls == tools_before + 1, "fresh tool list published after re-initialize (got %d)",
+                  o.tools_calls);
+        }
+        /* A fresh tools/call now works again: session is usable, not stuck. */
+        int ready_frames = f->nframes;
+        edc_mcp_client_call(c, 400, "search", NULL);
+        CHECK(f->nframes == ready_frames + 1 && strstr(f->frames[ready_frames], "tools/call") != NULL,
+              "tools/call works after session recovery");
+    }
+
     edc_mcp_client_free(c);
     edc_mcp_transport_free(t);
     for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
