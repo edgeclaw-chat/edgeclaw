@@ -76,13 +76,37 @@ static time_t edc_crontab_cron_next_local(cron_expr *expr)
     return next < 0 ? now + 60 : next;
 }
 
+/* A job id is the PRIMARY KEY of the jobs table: two jobs sharing one replace each
+ * other. The old generator drew from rand() without ever seeding it in the app (only
+ * the pppos test harness seeds srand), so every process start produced the exact same
+ * sequence of UUIDs: add A, restart, add B -> B took A's id and A vanished. Mix in a
+ * per-draw monotonic counter, a high-resolution clock and the pid so ids differ both
+ * within a process and across restarts, without depending on libc's global RNG state
+ * (which is also shared with other modules and unsafe across tool threads). */
 static char *edc_uuid_gen(void)
 {
-    unsigned char b[16];
-    for (int i = 0; i < 16; i++)
-        b[i] = (unsigned char)(rand() % 256);
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
+    unsigned char b[16] = {0};
+    uint64_t mix[4];
+    static uint64_t seq = 0;
+
+    mix[0] = (uint64_t)uv_hrtime();
+    mix[1] = (uint64_t)time(NULL);
+    mix[2] = ((uint64_t)(uint32_t)getpid() << 32) | (uint32_t)seq++;
+    mix[3] = (uint64_t)(uintptr_t)&seq ^ (mix[0] << 17) ^ (mix[1] * 0x9E3779B97F4A7C15ull);
+
+    /* SplitMix64-style avalanche so the low bytes vary even when the inputs do not. */
+    for (int w = 0; w < 4; w++)
+    {
+        uint64_t z = (mix[w] += 0x9E3779B97F4A7C15ull);
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        z = z ^ (z >> 31);
+        for (int byte = 0; byte < 4; byte++) /* 4 words x 4 bytes = the 16 UUID bytes */
+            b[w * 4 + byte] = (unsigned char)(z >> (byte * 8));
+    }
+
+    b[6] = (b[6] & 0x0f) | 0x40; /* RFC 4122 version 4 */
+    b[8] = (b[8] & 0x3f) | 0x80; /* variant */
     char *s = malloc(37);
     snprintf(s, 37, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", b[0], b[1], b[2], b[3],
              b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
@@ -476,7 +500,36 @@ static void edc_tool_crontab_exec_add_async(struct edc_toolbox_call_ctx *ctx, st
         sdsfree(s);
     }
 
-    char *job_id = edc_uuid_gen();
+    /* Belt and braces: job_id is the jobs table's PRIMARY KEY, so a collision would
+     * silently replace an existing job (exactly the "A vanished after adding B" symptom).
+     * The generator above makes that astronomically unlikely, but re-draw if the id is
+     * already present instead of trusting it. */
+    char *job_id = NULL;
+    for (int attempt = 0; attempt < 100; ++attempt)
+    {
+        job_id = edc_uuid_gen();
+        bool taken = false;
+        for (int i = 0; i < cJSON_GetArraySize(jobs); ++i)
+        {
+            const char *existing = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetArrayItem(jobs, i), "job_id"));
+            if (existing && strcmp(existing, job_id) == 0)
+            {
+                taken = true;
+                break;
+            }
+        }
+        if (!taken)
+            break;
+        free(job_id);
+        job_id = NULL;
+    }
+    if (!job_id) /* defensive: never let a broken generator overwrite a job */
+    {
+        cJSON_Delete(job);
+        cJSON_Delete(db);
+        callback(ctx, NULL, edc_error_new(EDC_ERR_FAILED, "crontab: could not generate a unique job id"));
+        return;
+    }
     cJSON_AddStringToObject(job, "job_id", job_id);
     free(job_id);
 

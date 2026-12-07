@@ -644,6 +644,48 @@ static void test_add_into_empty_table(void)
     edc_config_free(cfg);
 }
 
+/* ── add: multiple jobs must coexist, both within a run and across restarts ─── */
+static void test_add_multiple_jobs_unique_ids(void)
+{
+    printf("\n── add: two jobs keep distinct ids ──\n");
+    reset_dir();
+    struct edc_config *cfg = make_config();
+
+    /* Simulate two process launches over the SAME jobs table. Rebuilding the toolbox
+     * alone is not enough: the old generator used the process-global rand() state,
+     * which survives within one process. srand(1) restores the default C state a
+     * fresh process starts with, so the old code produced the SAME first id for
+     * both adds -- and the second add replaced the first in the jobs table. */
+    struct edc_toolbox *tb = edc_toolbox_new(cfg, NULL, NULL);
+    srand(1);
+    run(tb, "{\"action\":\"add\",\"message\":\"job A\",\"every_seconds\":60}");
+    CHECK(g_err == NULL, "first add succeeds");
+    edc_toolbox_free(tb);
+
+    tb = edc_toolbox_new(cfg, NULL, NULL);
+    srand(1);
+    run(tb, "{\"action\":\"add\",\"message\":\"job B\",\"every_seconds\":60}");
+    CHECK(g_err == NULL, "second add succeeds");
+
+    cJSON *db = read_jobs_file();
+    cJSON *jobs = db ? cJSON_GetObjectItem(db, "jobs") : NULL;
+    CHECK(jobs && cJSON_GetArraySize(jobs) == 2, "both jobs survive");
+    if (jobs && cJSON_GetArraySize(jobs) == 2)
+    {
+        const char *id0 = job_str(cJSON_GetArrayItem(jobs, 0), "job_id", NULL);
+        const char *id1 = job_str(cJSON_GetArrayItem(jobs, 1), "job_id", NULL);
+        CHECK(id0 && id1 && strcmp(id0, id1) != 0, "the two jobs have distinct ids");
+        cJSON *a = job_by_id(jobs, id0);
+        cJSON *b = job_by_id(jobs, id1);
+        CHECK(a && b, "both ids resolve to a job");
+        CHECK(a && b && strcmp(job_str(a, "message", NULL), job_str(b, "message", NULL)) != 0,
+              "and they are two different messages, not one overwritten twice");
+    }
+    cJSON_Delete(db);
+    edc_toolbox_free(tb);
+    edc_config_free(cfg);
+}
+
 int main(void)
 {
     edc_test_workspace(); /* disposable store for anything that writes state */
@@ -657,6 +699,7 @@ int main(void)
     test_add_cron_tz();
     test_add_validation();
     test_add_into_empty_table();
+    test_add_multiple_jobs_unique_ids();
     test_list();
     test_remove();
     test_service_advances_due_cron_job();
