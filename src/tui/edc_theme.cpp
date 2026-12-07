@@ -213,6 +213,11 @@ void InitColorSupport()
     }
 }
 
+::ftxui::Terminal::Color GetColorSupport()
+{
+    return ::ftxui::Terminal::ColorSupport();
+}
+
 bool ParseMode(std::string_view name, Mode &out)
 {
     size_t begin = 0;

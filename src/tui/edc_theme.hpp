@@ -2,6 +2,8 @@
 
 #include <string_view>
 
+#include <ftxui/screen/terminal.hpp>
+
 namespace edc
 {
 namespace theme
@@ -80,6 +82,12 @@ ColorDepth DetectColorDepth(std::string_view colorterm,
 // first style::palette() call, because the palettes are built lazily on first
 // use and each colour is quantised at that moment.
 void InitColorSupport();
+
+// The depth ftxui is actually rendering with. Renderers that need a different
+// value at low depth (the diff row backgrounds do) ask here instead of guessing
+// from the environment: it sees $EDGECLAW_COLOR, ftxui's own detection and any
+// test that calls SetColorSupport() directly.
+::ftxui::Terminal::Color GetColorSupport();
 
 // --- pieces, exposed for tests -------------------------------------------
 
