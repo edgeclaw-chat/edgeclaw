@@ -29,9 +29,11 @@
 #include "edc_style.hpp"
 #include "markdown.hpp"
 #include "edc_style.hpp"
+#include "edc_theme.hpp"
 
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/screen.hpp>
+#include <ftxui/screen/terminal.hpp>
 
 #include <cstdio>
 #include <memory>
@@ -282,6 +284,53 @@ static void test_diff_code_block_row_backgrounds()
     CHECK(green > 4, "added lines have a green row background (%d cells)", green);
     CHECK(red > 4, "removed lines have a red row background (%d cells)", red);
     CHECK(syntax_on_bg > 0, "syntax colours are drawn on top of the diff background (%d cells)", syntax_on_bg);
+
+    edc::style::SetPaletteProvider(nullptr);
+}
+
+static void test_diff_bg_follows_color_depth()
+{
+    TEST("diff rows: dedicated red/green at 256 colours, palette at truecolor");
+    auto provider = std::make_shared<FixedPalette>(edc::style::palette());
+    const ftxui::Color add = ftxui::Color::RGB(20, 90, 40);
+    const ftxui::Color del = ftxui::Color::RGB(90, 20, 25);
+    provider->pal.diff_add_bg = add;
+    provider->pal.diff_del_bg = del;
+    edc::style::SetPaletteProvider(provider);
+
+    const auto code = std::string("```diff\n--- a.c\n+++ b.c\n@@ -1 +1 @@\n-old\n+new\n```");
+    auto count_rows = [&](const ::ftxui::Color &want_add, const ::ftxui::Color &want_del) {
+        auto s = DrawColored(code, 70, 14);
+        int add_cells = 0, del_cells = 0;
+        for (int y = 0; y < s.dimy(); ++y)
+            for (int x = 0; x < s.dimx(); ++x)
+            {
+                const ftxui::Color bg = s.CellAt(x, y).background_color;
+                if (bg == want_add) add_cells++;
+                if (bg == want_del) del_cells++;
+            }
+        return std::make_pair(add_cells, del_cells);
+    };
+
+    // A 256-colour terminal gets colours that survive quantisation: the
+    // GitHub tints both snap onto xterm 234 (the same grey as the pane), while
+    // these two are distinct saturated red/green entries of the 256 palette.
+    ::ftxui::Terminal::SetColorSupport(::ftxui::Terminal::Color::Palette256);
+    const ftxui::Color c256_add = ftxui::Color::RGB(0, 41, 0);
+    const ftxui::Color c256_del = ftxui::Color::RGB(68, 0, 0);
+    CHECK(c256_add != c256_del && c256_add != ftxui::Color::RGB(24, 38, 30) &&
+              c256_del != ftxui::Color::RGB(24, 38, 30),
+          "the 256-colour diff pair is distinct from the quantised pane tint");
+    auto rows256 = count_rows(c256_add, c256_del);
+    CHECK(rows256.first > 4 && rows256.second > 4,
+          "256-colour rows use the dedicated green/red (%d/%d)", rows256.first, rows256.second);
+
+    // Truecolor keeps the exact palette values -- including a theme override,
+    // so an imported colorscheme is not thrown away.
+    ::ftxui::Terminal::SetColorSupport(::ftxui::Terminal::Color::TrueColor);
+    auto rows_true = count_rows(add, del);
+    CHECK(rows_true.first > 4 && rows_true.second > 4,
+          "truecolor rows use the palette green/red (%d/%d)", rows_true.first, rows_true.second);
 
     edc::style::SetPaletteProvider(nullptr);
 }
@@ -618,6 +667,10 @@ int main()
 {
     printf("test_markdown\n");
 
+    // The diff-row renderer picks dedicated colours at 256 colours; the rest of
+    // the suite asserts exact palette RGBs, so start from a known depth.
+    ::ftxui::Terminal::SetColorSupport(::ftxui::Terminal::Color::TrueColor);
+
     test_subtask_headers_at_line_start_are_not_swallowed();
     test_empty_input_draws_nothing();
     test_h1_is_a_banner_without_a_prefix();
@@ -632,6 +685,7 @@ int main()
     test_table_header_is_above_the_body();
     test_distinct_heading_and_table_head_colors();
     test_diff_code_block_row_backgrounds();
+    test_diff_bg_follows_color_depth();
     test_diff_inner_source_colours();
     test_diff_marker_colours_consistent();
     test_plain_body_uses_palette_text();

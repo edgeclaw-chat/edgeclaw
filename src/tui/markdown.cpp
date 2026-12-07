@@ -712,7 +712,14 @@ Element RenderMarkdown(std::string_view md, int wrap_cols)
 /* Row-level diff background: an added/removed line is tagged by a DIFF_PLUS /
  * DIFF_MINUS span that covers the whole line (the tree-sitter `addition` /
  * `deletion` node). Return the matching background colour, or an uninitialised
- * caller-owned flag = false when the line is ordinary source. */
+ * caller-owned flag = false when the line is ordinary source.
+ *
+ * At 256 colours the palette's GitHub tints quantise to nearly the same grey
+ * rung as the pane (rgb(24,38,30) and rgb(36,25,28) both land on xterm 234), so
+ * added and removed rows become indistinguishable. Use a dedicated #440000 /
+ * #002900 pair there instead; note ftxui snaps each RGB to the nearest xterm
+ * index at construction (52 and 233, respectively). The truecolor path keeps
+ * the palette -- and any theme override -- untouched. */
 static bool diff_row_bg(const edc_syntax_result &hl, size_t line_start, size_t line_end,
                         const style::Palette &pal, ::ftxui::Color *out)
 {
@@ -725,7 +732,12 @@ static bool diff_row_bg(const edc_syntax_result &hl, size_t line_start, size_t l
          * to start at or before the line's first byte and cover most of it. */
         if (sp.start_byte <= line_start && sp.end_byte >= line_end)
         {
-            *out = sp.group == EDC_SYNTAX_DIFF_PLUS ? pal.diff_add_bg : pal.diff_del_bg;
+            const bool added = sp.group == EDC_SYNTAX_DIFF_PLUS;
+            if (theme::GetColorSupport() == ::ftxui::Terminal::Color::Palette256)
+                *out = added ? ::ftxui::Color::RGB(0, 41, 0)  // #002900
+                             : ::ftxui::Color::RGB(68, 0, 0); // #440000
+            else
+                *out = added ? pal.diff_add_bg : pal.diff_del_bg;
             return true;
         }
     }
