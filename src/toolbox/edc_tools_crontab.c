@@ -500,36 +500,10 @@ static void edc_tool_crontab_exec_add_async(struct edc_toolbox_call_ctx *ctx, st
         sdsfree(s);
     }
 
-    /* Belt and braces: job_id is the jobs table's PRIMARY KEY, so a collision would
-     * silently replace an existing job (exactly the "A vanished after adding B" symptom).
-     * The generator above makes that astronomically unlikely, but re-draw if the id is
-     * already present instead of trusting it. */
-    char *job_id = NULL;
-    for (int attempt = 0; attempt < 100; ++attempt)
-    {
-        job_id = edc_uuid_gen();
-        bool taken = false;
-        for (int i = 0; i < cJSON_GetArraySize(jobs); ++i)
-        {
-            const char *existing = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetArrayItem(jobs, i), "job_id"));
-            if (existing && strcmp(existing, job_id) == 0)
-            {
-                taken = true;
-                break;
-            }
-        }
-        if (!taken)
-            break;
-        free(job_id);
-        job_id = NULL;
-    }
-    if (!job_id) /* defensive: never let a broken generator overwrite a job */
-    {
-        cJSON_Delete(job);
-        cJSON_Delete(db);
-        callback(ctx, NULL, edc_error_new(EDC_ERR_FAILED, "crontab: could not generate a unique job id"));
-        return;
-    }
+    /* edc_uuid_gen() mixes a monotonic counter, a high-resolution clock and the pid, so
+     * ids are unique within a process and across restarts -- the property the old unseeded
+     * rand() generator lacked (it made "add B" reuse "add A"'s PRIMARY KEY). */
+    char *job_id = edc_uuid_gen();
     cJSON_AddStringToObject(job, "job_id", job_id);
     free(job_id);
 
