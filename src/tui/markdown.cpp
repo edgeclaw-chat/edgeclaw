@@ -716,10 +716,13 @@ Element RenderMarkdown(std::string_view md, int wrap_cols)
  *
  * At 256 colours the palette's GitHub tints quantise to nearly the same grey
  * rung as the pane (rgb(24,38,30) and rgb(36,25,28) both land on xterm 234), so
- * added and removed rows become indistinguishable. Use a dedicated #440000 /
- * #002900 pair there instead; note ftxui snaps each RGB to the nearest xterm
- * index at construction (52 and 233, respectively). The truecolor path keeps
- * the palette -- and any theme override -- untouched. */
+ * added and removed rows become indistinguishable. Use dedicated saturated
+ * xterm colours there instead. Build them from explicit Palette256 indices, not
+ * Color::RGB(): ftxui snaps RGB to the nearest xterm entry at construction, and
+ * a dark green like #002900 lands on xterm 233 -- a grey the pane swallows,
+ * leaving only the red rows visible. DarkGreen (22) and DarkRed (52) are real
+ * red/green rungs. The truecolor path keeps the palette -- and any theme
+ * override -- untouched. */
 static bool diff_row_bg(const edc_syntax_result &hl, size_t line_start, size_t line_end,
                         const style::Palette &pal, ::ftxui::Color *out)
 {
@@ -734,8 +737,8 @@ static bool diff_row_bg(const edc_syntax_result &hl, size_t line_start, size_t l
         {
             const bool added = sp.group == EDC_SYNTAX_DIFF_PLUS;
             if (theme::GetColorSupport() == ::ftxui::Terminal::Color::Palette256)
-                *out = added ? ::ftxui::Color::RGB(0, 41, 0)  // #002900
-                             : ::ftxui::Color::RGB(68, 0, 0); // #440000
+                *out = added ? ::ftxui::Color(::ftxui::Color::Palette256::DarkGreen)  // xterm 22
+                             : ::ftxui::Color(::ftxui::Color::Palette256::DarkRed);   // xterm 52
             else
                 *out = added ? pal.diff_add_bg : pal.diff_del_bg;
             return true;
