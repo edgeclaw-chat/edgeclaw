@@ -97,6 +97,30 @@ static void drive_command(struct edc_config *cfg, struct edc_session_manager *sm
     pump_mailbox(sched); /* a `/jobs run` or a task spawn may have queued work */
 }
 
+/* Same as drive_command but with a session label on the invoking message, as the
+ * real channel supplies. Used to check `/jobs run`'s legacy fallback to the caller. */
+static void drive_command_from(struct edc_config *cfg, struct edc_session_manager *sm,
+                               struct edc_scheduler *sched, const char *content, const char *session_label)
+{
+    struct edc_channel_message *cm =
+        edc_channel_message_new(edc_channel_adapter, EDC_CHANNEL_MESSAGE_USER_TYPE, sdsnew(content));
+    if (session_label)
+        cm->session_id = sdsnew(session_label);
+    edc_commands_handler(cfg, sm, sched, (struct edc_reply_to){.type = cm->type}, cm);
+    edc_scheduler_schedule(sched);
+    pump_mailbox(sched);
+}
+
+/* A live group in the given session; returns its group_id (the leader's task id). */
+static int64_t make_group(struct edc_session *sess, const char *name)
+{
+    struct edc_task *leader =
+        edc_task_new(edc_test_id(name), sess->session_id, 0, "leader", edc_channel_adapter);
+    struct edc_task_group *g = edc_task_group_new(leader);
+    edc_session_add_group(sess, g);
+    return g->group_id;
+}
+
 static int count_tasks(struct edc_session *sess)
 {
     int n = 0;
@@ -222,6 +246,49 @@ int main(void)
 
         bool found = false;
         CHECK(jobs_in_file(ws, "nightly", &found) == 2 && found, "the schedule itself is unchanged");
+    }
+
+    /* ── run：pinned job 落在它记录的 group ─────────────────────── */
+
+    TEST("/jobs run on a pinned job lands the task in the captured group");
+    {
+        int64_t gid = make_group(sess, "pinned-home");
+        struct edc_task_group *home = edc_session_find_group(sess, gid);
+        CHECK(edc_task_group_accepts_work(home), "fixture: pinned group accepts work");
+        char label[32];
+        snprintf(label, sizeof label, "%lld", (long long)sess->session_id);
+        char pinned[512];
+        snprintf(pinned, sizeof pinned,
+                 "{\"jobs\":[{\"name\":\"pinned\",\"job_id\":\"dddd1111-0000\","
+                 "\"message\":\"pinned work\",\"session_id\":\"%s\",\"group_id\":%lld,"
+                 "\"schedule\":{\"kind\":\"every\",\"every_seconds\":60,\"next_run_at_unix_ts\":1893456000}}]}",
+                 label, (long long)gid);
+        write_jobs(ws, pinned);
+
+        const int before = count_tasks(sess);
+        g_llm_calls = 0;
+        drive_command_from(cfg, sm, sched, "/jobs run dddd1111", label);
+
+        CHECK(count_tasks(sess) == before + 1, "a task was created");
+        CHECK(home->member_count == 2, "it joined the pinned group (leader + fired task)");
+        CHECK(g_llm_calls == 1, "dispatched to the model");
+    }
+
+    TEST("/jobs run on a legacy (unpinned) job falls back to the caller's session");
+    {
+        /* No session_id/group_id on the job; the invoking message carries the label. */
+        write_jobs(ws,
+                   "{\"jobs\":[{\"name\":\"legacy\",\"job_id\":\"eeee1111-0000\","
+                   "\"message\":\"legacy work\","
+                   "\"schedule\":{\"kind\":\"every\",\"every_seconds\":60,\"next_run_at_unix_ts\":1893456000}}]}");
+        char label[32];
+        snprintf(label, sizeof label, "%lld", (long long)sess->session_id);
+        const int before = count_tasks(sess);
+        g_llm_calls = 0;
+        drive_command_from(cfg, sm, sched, "/jobs run eeee1111", label);
+        CHECK(count_tasks(sess) == before + 1, "legacy job still fired into the caller's session");
+        /* restore the standard fixture for the rm / wrong-id tests below */
+        write_jobs(ws, kJobs);
     }
 
     /* ── rm：删的是那一条 ────────────────────────────────────────── */

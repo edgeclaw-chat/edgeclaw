@@ -4168,17 +4168,16 @@ static void sub_jobs_run(struct edc_session_manager *sm, struct edc_scheduler *s
      * the ticker's "active session" default. */
     struct edc_channel_message *cm =
         edc_channel_message_new(edc_channel_adapter, EDC_CHANNEL_MESSAGE_USER_TYPE, text);
+    /* job came from jobs_by_prefix, so it is non-NULL: edc_crontab_job_place always
+     * succeeds here. An unpinned job (empty session_id) falls back to the caller's
+     * session -- the pre-job-pin behaviour for jobs written by an older build. */
     struct edc_crontab_place place;
-    if (edc_crontab_job_place(job, &place))
-    {
-        if (place.session_id && *place.session_id)
-            cm->session_id = sdsnew(place.session_id);
-        else if (message && message->session_id)
-            cm->session_id = sdsnew(message->session_id); /* legacy unpinned job: caller's session */
-        cm->place_group_id = place.group_id;
-    }
+    edc_crontab_job_place(job, &place);
+    if (place.session_id && *place.session_id)
+        cm->session_id = sdsnew(place.session_id);
     else if (message && message->session_id)
-        cm->session_id = sdsnew(message->session_id);
+        cm->session_id = sdsnew(message->session_id); /* legacy unpinned job: caller's session */
+    cm->place_group_id = place.group_id;
     edc_actor_send(edc_scheduler_get_actor(sched),
                    edc_actor_msg_new(BC_ACTOR_MSG_CHANNEL_RECV, NULL, NULL, edc_channel_input_new(cm),
                                      (edc_actor_data_free_fn)edc_channel_input_free));

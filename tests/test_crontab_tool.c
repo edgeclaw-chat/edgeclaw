@@ -26,6 +26,7 @@
 #include "edc_compat.h"
 #include "edc_config.h"
 #include "edc_error.h"
+#include "edc_crontab_jobs.h"
 #include "edc_file_utils.h"
 #include "edc_path.h"
 #include "edc_scheduler.h"
@@ -744,6 +745,31 @@ static void test_add_captures_creation_context(void)
     edc_config_free(cfg);
 }
 
+/* The shared job->placement helper: null guard and both field shapes. */
+static void test_crontab_job_place_helper(void)
+{
+    printf("\n── edc_crontab_job_place: guards + both pin shapes ──\n");
+
+    struct edc_crontab_place p = {0};
+    CHECK(!edc_crontab_job_place(NULL, &p), "NULL job refused");
+    cJSON *job = cJSON_CreateObject();
+    CHECK(!edc_crontab_job_place(job, NULL), "NULL out refused");
+    CHECK(edc_crontab_job_place(job, &p), "empty job parses");
+    CHECK(strcmp(p.session_id, "") == 0 && p.group_id == 0, "no pin -> empty label / group 0");
+    cJSON_AddStringToObject(job, "session_id", "42");
+    cJSON_AddNumberToObject(job, "group_id", 99);
+    CHECK(edc_crontab_job_place(job, &p), "pinned job parses");
+    CHECK(strcmp(p.session_id, "42") == 0 && p.group_id == 99, "session/group pin reads back");
+    /* malformed field types fall back to the unpinned default */
+    cJSON_Delete(cJSON_DetachItemFromObject(job, "session_id"));
+    cJSON_AddNumberToObject(job, "session_id", 7);
+    cJSON_Delete(cJSON_DetachItemFromObject(job, "group_id"));
+    cJSON_AddStringToObject(job, "group_id", "99");
+    CHECK(edc_crontab_job_place(job, &p), "wrong-typed fields parse");
+    CHECK(strcmp(p.session_id, "") == 0 && p.group_id == 0, "wrong types -> unpinned default");
+    cJSON_Delete(job);
+}
+
 int main(void)
 {
     edc_test_workspace(); /* disposable store for anything that writes state */
@@ -759,6 +785,7 @@ int main(void)
     test_add_into_empty_table();
     test_add_multiple_jobs_unique_ids();
     test_add_captures_creation_context();
+    test_crontab_job_place_helper();
     test_list();
     test_remove();
     test_service_advances_due_cron_job();
