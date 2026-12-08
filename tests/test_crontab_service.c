@@ -323,6 +323,122 @@ static void test_pinned_job_task_lands_in_pinned_group(void)
     edc_config_free(cfg);
 }
 
+/* The other half of the fallback rule: a job whose recorded group no longer
+ * exists must land in the active session's foreground group -- not dropped,
+ * and not left in a stale group. */
+static void test_pinned_job_gone_falls_back_to_foreground(void)
+{
+    TEST("crontab service: a job whose pinned group is gone falls back to active foreground");
+    edc_test_store_reset();
+    struct edc_config *cfg = make_config();
+
+    struct edc_session_manager *sm = edc_session_manager_new(cfg);
+    struct edc_session *sess = edc_session_manager_get_active(sm);
+    CHECK(sess != NULL, "fixture: an active session");
+    if (!sess)
+        return;
+    struct edc_task *fg_leader =
+        edc_task_new(edc_test_id("fg-fallback"), sess->session_id, 0, "foreground home", edc_channel_adapter);
+    struct edc_task_group *fg = edc_task_group_new(fg_leader);
+    edc_session_add_group(sess, fg);
+    edc_scheduler_set_foreground(sess, fg);
+    CHECK(edc_task_group_accepts_work(fg), "fixture: foreground group accepts work");
+
+    char label[32];
+    snprintf(label, sizeof label, "%lld", (long long)sess->session_id);
+    long long past = (long long)time(NULL) - 10;
+    char json[640];
+    snprintf(json, sizeof(json),
+             "{\"jobs\":[{\"job_id\":\"jgone\",\"name\":\"g\",\"message\":\"gone\","
+             "\"session_id\":\"%s\",\"group_id\":%lld,"
+             "\"schedule\":{\"kind\":\"at\",\"tz\":\"\",\"once\":true,\"next_run_at_unix_ts\":%lld}}]}",
+             label, 987654321LL, past); /* a group id that does not exist */
+    write_jobs(json);
+
+    struct edc_scheduler *sched = edc_scheduler_new(cfg);
+    sched->sessions = sm;
+    sched->sessions_owned = true;
+    sched->handle_command = test_handle_command;
+    struct edc_toolbox *tb = edc_toolbox_new(cfg, edc_scheduler_get_actor(sched), NULL);
+    edc_actor_runner_t *runner = edc_actor_runner_new();
+    edc_actor_runner_add(runner, edc_scheduler_get_actor(sched));
+
+    const int before = count_tasks(sess, NULL, NULL);
+    edc_services_pump(sched, 1000);
+    for (int i = 0; i < 10; i++)
+        uv_run(&runner->loop, UV_RUN_NOWAIT);
+    edc_scheduler_schedule(sched);
+
+    int64_t landed = 0;
+    const int after = count_tasks(sess, "gone", &landed);
+    CHECK(after == before + 1, "a task was created from the fired job");
+    CHECK(landed == fg->group_id, "the fired task fell back to the active foreground group");
+
+    edc_actor_runner_free(runner);
+    edc_toolbox_free(tb);
+    edc_scheduler_free(sched);
+    edc_config_free(cfg);
+}
+
+/* Extreme fallback: the pinned group is gone AND the active session's
+ * foreground group cannot take work (archived). The fired task must still be
+ * created -- it lands in a fresh group because both preferred targets are
+ * unusable. Covers the group=NULL tail of the fallback path. */
+static void test_pinned_job_gone_and_fg_unusable(void)
+{
+    TEST("crontab service: gone pin + unusable foreground still creates the task");
+    edc_test_store_reset();
+    struct edc_config *cfg = make_config();
+
+    struct edc_session_manager *sm = edc_session_manager_new(cfg);
+    struct edc_session *sess = edc_session_manager_get_active(sm);
+    CHECK(sess != NULL, "fixture: an active session");
+    if (!sess)
+        return;
+    struct edc_task *fg_leader =
+        edc_task_new(edc_test_id("fg-archived"), sess->session_id, 0, "archived foreground", edc_channel_adapter);
+    struct edc_task_group *fg = edc_task_group_new(fg_leader);
+    edc_session_add_group(sess, fg);
+    edc_scheduler_set_foreground(sess, fg);
+    edc_task_group_set_archived(fg, true); /* unusable as a fallback target */
+    CHECK(!edc_task_group_accepts_work(fg), "fixture: foreground is unusable");
+
+    char label[32];
+    snprintf(label, sizeof label, "%lld", (long long)sess->session_id);
+    long long past = (long long)time(NULL) - 10;
+    char json[640];
+    snprintf(json, sizeof(json),
+             "{\"jobs\":[{\"job_id\":\"jgone2\",\"name\":\"g2\",\"message\":\"gone2\","
+             "\"session_id\":\"%s\",\"group_id\":%lld,"
+             "\"schedule\":{\"kind\":\"at\",\"tz\":\"\",\"once\":true,\"next_run_at_unix_ts\":%lld}}]}",
+             label, 987654321LL, past);
+    write_jobs(json);
+
+    struct edc_scheduler *sched = edc_scheduler_new(cfg);
+    sched->sessions = sm;
+    sched->sessions_owned = true;
+    sched->handle_command = test_handle_command;
+    struct edc_toolbox *tb = edc_toolbox_new(cfg, edc_scheduler_get_actor(sched), NULL);
+    edc_actor_runner_t *runner = edc_actor_runner_new();
+    edc_actor_runner_add(runner, edc_scheduler_get_actor(sched));
+
+    const int before = count_tasks(sess, NULL, NULL);
+    edc_services_pump(sched, 1000);
+    for (int i = 0; i < 10; i++)
+        uv_run(&runner->loop, UV_RUN_NOWAIT);
+    edc_scheduler_schedule(sched);
+
+    int64_t landed = 0;
+    const int after = count_tasks(sess, "gone2", &landed);
+    CHECK(after == before + 1, "a task was created despite both targets being unusable");
+    CHECK(landed != fg->group_id, "the task did not land in the archived foreground group");
+
+    edc_actor_runner_free(runner);
+    edc_toolbox_free(tb);
+    edc_scheduler_free(sched);
+    edc_config_free(cfg);
+}
+
 int main(void)
 {
     edc_test_workspace();
@@ -331,6 +447,8 @@ int main(void)
     test_future_job_not_disturbed();
     test_due_pinned_job_fires();
     test_pinned_job_task_lands_in_pinned_group();
+    test_pinned_job_gone_falls_back_to_foreground();
+    test_pinned_job_gone_and_fg_unusable();
 
     log_info("  ====== %d passed, %d failed ======", test_passed, test_failed);
     edc_test_store_down(NULL);
