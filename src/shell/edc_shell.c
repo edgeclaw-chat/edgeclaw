@@ -688,6 +688,34 @@ bool edc_shell_spawn_plain_task(struct edc_session_manager *sm, struct edc_sched
     if (!edc_task_group_accepts_work(group))
         group = NULL;
 
+    /* A fired scheduled job carries the group it was CREATED in (place_group_id > 0),
+     * resolved in the session named by message->session_id. Land back in that group
+     * instead of whichever group happens to be in front now. This must happen here,
+     * in the shell path: a plain [Scheduled Task] message goes through handle_command
+     * -> edc_shell_execute and never reaches sched_handle_input's placement block,
+     * which only sees input that no command handler consumed. If the creation-time
+     * group is gone or no longer takes work, fall back to the active session's
+     * foreground group -- the same rule sched_handle_input applies. */
+    if (message && message->place_group_id > 0 && session)
+    {
+        struct edc_task_group *pinned = edc_session_find_group(session, message->place_group_id);
+        if (edc_task_group_accepts_work(pinned))
+        {
+            group = pinned;
+        }
+        else
+        {
+            struct edc_session *active = edc_session_manager_get_active(sm);
+            if (active)
+            {
+                session = active;
+                group = active->foreground_group;
+            }
+            if (!edc_task_group_accepts_work(group))
+                group = NULL;
+        }
+    }
+
     /* The payload is what the passes produced: |text| is the final user text, |synthetic|
      * is the extra content the model also sees (an @file's contents). They stay two
      * separate messages -- see struct edc_msg_payload. */
