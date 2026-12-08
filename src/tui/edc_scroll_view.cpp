@@ -232,6 +232,7 @@ bool ScrollView::OnEvent(::ftxui::Event event)
                     if (!on_indicator_column)
                         return false;
                     indicator_dragging_ = true;
+                    indicator_top_reached_ = false;
                 }
                 else if (mouse.motion == ::ftxui::Mouse::Released)
                 {
@@ -241,6 +242,17 @@ bool ScrollView::OnEvent(::ftxui::Event event)
                 const int target = OffsetFromIndicatorRow(mouse.y, box_, *state_);
                 if (target >= 0)
                     state_->MoveToOffset(target);
+                /* Dragging the thumb to the top is the gesture equivalent of
+                 * wheel-scrolling past the head: ask the content for older
+                 * history. Once per gesture, not per Moved event (a single drag
+                 * is dozens of events) -- the window's in-flight/rate guards
+                 * still apply, exactly as on the wheel path. */
+                if (state_->offset == 0 && !indicator_top_reached_)
+                {
+                    indicator_top_reached_ = true;
+                    if (top_reached_)
+                        top_reached_->OnScrollPastTop();
+                }
                 return true;
             }
             if (indicator_dragging_)

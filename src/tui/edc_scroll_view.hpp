@@ -178,6 +178,10 @@ class ScrollView : public ::ftxui::ComponentBase, public ui::IScrollable
     // Left-button drag on the right-edge indicator: while held, Moved events
     // anywhere in the view reposition the thumb instead of scrolling by a step.
     bool indicator_dragging_ = false;
+    // Whether this drag has already reported "reached top". Reset on press so a
+    // gesture dragging along the top row asks for older history only once, the
+    // same one-shot-per-gesture contract the wheel path relies on.
+    bool indicator_top_reached_ = false;
 };
 
 } // namespace edc
