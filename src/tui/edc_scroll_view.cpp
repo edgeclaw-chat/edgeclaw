@@ -17,6 +17,27 @@ namespace
 
 constexpr int kWheelStep = 3;
 
+/* Map a row inside the viewport to an absolute scroll offset for a drag on the
+ * right-edge indicator column. The mapping is deliberately linear with exact
+ * ends -- the top viewport row is offset 0 and the bottom row is MaxScroll --
+ * rather than a copy of ftxui's thumb geometry: vscroll_indicator places its
+ * thumb with a quadratic size and leaves slack at both ends, so reproducing it
+ * would mean a click on the last row stopped a few lines short of the newest
+ * message. Ends that land exactly on the ends are what makes dragging the thumb
+ * down reliably return the reader to the tail. Returns -1 when no indicator is
+ * drawn (the content fits in the viewport). */
+int OffsetFromIndicatorRow(int y, const ::ftxui::Box &box, const ScrollState &state)
+{
+    const int viewport = state.viewport_height;
+    const int max_scroll = state.MaxScroll();
+    if (viewport <= 0 || max_scroll <= 0)
+        return -1;
+
+    const int row_rel = y - box.y_min;
+    const int offset = row_rel * max_scroll / std::max(1, viewport - 1);
+    return std::max(0, std::min(offset, max_scroll));
+}
+
 // Shifts its child up by the view's offset and clips it to the box it was given, so
 // the content can be taller than the space on screen. Three hooks have to move
 // together: ComputeRequirement stops asking for the content's full height (or the
@@ -189,6 +210,43 @@ bool ScrollView::OnEvent(::ftxui::Event event)
 {
     if (event.is_mouse())
     {
+        const auto &mouse = event.mouse();
+
+        /* The right-edge indicator is a real control: a press on its column
+         * grabs the thumb, a drag repositions it, and the release ends the
+         * gesture. This runs BEFORE the content's own hit-testing -- the column
+         * belongs to the indicator, not to a bubble behind it -- and the grab
+         * is checked against the full scroll range (content fits => no thumb).
+         * Once a drag starts, Moved events anywhere in the view keep steering
+         * the thumb (terminals report them with the left button still held). */
+        const bool on_indicator_column =
+            options_.show_indicator && mouse.x == box_.x_max && state_->MaxScroll() > 0;
+        if (indicator_dragging_ || on_indicator_column)
+        {
+            if (mouse.button == ::ftxui::Mouse::Left &&
+                (mouse.motion == ::ftxui::Mouse::Pressed || mouse.motion == ::ftxui::Mouse::Moved ||
+                 (indicator_dragging_ && mouse.motion == ::ftxui::Mouse::Released)))
+            {
+                if (mouse.motion == ::ftxui::Mouse::Pressed)
+                {
+                    if (!on_indicator_column)
+                        return false;
+                    indicator_dragging_ = true;
+                }
+                else if (mouse.motion == ::ftxui::Mouse::Released)
+                {
+                    indicator_dragging_ = false;
+                }
+
+                const int target = OffsetFromIndicatorRow(mouse.y, box_, *state_);
+                if (target >= 0)
+                    state_->MoveToOffset(target);
+                return true;
+            }
+            if (indicator_dragging_)
+                return true; // swallow other buttons mid-drag
+        }
+
         // The pinned header owns its own clicks (it folds the section) and the
         // content owns its (a collapsible entry toggles on press), so both get
         // first refusal before the wheel becomes a scroll.

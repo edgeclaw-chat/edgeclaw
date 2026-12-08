@@ -1325,9 +1325,24 @@ bool TUIWindow::OnEvent(::ftxui::Event event)
         else if (event.mouse().motion == ::ftxui::Mouse::Released &&
                  IsSelectionDrag(press_x_, press_y_, event.mouse().x, event.mouse().y))
         {
-            copy_pending_ = true;
-            if (screen_)
-                screen_->RequestAnimationFrame();
+            // A drag of the scroll indicator isn't a text selection: FTXUI still
+            // paints a selection across the indicator glyphs, but copying those
+            // is noise. The release event reaches this observation block BEFORE
+            // split_->OnEvent clears the widget's dragging flag, so it is still
+            // set here. (No copy is lost for a real selection: that widget is
+            // never indicator-dragging.)
+            const auto &active_chat = history_view_ ? history_widget_ : chat_widget_;
+            const bool indicator_drag =
+                active_chat && active_chat->IsIndicatorDragging();
+            if (!indicator_drag)
+            {
+                copy_pending_ = true;
+                if (screen_)
+                    screen_->RequestAnimationFrame();
+            }
+            // The release must still travel on: it is split_->OnEvent that clears
+            // the widget's dragging flag. Skipping the copy here only drops the
+            // spurious clipboard write, never the event itself.
         }
     }
 
