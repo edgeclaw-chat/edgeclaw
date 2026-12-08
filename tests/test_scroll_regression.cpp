@@ -70,6 +70,11 @@ bool AnyRowContains(const std::string &frame, const char *needle)
     return frame.find(needle) != std::string::npos;
 }
 
+ftxui::Event MouseAt(ftxui::Mouse::Button button, ftxui::Mouse::Motion motion, int x, int y)
+{
+    return ftxui::Event::Mouse("", ftxui::Mouse{button, motion, false, false, false, x, y});
+}
+
 // One screen row of a rendered frame, without its line ending. The sidebar test
 // uses it to tell "the header row" from "the rows under it".
 std::string LineOf(const std::string &frame, int row)
@@ -556,6 +561,127 @@ void test_squeezed_sidebar_keeps_the_working_row_and_both_headings()
     PASS();
 }
 
+/* The right-edge scroll indicator is a real draggable control: clicking its
+ * column jumps to that position (the bottom row lands exactly on the newest
+ * message) and dragging the thumb follows the pointer. Regression for the
+ * "can't get back to the tail" problem -- the indicator used to be a pure
+ * vscroll_indicator drawing that swallowed no mouse at all. */
+static void test_indicator_click_and_drag(void)
+{
+    TEST("indicator column clicks and drags move the viewport");
+    auto chat = MakeTallChat();
+    (void)Draw(chat); // lay out once so the viewport box / geometry are known
+
+    const auto &box = chat->scrollView()->ViewportBox();
+    const int x = box.x_max;
+    const int top = box.y_min;
+    const int bottom = box.y_max;
+    const int viewport = chat->scrollView()->ViewportHeight();
+    const std::shared_ptr<edc::ScrollView> &view = chat->scrollView();
+
+    ASSERT(view->Offset() > 0, "fresh tall chat did not open pinned to the tail");
+    const int max_scroll = view->Offset(); // tail offset == MaxScroll
+
+    // Guard the fixture: the indicator only exists when content overflows.
+    ASSERT(viewport > 0 && bottom > top, "viewport box is degenerate -- drag test is vacuous");
+
+    // Click the top of the indicator column -> head of the log.
+    ASSERT(chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Pressed, x, top)),
+           "press on the indicator column was not consumed");
+    ASSERT(view->Offset() == 0, "clicking the top of the indicator did not reach the head");
+    ASSERT(!chat->StickingToBottom(), "at the head the view must not claim to follow the tail");
+
+    // Click the bottom of the indicator column -> exactly the tail again.
+    ASSERT(chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Released, x, top)),
+           "release on the indicator was not consumed");
+    ASSERT(chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Pressed, x, bottom)),
+           "press at the bottom of the indicator was not consumed");
+    ASSERT(view->Offset() == max_scroll, "clicking the bottom of the indicator did not reach the tail");
+    ASSERT(chat->StickingToBottom(), "reaching the tail by clicking did not re-arm auto-follow");
+    (void)chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Released, x, bottom));
+
+    // Drag: grab mid-column, move to the top (Moved carries the left button),
+    // release, and the offset must follow to the head.
+    int mid = top + (bottom - top) / 2;
+    (void)chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Pressed, x, mid));
+    ASSERT(view->IsIndicatorDragging(), "press on the indicator did not start a drag");
+    (void)chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Moved, x - 5, top));
+    ASSERT(view->Offset() < max_scroll / 2, "dragging upward did not move the thumb toward the head");
+    (void)chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Released, x - 5, top));
+    ASSERT(!view->IsIndicatorDragging(), "release did not end the indicator drag");
+    ASSERT(view->Offset() == 0, "dragging to the top row did not reach the head");
+
+    // A press away from the indicator column must NOT move the viewport: the
+    // rest of the pane still belongs to the bubbles.
+    const int before = view->Offset();
+    const bool handled = chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Pressed, x - 2, bottom));
+    (void)handled;
+    ASSERT(view->Offset() == before, "a click off the indicator column disturbed the scroll offset");
+
+    PASS();
+}
+
+/* Vacuous guard for the above: a chat whose content fits has no thumb, so the
+ * indicator column must be inert (no drag state, no consumed press). Without
+ * this an implementation that always grabs the rightmost column would pass the
+ * drag test while breaking ordinary clicks on short logs. */
+static void test_no_indicator_when_content_fits(void)
+{
+    TEST("indicator column is inert when the log fits the viewport");
+    auto chat = std::make_shared<edc::ChatWidget>();
+    chat->AddMessage(std::make_shared<edc::Message>("one short line", ::time(nullptr)));
+    (void)Draw(chat);
+
+    const auto &box = chat->scrollView()->ViewportBox();
+    const bool handled = chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Pressed, box.x_max, box.y_min));
+    (void)handled;
+    ASSERT(!chat->scrollView()->IsIndicatorDragging(), "a short log started an indicator drag");
+    PASS();
+}
+
+/* Dragging the indicator to the top must ask for older history, exactly as
+ * wheel-scrolling past the head does. Regression: the drag path moved the
+ * offset directly and bypassed Scroll()'s OnScrollPastTop() call, so the thumb
+ * could be dragged to the head forever without ever loading a page. */
+static void test_indicator_drag_to_top_loads_history(void)
+{
+    TEST("dragging the indicator to the top fires the load-history hook");
+    auto chat = MakeTallChat();
+    (void)Draw(chat);
+
+    int fired = 0;
+    chat->SetReachedTopCallback([&]() { fired++; });
+
+    const auto &box = chat->scrollView()->ViewportBox();
+    const int x = box.x_max;
+    const int top = box.y_min;
+    const std::shared_ptr<edc::ScrollView> &view = chat->scrollView();
+    ASSERT(view->Offset() > 0, "fixture opened at the head -- drag-to-top test is vacuous");
+
+    // Grab the thumb and drag it up to the top row; Moved carries the left
+    // button. The hook must fire exactly once for the gesture.
+    (void)chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Pressed, x, box.y_min + 5));
+    (void)chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Moved, x, top));
+    ASSERT(view->Offset() == 0, "drag did not reach the head");
+    ASSERT(fired == 1, "dragging to the head did not fire the load-history hook (got %d)", fired);
+
+    // Continuing to sit on / wobble around the top row in the SAME gesture
+    // must not request another page.
+    (void)chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Moved, x, top + 1));
+    (void)chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Moved, x, top));
+    ASSERT(fired == 1, "one drag fired the load-history hook more than once (got %d)", fired);
+    (void)chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Released, x, top));
+
+    // A NEW gesture that again drags to the top may request again (the latch is
+    // per gesture, and the window's own guards rate-limit at a higher level).
+    (void)chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Pressed, x, box.y_min + 5));
+    (void)chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Moved, x, top));
+    ASSERT(fired == 2, "a second drag gesture did not fire the hook again (got %d)", fired);
+    (void)chat->OnEvent(MouseAt(ftxui::Mouse::Left, ftxui::Mouse::Released, x, top));
+
+    PASS();
+}
+
 // The "Loading earlier history…" gate (TUIWindow::TickAnimations): the chip
 } // namespace
 
@@ -570,6 +696,9 @@ int main()
     test_new_message_follows_tail_after_fix();
     test_new_message_does_not_disturb_reader();
     test_chat_is_not_keyboard_focusable();
+    test_indicator_click_and_drag();
+    test_indicator_drag_to_top_loads_history();
+    test_no_indicator_when_content_fits();
     test_pinned_section_header_stays_put();
     test_squeezed_sidebar_keeps_the_working_row_and_both_headings();
 

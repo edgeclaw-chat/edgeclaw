@@ -68,6 +68,20 @@ class ChatWidget : public ::ftxui::ComponentBase
     // Used to tell "reading the newest" from "browsing older history".
     bool StickingToBottom() const;
 
+    // Read-only probe for the scroll viewport (offset/geometry/indicator drag),
+    // used by the scroll regression tests.
+    const std::shared_ptr<ScrollView> &scrollView() const
+    {
+        return scroll_view_;
+    }
+
+    // True while the user is dragging the right-edge scroll indicator: the
+    // window must not treat this as a text-selection copy gesture.
+    bool IsIndicatorDragging() const
+    {
+        return scroll_view_->IsIndicatorDragging();
+    }
+
     /* The list reached its oldest loaded row: ask for an older DB page. */
     void SetReachedTopCallback(std::function<void()> cb);
 

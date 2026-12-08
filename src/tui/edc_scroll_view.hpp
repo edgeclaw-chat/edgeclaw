@@ -59,6 +59,14 @@ struct ScrollState
         return MoveTo(MaxScroll());
     }
 
+    // Jump to an absolute line offset (used by dragging the scroll thumb).
+    // Goes through the same clamp/follow bookkeeping as the relative moves so
+    // dragging to the very end re-arms auto-follow exactly like a wheel does.
+    bool MoveToOffset(int target)
+    {
+        return MoveTo(target);
+    }
+
   private:
     // Scrolling away from the bottom releases auto-follow; reaching it re-arms it.
     bool MoveTo(int target)
@@ -132,6 +140,28 @@ class ScrollView : public ::ftxui::ComponentBase, public ui::IScrollable
         return state_->viewport_height;
     }
 
+    // Current scroll offset in lines (0 before the reader moves). Exposed so the
+    // indicator drag hit-testing and its tests reason about the same number.
+    int Offset() const
+    {
+        return state_->offset;
+    }
+
+    // True from the press on the right-edge indicator until its release. The
+    // window reads this (through ChatWidget) so dragging the thumb is not also
+    // treated as a text-selection copy gesture.
+    bool IsIndicatorDragging() const
+    {
+        return indicator_dragging_;
+    }
+
+    // The box reflect() captured on the last render, i.e. the coordinate space
+    // the indicator column is drawn in. Tests use it to aim at that column.
+    const ::ftxui::Box &ViewportBox() const
+    {
+        return box_;
+    }
+
   private:
     ::ftxui::Component content_;
     // Drawn above the viewport, outside the scroll offset (usually empty).
@@ -144,6 +174,14 @@ class ScrollView : public ::ftxui::ComponentBase, public ui::IScrollable
     // Content that can load more rows above its head (borrowed, like anchor_).
     ui::IScrollTopReached *top_reached_ = nullptr;
     ::ftxui::Box box_;
+
+    // Left-button drag on the right-edge indicator: while held, Moved events
+    // anywhere in the view reposition the thumb instead of scrolling by a step.
+    bool indicator_dragging_ = false;
+    // Whether this drag has already reported "reached top". Reset on press so a
+    // gesture dragging along the top row asks for older history only once, the
+    // same one-shot-per-gesture contract the wheel path relies on.
+    bool indicator_top_reached_ = false;
 };
 
 } // namespace edc

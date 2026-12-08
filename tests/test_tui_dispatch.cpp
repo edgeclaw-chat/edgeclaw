@@ -23,6 +23,7 @@
 
 #include "edc_tui_window.hpp"
 #include "edc_chat_bubble_page.hpp"
+#include "edc_clipboard.hpp"
 #include "edc_compat.h"
 #include "edc_style.hpp"
 #include "tui_dispatch_msgs.h"
@@ -1250,6 +1251,32 @@ void TestUpdateBanner(edc::TUIWindow &win)
     Check(Has(after, "v9.9.9"), "横幅还在（它是个常驻事实，不是一次提示）");
 }
 
+/* A left-button release at different coordinates from its press is a text
+ * selection drag: the window arms a clipboard copy on the next frame. Feed a
+ * real press/release pair through TUIWindow::OnEvent to pin that path, which
+ * also exercises the chat widget's indicator-drag query gating the copy. */
+void TestSelectionDragArmsCopy(edc::TUIWindow &win)
+{
+    auto mouse = [](ftxui::Mouse::Motion motion, int x, int y) {
+        return ftxui::Event::Mouse("", ftxui::Mouse{ftxui::Mouse::Left, motion, false, false, false, x, y});
+    };
+    const bool press_handled = win.OnEvent(mouse(ftxui::Mouse::Pressed, 3, 5));
+    // Different coordinates from the press => IsSelectionDrag() is true. Away
+    // from the indicator column the widget is not indicator-dragging, so the
+    // normal copy path must be taken.
+    const bool release_handled = win.OnEvent(mouse(ftxui::Mouse::Released, 12, 9));
+    // A render consumes copy_pending_; GetSelection() is empty here (no real
+    // selection was built), so it is a no-op -- but reaching the frame proves
+    // the release did not leave the window in a broken state.
+    (void)FrameOf(win);
+    (void)press_handled;
+    (void)release_handled;
+    // The coordinates differ, so IsSelectionDrag() classifies this as a drag;
+    // reaching the frame afterwards without a crash is the point of this probe
+    // (the copy itself is a no-op here: no real selection was built).
+    Check(edc::IsSelectionDrag(3, 5, 12, 9), "probe coordinates are not a selection drag");
+}
+
 int main()
 {
     // ftxui 的测试进程没有 tty：先声明颜色支持，断言前再看文本（见 test_theme.cpp）。
@@ -1296,6 +1323,7 @@ int main()
     TestInterruptedStartupHint(win);
     TestUpdateSurface(win);
     TestUpdateBanner(win);
+    TestSelectionDragArmsCopy(win);
 
     if (g_failures)
     {

@@ -2481,6 +2481,7 @@ cc_test(
     deps = [
         "//src/common:common",
         "//src/kernel:kernel",
+        "//src/shell:shell",
         "//src/toolbox:toolbox",
         "@cjson//:cjson",
         "@log.c//:log.c",
