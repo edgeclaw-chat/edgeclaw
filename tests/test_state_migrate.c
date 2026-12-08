@@ -988,6 +988,111 @@ static void test_v18_repair_is_idempotent(void)
     drop_dir();
 }
 
+/* The real v19 -> v20 step: scheduled jobs gain a creation-time landing zone
+ * (session_id + group_id). Existing rows must keep their schedules and be UNPINNED --
+ * empty label / id 0 -- so a job created by an older build still fires into the active
+ * session's foreground group, exactly as before. The step is idempotent (a half-applied
+ * retry repair path) and preserves the job data byte-for-byte. */
+static void test_real_v19_to_v20(void)
+{
+    printf("\n── the real v19 -> v20 step (job landing zone) ──\n");
+    fresh_dir();
+    char path[600];
+    db_path(path, sizeof path);
+    sqlite3 *db = NULL;
+    CHECK(sqlite3_open(path, &db) == SQLITE_OK, "open a fresh db");
+    bool built = exec_ok(db, "PRAGMA journal_mode=WAL") &&
+                 exec_ok(db, "PRAGMA foreign_keys=ON") &&
+                 exec_ok(db, "CREATE TABLE sessions(session_id INTEGER PRIMARY KEY, "
+                             "name TEXT NOT NULL, workdir TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL DEFAULT 0)") &&
+                 exec_ok(db, "CREATE TABLE groups(group_id INTEGER PRIMARY KEY, "
+                             "is_archived INTEGER NOT NULL DEFAULT 0, archived_at INTEGER NOT NULL DEFAULT 0, "
+                             "idle_since INTEGER NOT NULL DEFAULT 0)") &&
+                 exec_ok(db, "CREATE TABLE tasks(task_id INTEGER PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE memo_entries(entry_id TEXT PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE memo_events(seq INTEGER PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE chat_bubbles(session_id TEXT, seq INTEGER, kind TEXT, render_pref INTEGER, "
+                             "task_id TEXT, header TEXT, content TEXT, highlight_lang TEXT)") &&
+                 exec_ok(db, "CREATE TABLE jobs(job_id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', "
+                             "message TEXT NOT NULL DEFAULT '', channel TEXT NOT NULL DEFAULT '', "
+                             "kind TEXT NOT NULL, tz TEXT NOT NULL DEFAULT '', every_seconds INTEGER NOT NULL DEFAULT 0, "
+                             "cron_expr TEXT NOT NULL DEFAULT '', next_run_at INTEGER NOT NULL DEFAULT 0, "
+                             "once INTEGER NOT NULL DEFAULT 0)") &&
+                 exec_ok(db, "INSERT INTO jobs(job_id,name,message,kind,next_run_at,once) "
+                             "VALUES('j-old','nightly','run build','cron',1799000000,0)") &&
+                 exec_ok(db, "PRAGMA user_version=19");
+    CHECK(built, "fixture v19 database with a pre-existing job and no landing columns");
+    CHECK(!column_exists(db, "jobs", "session_id") && !column_exists(db, "jobs", "group_id"),
+          "fixture has no job landing columns before migration");
+    sqlite3_close(db);
+
+    CHECK(sqlite3_open(path, &db) == SQLITE_OK, "reopen the fixture");
+    char err[1024] = {0};
+    CHECK(edc_migrate_run(db, path, 19, err, sizeof err), "v19 migrates to v20");
+    CHECK(query_int64(db, "PRAGMA user_version") == EDC_DB_VERSION, "user_version is current");
+    CHECK(column_exists(db, "jobs", "session_id") && column_exists(db, "jobs", "group_id"),
+          "both landing columns exist");
+    CHECK(query_int64(db, "SELECT count(*) FROM jobs WHERE job_id='j-old'") == 1, "the old job survives");
+    char v[128];
+    query_text(db, "SELECT session_id FROM jobs WHERE job_id='j-old'", v, sizeof v);
+    CHECK(v[0] == '\0', "existing jobs are unpinned (empty session label)");
+    CHECK(query_int64(db, "SELECT group_id FROM jobs WHERE job_id='j-old'") == 0,
+          "existing jobs have group_id 0 (no pin)");
+    query_text(db, "SELECT message FROM jobs WHERE job_id='j-old'", v, sizeof v);
+    CHECK(strcmp(v, "run build") == 0, "existing job message is intact");
+    CHECK(query_int64(db, "SELECT next_run_at FROM jobs WHERE job_id='j-old'") == 1799000000,
+          "existing job schedule is intact");
+    /* A new insert can bind both columns explicitly. */
+    CHECK(exec_ok(db, "INSERT INTO jobs(job_id,kind,session_id,group_id) "
+                      "VALUES('j-new','every','42',99)"),
+          "a job can be written with a pinned landing zone");
+    CHECK(query_int64(db, "SELECT group_id FROM jobs WHERE job_id='j-new'") == 99,
+          "the pinned group_id round-trips");
+    sqlite3_close(db);
+    drop_dir();
+}
+
+/* The same step against a v19 that already carries the columns is a no-op: a retry after
+ * a crash that applied the columns but not the version stamp must not fail. */
+static void test_v20_step_is_idempotent(void)
+{
+    printf("\n── the v19 -> v20 step is idempotent on a complete v19 ──\n");
+    fresh_dir();
+    char path[600];
+    db_path(path, sizeof path);
+    sqlite3 *db = NULL;
+    CHECK(sqlite3_open(path, &db) == SQLITE_OK, "open a fresh db");
+    bool built = exec_ok(db, "PRAGMA journal_mode=WAL") &&
+                 exec_ok(db, "CREATE TABLE sessions(session_id INTEGER PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE groups(group_id INTEGER PRIMARY KEY, "
+                             "is_archived INTEGER NOT NULL DEFAULT 0, archived_at INTEGER NOT NULL DEFAULT 0, "
+                             "idle_since INTEGER NOT NULL DEFAULT 0)") &&
+                 exec_ok(db, "CREATE TABLE tasks(task_id INTEGER PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE memo_entries(entry_id TEXT PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE memo_events(seq INTEGER PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE chat_bubbles(session_id TEXT, seq INTEGER, kind TEXT, render_pref INTEGER, "
+                             "task_id TEXT, header TEXT, content TEXT, highlight_lang TEXT)") &&
+                 exec_ok(db, "CREATE TABLE jobs(job_id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', "
+                             "message TEXT NOT NULL DEFAULT '', channel TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, "
+                             "tz TEXT NOT NULL DEFAULT '', every_seconds INTEGER NOT NULL DEFAULT 0, "
+                             "cron_expr TEXT NOT NULL DEFAULT '', next_run_at INTEGER NOT NULL DEFAULT 0, "
+                             "once INTEGER NOT NULL DEFAULT 0, session_id TEXT NOT NULL DEFAULT '', "
+                             "group_id INTEGER NOT NULL DEFAULT 0)") &&
+                 exec_ok(db, "INSERT INTO jobs(job_id,kind,session_id,group_id) VALUES('j','every','9',77)") &&
+                 exec_ok(db, "PRAGMA user_version=19");
+    CHECK(built, "fixture: a v19 that already has the landing columns");
+    sqlite3_close(db);
+
+    CHECK(sqlite3_open(path, &db) == SQLITE_OK, "reopen the fixture");
+    char err[1024] = {0};
+    CHECK(edc_migrate_run(db, path, 19, err, sizeof err), "complete v19 migrates to v20");
+    CHECK(query_int64(db, "PRAGMA user_version") == EDC_DB_VERSION, "user_version is current");
+    CHECK(query_int64(db, "SELECT group_id FROM jobs WHERE job_id='j'") == 77,
+          "the already-present pin is untouched by the idempotent step");
+    sqlite3_close(db);
+    drop_dir();
+}
+
 /* Running it twice: the second run must refuse (there is nothing to do), not "succeed"
  * silently and not corrupt anything. That is what makes a retry after a crash safe. */
 static void test_rerun_is_refused(void)
@@ -1033,6 +1138,8 @@ int main(void)
     test_real_v17_repair_all_columns_missing();
     test_v18_repair_is_idempotent();
     test_v18_to_v19_with_chat_bubbles();
+    test_real_v19_to_v20();
+    test_v20_step_is_idempotent();
     test_rerun_is_refused();
 
     printf("\n%d passed, %d failed\n", g_passed, g_failed);

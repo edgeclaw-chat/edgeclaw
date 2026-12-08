@@ -288,7 +288,9 @@ static const char *const EDC_SCHEMA_SQL =
     "  every_seconds  INTEGER NOT NULL DEFAULT 0,"
     "  cron_expr      TEXT NOT NULL DEFAULT '',"
     "  next_run_at    INTEGER NOT NULL DEFAULT 0,"
-    "  once           INTEGER NOT NULL DEFAULT 0"
+    "  once           INTEGER NOT NULL DEFAULT 0,"
+    "  session_id     TEXT NOT NULL DEFAULT '',"
+    "  group_id       INTEGER NOT NULL DEFAULT 0"
     ");"
     "CREATE INDEX IF NOT EXISTS jobs_by_next_run ON jobs(next_run_at);";
 
@@ -3552,7 +3554,7 @@ bool edc_state_store_job_add(const struct edc_job_row *job)
     sqlite3_stmt *st = NULL;
     static const char *SQL =
         "INSERT OR REPLACE INTO jobs(job_id,name,message,channel,kind,tz,every_seconds,"
-        "cron_expr,next_run_at,once) VALUES(?,?,?,?,?,?,?,?,?,?)";
+        "cron_expr,next_run_at,once,session_id,group_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)";
     if (sqlite3_prepare_v2(g_db, SQL, -1, &st, NULL) != SQLITE_OK)
         return false;
     bind_str(st, 1, job->job_id);
@@ -3565,6 +3567,8 @@ bool edc_state_store_job_add(const struct edc_job_row *job)
     bind_str(st, 8, job->cron_expr ? job->cron_expr : "");
     sqlite3_bind_int64(st, 9, job->next_run_at);
     sqlite3_bind_int(st, 10, job->once ? 1 : 0);
+    bind_str(st, 11, job->session_id ? job->session_id : "");
+    sqlite3_bind_int64(st, 12, job->group_id);
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     sqlite3_finalize(st);
     return ok;
@@ -3589,6 +3593,7 @@ void edc_job_rows_free(struct edc_job_row *rows, int n)
         free(rows[i].kind);
         free(rows[i].tz);
         free(rows[i].cron_expr);
+        free(rows[i].session_id);
     }
     free(rows);
 }
@@ -3602,7 +3607,7 @@ bool edc_state_store_job_list(struct edc_job_row **out, int *n)
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(g_db,
                            "SELECT job_id,name,message,channel,kind,tz,every_seconds,"
-                           "cron_expr,next_run_at,once FROM jobs ORDER BY job_id",
+                           "cron_expr,next_run_at,once,session_id,group_id FROM jobs ORDER BY job_id",
                            -1, &st, NULL) != SQLITE_OK)
         return false;
     int cap = 0;
@@ -3630,6 +3635,8 @@ bool edc_state_store_job_list(struct edc_job_row **out, int *n)
         r->cron_expr = job_dup_col(st, 7);
         r->next_run_at = sqlite3_column_int64(st, 8);
         r->once = sqlite3_column_int(st, 9);
+        r->session_id = job_dup_col(st, 10);
+        r->group_id = sqlite3_column_int64(st, 11);
         count++;
     }
     sqlite3_finalize(st);
@@ -3692,6 +3699,9 @@ struct cJSON *edc_state_store_jobs_json(void)
         cJSON_AddStringToObject(job, "job_id", r->job_id);
         cJSON_AddStringToObject(job, "name", r->name);
         cJSON_AddStringToObject(job, "message", r->message);
+        cJSON_AddStringToObject(job, "session_id", r->session_id ? r->session_id : "");
+        if (r->group_id > 0)
+            cJSON_AddNumberToObject(job, "group_id", (double)r->group_id);
         if (r->channel && *r->channel)
         {
             cJSON *ch = cJSON_Parse(r->channel);
@@ -3734,6 +3744,9 @@ bool edc_state_store_jobs_replace(const struct cJSON *db)
         r.job_id = (char *)id;
         r.name = (char *)cJSON_GetStringValue(cJSON_GetObjectItem((cJSON *)j, "name"));
         r.message = (char *)cJSON_GetStringValue(cJSON_GetObjectItem((cJSON *)j, "message"));
+        r.session_id = (char *)cJSON_GetStringValue(cJSON_GetObjectItem((cJSON *)j, "session_id"));
+        const cJSON *gid = cJSON_GetObjectItem((cJSON *)j, "group_id");
+        r.group_id = (gid && cJSON_IsNumber(gid)) ? (int64_t)gid->valuedouble : 0;
         const cJSON *ch = cJSON_GetObjectItem((cJSON *)j, "channel");
         char *ch_text = ch ? cJSON_PrintUnformatted(ch) : NULL;
         r.channel = ch_text;

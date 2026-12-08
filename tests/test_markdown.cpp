@@ -312,15 +312,18 @@ static void test_diff_bg_follows_color_depth()
         return std::make_pair(add_cells, del_cells);
     };
 
-    // A 256-colour terminal gets colours that survive quantisation: the
-    // GitHub tints both snap onto xterm 234 (the same grey as the pane), while
-    // these two are distinct saturated red/green entries of the 256 palette.
+    // A 256-colour terminal gets explicit palette indices: the GitHub tints
+    // both snap onto xterm 234 (the same grey as the pane), and building the
+    // green from RGB(0,41,0) snaps it onto xterm 233 -- also a grey, which is
+    // why only the red rows were visible. Pin the emitted SGR codes so neither
+    // regression can come back: DarkGreen must be 48;5;22 (a real green), not
+    // a grey ramp entry, and DarkRed must be 48;5;52.
     ::ftxui::Terminal::SetColorSupport(::ftxui::Terminal::Color::Palette256);
-    const ftxui::Color c256_add = ftxui::Color::RGB(0, 41, 0);
-    const ftxui::Color c256_del = ftxui::Color::RGB(68, 0, 0);
-    CHECK(c256_add != c256_del && c256_add != ftxui::Color::RGB(24, 38, 30) &&
-              c256_del != ftxui::Color::RGB(24, 38, 30),
-          "the 256-colour diff pair is distinct from the quantised pane tint");
+    const ftxui::Color c256_add = ftxui::Color(ftxui::Color::Palette256::DarkGreen);
+    const ftxui::Color c256_del = ftxui::Color(ftxui::Color::Palette256::DarkRed);
+    CHECK(c256_add.Print(true) == "48;5;22", "256 green is xterm 22, got %s", c256_add.Print(true).c_str());
+    CHECK(c256_del.Print(true) == "48;5;52", "256 red is xterm 52, got %s", c256_del.Print(true).c_str());
+    CHECK(c256_add != c256_del, "the 256-colour diff pair is not distinct");
     auto rows256 = count_rows(c256_add, c256_del);
     CHECK(rows256.first > 4 && rows256.second > 4,
           "256-colour rows use the dedicated green/red (%d/%d)", rows256.first, rows256.second);

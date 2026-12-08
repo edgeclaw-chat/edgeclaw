@@ -1084,7 +1084,16 @@ static void sched_handle_input(struct edc_scheduler *sched, struct edc_actor_msg
     if (!input)
         return;
 
+    /* A fired scheduled job pins the group it was created in (place_group_id > 0).
+     * Ordinary input (0) keeps the old behaviour exactly: the resolved session's
+     * foreground group, and an unknown explicit session label is still dropped. */
+    const int64_t pin_group = input->place_group_id;
     struct edc_session *session = sched_resolve_session(sched, input->session_id);
+    /* A job may name a session that no longer exists. Only a job (place_group_id > 0) is
+     * allowed to fall back; ordinary input with an unknown label is still rejected. */
+    const bool captured_session_gone = (pin_group > 0 && !session);
+    if (captured_session_gone)
+        session = edc_session_manager_get_active(sched->sessions);
     if (!session)
     {
         log_warn("input dropped: no session for tag '%s'", input->session_id);
@@ -1099,6 +1108,33 @@ static void sched_handle_input(struct edc_scheduler *sched, struct edc_actor_msg
     {
         sched->input_raw = NULL;
         return;
+    }
+
+    /* Resolve the landing zone BEFORE building the spec: the single placement entry
+     * (edc_task_spec.place) still decides the group, we only choose which place it is.
+     * If the captured group is gone or cannot take work, "land back in active" -- the
+     * active session's foreground group, which is exactly the pre-job-pin behaviour. */
+    edc_task_place place = EDC_TASK_PLACE_FOREGROUND;
+    int64_t place_group_id = 0;
+    if (pin_group > 0)
+    {
+        /* A group id is only meaningful inside the session it was captured in. If that
+         * session is gone, do NOT look the id up in the active session (it could name an
+         * unrelated group there) -- go straight to the active foreground group. */
+        struct edc_task_group *pinned =
+            captured_session_gone ? NULL : edc_session_find_group(session, pin_group);
+        if (edc_task_group_accepts_work(pinned))
+        {
+            place = EDC_TASK_PLACE_GROUP;
+            place_group_id = pin_group;
+        }
+        else
+        {
+            struct edc_session *active = edc_session_manager_get_active(sched->sessions);
+            if (active)
+                session = active; /* captured group/session gone: land in active */
+            place = EDC_TASK_PLACE_FOREGROUND;
+        }
     }
 
     sds effective_input = NULL;
@@ -1116,7 +1152,8 @@ static void sched_handle_input(struct edc_scheduler *sched, struct edc_actor_msg
     spec.desc = input->content;
     spec.channel_type = input->type;
     spec.input = effective_input ? effective_input : input->content;
-    spec.place = EDC_TASK_PLACE_FOREGROUND;
+    spec.place = place;
+    spec.group_id = place_group_id;
     spec.take_foreground = true;
     edc_scheduler_task_create(sched, session, &spec);
     if (effective_input)

@@ -227,19 +227,31 @@ int main(void)
     CHECK(c != NULL, "sse client created");
     if (c)
     {
-        edc_https_sse_client_set_session_id(c, "sess-99");
-        /* Wait for the RECONNECT, not just the first connection.
-         *
-         * edc_https_sse_client_new() starts its thread immediately, so the first GET can be on
-         * the wire before set_session_id() runs -- on a fast machine it wins that race. That is
-         * not a defect: the id learned from a POST is applied from the next connection onward,
-         * which is exactly what docs/mcp.zh.md documents ("the first GET happens before
-         * initialize, so it carries no session; reconnects do"). The first stream is therefore
-         * closed by the server, and the assertion is made on the reconnecting request. */
-        for (int i = 0; i < 800 && (s.connected < 2 || s.events < 2); i++)
+        /* Establish the FIRST stream fully BEFORE the session id is set. new() starts the SSE
+         * thread immediately and the first GET carries no session id (in the real world it is
+         * opened before initialize). Waiting for its CONNECTED + two events here removes a
+         * setup race: calling set_session_id earlier can shutdown() the socket in the window
+         * between "fd registered" and "GET sent" (stream_once does entropy/DRBG setup first),
+         * so connection #1 is accepted but never delivers a stream -- leaving only ONE
+         * CONNECTED when the reconnect runs. That made `connected >= 2` flake on loaded CI
+         * runners while the product behaved correctly. The assertions below still check the
+         * real contract: no session on the first GET, session id on a subsequent reconnect. */
+        for (int i = 0; i < 800 && (s.connected < 1 || s.events < 2); i++)
             uv_sleep(10);
-        CHECK(s.connected >= 2, "reconnected after the first stream closed (got %d)", s.connected);
-        CHECK(s.events >= 2, "two data events delivered (got %d)", s.events);
+        CHECK(s.connected >= 1, "the first (no-session) stream connected (got %d)", s.connected);
+        CHECK(s.events >= 2, "two data events delivered on the first stream (got %d)", s.events);
+        CHECK(srv.with_session == 0, "the first GET carried no session id (it precedes initialize)");
+
+        /* Now the id is learned (as it would be from an initialize POST). The server closes
+         * stream #1 after its two events and set_session_id also interrupts a live stream, so
+         * the next GET is the reconnect that must carry Mcp-Session-Id. Wait for a request that
+         * ACTUALLY has it -- with_session is volatile and counted by the server per request,
+         * so this cannot pass on a no-session reconnect that happened before the set. */
+        edc_https_sse_client_set_session_id(c, "sess-99");
+        for (int i = 0; i < 800 && (s.connected < 2 || srv.with_session < 1); i++)
+            uv_sleep(10);
+        CHECK(s.connected >= 2, "reconnected after the session id was set (got %d)", s.connected);
+        CHECK(srv.with_session >= 1, "the reconnecting GET carried a session id (got %d)", srv.with_session);
         if (s.events >= 2)
         {
             CHECK(strstr(s.payloads[0], "list_changed") != NULL, "first event is list_changed: '%s'", s.payloads[0]);

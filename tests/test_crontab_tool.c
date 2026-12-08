@@ -26,12 +26,17 @@
 #include "edc_compat.h"
 #include "edc_config.h"
 #include "edc_error.h"
+#include "edc_crontab_jobs.h"
 #include "edc_file_utils.h"
 #include "edc_path.h"
 #include "edc_scheduler.h"
 #include "edc_state_store.h"
 #include "edc_service.h"
+#include "edc_session.h"
+#include "edc_task.h"
+#include "edc_task_group.h"
 #include "edc_toolbox.h"
+#include "utlist_fix.h"
 #include "log.h"
 #include "sds.h"
 #include <cJSON.h>
@@ -102,6 +107,19 @@ static void run(struct edc_toolbox *tb, const char *args_json)
         return;
     }
     struct edc_toolbox_call_ctx *ctx = edc_toolbox_call_ctx_new(tb, edc_channel_adapter, NULL, NULL, NULL);
+    edc_toolbox_exec(ctx, "crontab", args, capture_cb);
+    edc_toolbox_call_ctx_free(ctx);
+    cJSON_Delete(args);
+}
+
+/* Run a crontab action on behalf of a specific task (to test creation-time capture). */
+static void run_with_task(struct edc_toolbox *tb, struct edc_task *task, const char *args_json)
+{
+    capture_reset();
+    cJSON *args = cJSON_Parse(args_json);
+    if (!args)
+        return;
+    struct edc_toolbox_call_ctx *ctx = edc_toolbox_call_ctx_new(tb, edc_channel_adapter, NULL, task, NULL);
     edc_toolbox_exec(ctx, "crontab", args, capture_cb);
     edc_toolbox_call_ctx_free(ctx);
     cJSON_Delete(args);
@@ -644,6 +662,114 @@ static void test_add_into_empty_table(void)
     edc_config_free(cfg);
 }
 
+/* ── add: multiple jobs must coexist, both within a run and across restarts ─── */
+static void test_add_multiple_jobs_unique_ids(void)
+{
+    printf("\n── add: two jobs keep distinct ids ──\n");
+    reset_dir();
+    struct edc_config *cfg = make_config();
+
+    /* Simulate two process launches over the SAME jobs table. Rebuilding the toolbox
+     * alone is not enough: the old generator used the process-global rand() state,
+     * which survives within one process. srand(1) restores the default C state a
+     * fresh process starts with, so the old code produced the SAME first id for
+     * both adds -- and the second add replaced the first in the jobs table. */
+    struct edc_toolbox *tb = edc_toolbox_new(cfg, NULL, NULL);
+    srand(1);
+    run(tb, "{\"action\":\"add\",\"message\":\"job A\",\"every_seconds\":60}");
+    CHECK(g_err == NULL, "first add succeeds");
+    edc_toolbox_free(tb);
+
+    tb = edc_toolbox_new(cfg, NULL, NULL);
+    srand(1);
+    run(tb, "{\"action\":\"add\",\"message\":\"job B\",\"every_seconds\":60}");
+    CHECK(g_err == NULL, "second add succeeds");
+
+    cJSON *db = read_jobs_file();
+    cJSON *jobs = db ? cJSON_GetObjectItem(db, "jobs") : NULL;
+    CHECK(jobs && cJSON_GetArraySize(jobs) == 2, "both jobs survive");
+    if (jobs && cJSON_GetArraySize(jobs) == 2)
+    {
+        const char *id0 = job_str(cJSON_GetArrayItem(jobs, 0), "job_id", NULL);
+        const char *id1 = job_str(cJSON_GetArrayItem(jobs, 1), "job_id", NULL);
+        CHECK(id0 && id1 && strcmp(id0, id1) != 0, "the two jobs have distinct ids");
+        cJSON *a = job_by_id(jobs, id0);
+        cJSON *b = job_by_id(jobs, id1);
+        CHECK(a && b, "both ids resolve to a job");
+        CHECK(a && b && strcmp(job_str(a, "message", NULL), job_str(b, "message", NULL)) != 0,
+              "and they are two different messages, not one overwritten twice");
+    }
+    cJSON_Delete(db);
+    edc_toolbox_free(tb);
+    edc_config_free(cfg);
+}
+
+/* A job added by a tool call must remember the session and group of the task that
+ * issued the call. This is the data half of "fired jobs land where they were created";
+ * test_session_routing covers the scheduler half (pin + fallback). */
+static void test_add_captures_creation_context(void)
+{
+    printf("\n── add: captures the calling task's session + group ──\n");
+    reset_dir();
+    struct edc_config *cfg = make_config();
+    struct edc_scheduler *sched = edc_scheduler_new(cfg);
+    int64_t sid = edc_test_session_id("job-home");
+    struct edc_session *sess = edc_session_new(cfg, sid, "job-home");
+    struct edc_task *leader =
+        edc_task_new(edc_test_id("job-leader"), sid, 0, "leader", edc_channel_adapter);
+    struct edc_task_group *g = edc_task_group_new(leader);
+    edc_session_add_group(sess, g);
+
+    struct edc_toolbox *tb = edc_toolbox_new(cfg, edc_scheduler_get_actor(sched), NULL);
+    run_with_task(tb, leader, "{\"action\":\"add\",\"message\":\"m\",\"every_seconds\":60}");
+
+    cJSON *db = read_jobs_file();
+    cJSON *job = only_job(db);
+    CHECK(g_err == NULL, "add on behalf of a task succeeds");
+    CHECK(job != NULL, "the job was written");
+    if (job)
+    {
+        char expected_id[32];
+        snprintf(expected_id, sizeof expected_id, "%lld", (long long)sid);
+        const char *captured = job_str(job, "session_id", NULL);
+        CHECK(captured && strcmp(captured, expected_id) == 0, "session_id captured (numeric label)");
+        cJSON *gid = cJSON_GetObjectItem(job, "group_id");
+        CHECK(gid && cJSON_IsNumber(gid) && (int64_t)gid->valuedouble == g->group_id,
+              "group_id captured");
+    }
+    cJSON_Delete(db);
+
+    edc_toolbox_free(tb);
+    edc_session_free(sess);
+    edc_scheduler_free(sched);
+    edc_config_free(cfg);
+}
+
+/* The shared job->placement helper: null guard and both field shapes. */
+static void test_crontab_job_place_helper(void)
+{
+    printf("\n── edc_crontab_job_place: guards + both pin shapes ──\n");
+
+    struct edc_crontab_place p = {0};
+    CHECK(!edc_crontab_job_place(NULL, &p), "NULL job refused");
+    cJSON *job = cJSON_CreateObject();
+    CHECK(!edc_crontab_job_place(job, NULL), "NULL out refused");
+    CHECK(edc_crontab_job_place(job, &p), "empty job parses");
+    CHECK(strcmp(p.session_id, "") == 0 && p.group_id == 0, "no pin -> empty label / group 0");
+    cJSON_AddStringToObject(job, "session_id", "42");
+    cJSON_AddNumberToObject(job, "group_id", 99);
+    CHECK(edc_crontab_job_place(job, &p), "pinned job parses");
+    CHECK(strcmp(p.session_id, "42") == 0 && p.group_id == 99, "session/group pin reads back");
+    /* malformed field types fall back to the unpinned default */
+    cJSON_Delete(cJSON_DetachItemFromObject(job, "session_id"));
+    cJSON_AddNumberToObject(job, "session_id", 7);
+    cJSON_Delete(cJSON_DetachItemFromObject(job, "group_id"));
+    cJSON_AddStringToObject(job, "group_id", "99");
+    CHECK(edc_crontab_job_place(job, &p), "wrong-typed fields parse");
+    CHECK(strcmp(p.session_id, "") == 0 && p.group_id == 0, "wrong types -> unpinned default");
+    cJSON_Delete(job);
+}
+
 int main(void)
 {
     edc_test_workspace(); /* disposable store for anything that writes state */
@@ -657,6 +783,9 @@ int main(void)
     test_add_cron_tz();
     test_add_validation();
     test_add_into_empty_table();
+    test_add_multiple_jobs_unique_ids();
+    test_add_captures_creation_context();
+    test_crontab_job_place_helper();
     test_list();
     test_remove();
     test_service_advances_due_cron_job();

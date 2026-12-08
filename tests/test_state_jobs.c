@@ -51,6 +51,8 @@ static void test_add_list_roundtrip(void)
     j.cron_expr = "0 2 * * *";
     j.next_run_at = 1799000000;
     j.once = 0;
+    j.session_id = "42"; /* pinned to session 42, group 99 */
+    j.group_id = 99;
     CHECK(edc_state_store_job_add(&j), "add a cron job");
 
     struct edc_job_row *rows = NULL;
@@ -67,6 +69,8 @@ static void test_add_list_roundtrip(void)
         CHECK(strcmp(rows[0].cron_expr, "0 2 * * *") == 0, "cron_expr round trips");
         CHECK(rows[0].next_run_at == 1799000000, "next_run_at round trips");
         CHECK(rows[0].once == 0, "once round trips");
+        CHECK(strcmp(rows[0].session_id, "42") == 0, "session_id round trips");
+        CHECK(rows[0].group_id == 99, "group_id round trips");
     }
     edc_job_rows_free(rows, n);
 }
@@ -79,6 +83,7 @@ static void test_bridge_roundtrip(void)
     const char *doc =
         "{\"jobs\":["
         "{\"job_id\":\"aaaa\",\"name\":\"remind\",\"message\":\"drink water\","
+        "\"session_id\":\"7\",\"group_id\":123,"
         "\"channel\":{\"type\":\"adapter\"},"
         "\"schedule\":{\"kind\":\"every\",\"tz\":\"\",\"cron_expr\":\"\","
         "\"every_seconds\":60,\"next_run_at_unix_ts\":1000,\"once\":false}},"
@@ -105,6 +110,11 @@ static void test_bridge_roundtrip(void)
               "second job id kept");
         if (a)
         {
+            CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(a, "session_id")), "7") == 0,
+                  "session_id kept through JSON bridge");
+            cJSON *gid = cJSON_GetObjectItem(a, "group_id");
+            CHECK(gid && cJSON_IsNumber(gid) && (int64_t)gid->valuedouble == 123,
+                  "group_id kept through JSON bridge");
             cJSON *s = cJSON_GetObjectItem(a, "schedule");
             CHECK(s && strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(s, "kind")), "every") == 0, "kind kept");
             CHECK(s && cJSON_GetObjectItem(s, "every_seconds") &&
@@ -115,6 +125,9 @@ static void test_bridge_roundtrip(void)
         }
         if (b)
         {
+            CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(b, "session_id")), "") == 0,
+                  "unpinned job keeps an empty session_id");
+            CHECK(!cJSON_GetObjectItem(b, "group_id"), "unpinned job has no group_id");
             cJSON *s = cJSON_GetObjectItem(b, "schedule");
             CHECK(s && cJSON_IsTrue(cJSON_GetObjectItem(s, "once")), "once=true kept");
         }

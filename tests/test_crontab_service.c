@@ -168,12 +168,46 @@ static void test_future_job_not_disturbed(void)
     edc_config_free(cfg);
 }
 
+/* A pinned (session/group) due job: firing it must exercise the message's
+ * creation-time placement path (session_id + place_group_id set on the message).
+ * We cannot observe the injected message here (no channel actor), but the
+ * one-shot's removal proves the scan took the fire branch. */
+static void test_due_pinned_job_fires(void)
+{
+    TEST("crontab service: a pinned due job fires (carries its creation placement)");
+    edc_test_store_reset();
+    struct edc_config *cfg = make_config();
+    long long past = (long long)time(NULL) - 10;
+    char json[640];
+    snprintf(json, sizeof(json),
+             "{\"jobs\":[{\"job_id\":\"jpin\",\"name\":\"p\",\"message\":\"m\","
+             "\"session_id\":\"42\",\"group_id\":77,"
+             "\"schedule\":{\"kind\":\"at\",\"tz\":\"\",\"once\":true,\"next_run_at_unix_ts\":%lld}}]}",
+             past);
+    write_jobs(json);
+
+    struct edc_scheduler *sched = edc_scheduler_new(cfg);
+    struct edc_toolbox *tb = edc_toolbox_new(cfg, edc_scheduler_get_actor(sched), NULL);
+    edc_services_pump(sched, 1000); /* fires the job -> message built with the pin */
+
+    cJSON *db = read_jobs();
+    cJSON *jobs = db ? cJSON_GetObjectItem(db, "jobs") : NULL;
+    CHECK(jobs && cJSON_GetArraySize(jobs) == 0, "the pinned one-shot job fired and was removed");
+    if (db)
+        cJSON_Delete(db);
+
+    edc_toolbox_free(tb);
+    edc_scheduler_free(sched);
+    edc_config_free(cfg);
+}
+
 int main(void)
 {
     edc_test_workspace();
     test_due_once_job_fires_and_is_removed();
     test_due_every_job_advances();
     test_future_job_not_disturbed();
+    test_due_pinned_job_fires();
 
     log_info("  ====== %d passed, %d failed ======", test_passed, test_failed);
     edc_test_store_down(NULL);

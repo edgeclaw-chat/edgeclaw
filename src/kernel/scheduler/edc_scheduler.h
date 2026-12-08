@@ -24,6 +24,11 @@ struct edc_sched_input
     const char *content;
     edc_channel_type type; /* today only adapter (TUI) */
     void *origin;          /* original channel message, passed to the command handler */
+    /* A fired scheduled job pins the group it was created in: >0 = that group in the
+     * session named by session_id. If that session or group is gone, the input falls
+     * back to the active session's foreground group. 0 = ordinary input, no fallback
+     * (an unknown explicit session label is still rejected, as before). */
+    int64_t place_group_id;
 };
 
 struct edc_sched_task_entry;
