@@ -34,6 +34,7 @@ struct edc_sched_input *edc_channel_input_new(struct edc_channel_message *msg)
     input->content = msg->content;
     input->type = msg->type;
     input->origin = msg;
+    input->place_group_id = msg->place_group_id;
     return input;
 }
 

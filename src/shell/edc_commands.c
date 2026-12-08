@@ -4161,11 +4161,23 @@ static void sub_jobs_run(struct edc_session_manager *sm, struct edc_scheduler *s
     const char *instruction = cJSON_GetStringValue(cJSON_GetObjectItem(job, "message"));
     sds text = edc_crontab_task_message(name, instruction);
 
-    /* Exactly what the ticker does: the text enters the input pipeline as a user message.
-     * The caller's session is used, so "run now" lands where the person is looking. */
+    /* Exactly what the ticker does: same text AND same captured placement. The job's
+     * creation-time session/group (when present) is copied into the message, so "run now"
+     * and a timer firing place the task in the same group. Jobs with no pin (created by
+     * an older build) leave the label empty and land in the caller's session, matching
+     * the ticker's "active session" default. */
     struct edc_channel_message *cm =
         edc_channel_message_new(edc_channel_adapter, EDC_CHANNEL_MESSAGE_USER_TYPE, text);
-    if (message && message->session_id)
+    struct edc_crontab_place place;
+    if (edc_crontab_job_place(job, &place))
+    {
+        if (place.session_id && *place.session_id)
+            cm->session_id = sdsnew(place.session_id);
+        else if (message && message->session_id)
+            cm->session_id = sdsnew(message->session_id); /* legacy unpinned job: caller's session */
+        cm->place_group_id = place.group_id;
+    }
+    else if (message && message->session_id)
         cm->session_id = sdsnew(message->session_id);
     edc_actor_send(edc_scheduler_get_actor(sched),
                    edc_actor_msg_new(BC_ACTOR_MSG_CHANNEL_RECV, NULL, NULL, edc_channel_input_new(cm),

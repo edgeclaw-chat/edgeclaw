@@ -31,7 +31,11 @@
 #include "edc_scheduler.h"
 #include "edc_state_store.h"
 #include "edc_service.h"
+#include "edc_session.h"
+#include "edc_task.h"
+#include "edc_task_group.h"
 #include "edc_toolbox.h"
+#include "utlist_fix.h"
 #include "log.h"
 #include "sds.h"
 #include <cJSON.h>
@@ -102,6 +106,19 @@ static void run(struct edc_toolbox *tb, const char *args_json)
         return;
     }
     struct edc_toolbox_call_ctx *ctx = edc_toolbox_call_ctx_new(tb, edc_channel_adapter, NULL, NULL, NULL);
+    edc_toolbox_exec(ctx, "crontab", args, capture_cb);
+    edc_toolbox_call_ctx_free(ctx);
+    cJSON_Delete(args);
+}
+
+/* Run a crontab action on behalf of a specific task (to test creation-time capture). */
+static void run_with_task(struct edc_toolbox *tb, struct edc_task *task, const char *args_json)
+{
+    capture_reset();
+    cJSON *args = cJSON_Parse(args_json);
+    if (!args)
+        return;
+    struct edc_toolbox_call_ctx *ctx = edc_toolbox_call_ctx_new(tb, edc_channel_adapter, NULL, task, NULL);
     edc_toolbox_exec(ctx, "crontab", args, capture_cb);
     edc_toolbox_call_ctx_free(ctx);
     cJSON_Delete(args);
@@ -686,6 +703,47 @@ static void test_add_multiple_jobs_unique_ids(void)
     edc_config_free(cfg);
 }
 
+/* A job added by a tool call must remember the session and group of the task that
+ * issued the call. This is the data half of "fired jobs land where they were created";
+ * test_session_routing covers the scheduler half (pin + fallback). */
+static void test_add_captures_creation_context(void)
+{
+    printf("\n── add: captures the calling task's session + group ──\n");
+    reset_dir();
+    struct edc_config *cfg = make_config();
+    struct edc_scheduler *sched = edc_scheduler_new(cfg);
+    int64_t sid = edc_test_session_id("job-home");
+    struct edc_session *sess = edc_session_new(cfg, sid, "job-home");
+    struct edc_task *leader =
+        edc_task_new(edc_test_id("job-leader"), sid, 0, "leader", edc_channel_adapter);
+    struct edc_task_group *g = edc_task_group_new(leader);
+    edc_session_add_group(sess, g);
+
+    struct edc_toolbox *tb = edc_toolbox_new(cfg, edc_scheduler_get_actor(sched), NULL);
+    run_with_task(tb, leader, "{\"action\":\"add\",\"message\":\"m\",\"every_seconds\":60}");
+
+    cJSON *db = read_jobs_file();
+    cJSON *job = only_job(db);
+    CHECK(g_err == NULL, "add on behalf of a task succeeds");
+    CHECK(job != NULL, "the job was written");
+    if (job)
+    {
+        char expected_id[32];
+        snprintf(expected_id, sizeof expected_id, "%lld", (long long)sid);
+        const char *captured = job_str(job, "session_id", NULL);
+        CHECK(captured && strcmp(captured, expected_id) == 0, "session_id captured (numeric label)");
+        cJSON *gid = cJSON_GetObjectItem(job, "group_id");
+        CHECK(gid && cJSON_IsNumber(gid) && (int64_t)gid->valuedouble == g->group_id,
+              "group_id captured");
+    }
+    cJSON_Delete(db);
+
+    edc_toolbox_free(tb);
+    edc_session_free(sess);
+    edc_scheduler_free(sched);
+    edc_config_free(cfg);
+}
+
 int main(void)
 {
     edc_test_workspace(); /* disposable store for anything that writes state */
@@ -700,6 +758,7 @@ int main(void)
     test_add_validation();
     test_add_into_empty_table();
     test_add_multiple_jobs_unique_ids();
+    test_add_captures_creation_context();
     test_list();
     test_remove();
     test_service_advances_due_cron_job();

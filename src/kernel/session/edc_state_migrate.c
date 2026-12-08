@@ -743,6 +743,55 @@ static bool verify_v19(sqlite3 *db, char *err, size_t cap)
     return true;
 }
 
+static bool step_v19_to_v20(sqlite3 *db, char *err, size_t cap)
+{
+    /* Scheduled jobs gain a creation-time landing zone: an opaque session label and a
+     * group id within it, so a fired job lands where it was created instead of wherever
+     * the user happens to be. Defaults pin nothing (= active session, foreground group),
+     * which is exactly the pre-v20 behaviour -- existing jobs keep it.
+     *
+     * A real v19 database always has the jobs table (created back at v15), but the
+     * migration tests build minimal fixtures stamped at older versions that skip it, so
+     * ensure the table exists before adding the columns. Idempotent via has_column so a
+     * half-applied step can be repaired on retry. */
+    if (!run_sql(db,
+                 "CREATE TABLE IF NOT EXISTS jobs ("
+                 "  job_id         TEXT PRIMARY KEY,"
+                 "  name           TEXT NOT NULL DEFAULT '',"
+                 "  message        TEXT NOT NULL DEFAULT '',"
+                 "  channel        TEXT NOT NULL DEFAULT '',"
+                 "  kind           TEXT NOT NULL,"
+                 "  tz             TEXT NOT NULL DEFAULT '',"
+                 "  every_seconds  INTEGER NOT NULL DEFAULT 0,"
+                 "  cron_expr      TEXT NOT NULL DEFAULT '',"
+                 "  next_run_at    INTEGER NOT NULL DEFAULT 0,"
+                 "  once           INTEGER NOT NULL DEFAULT 0,"
+                 "  session_id     TEXT NOT NULL DEFAULT '',"
+                 "  group_id       INTEGER NOT NULL DEFAULT 0"
+                 ");",
+                 "ensure jobs table (v20)", err, cap))
+        return false;
+    if (!has_column(db, "jobs", "session_id") &&
+        !run_sql(db, "ALTER TABLE jobs ADD COLUMN session_id TEXT NOT NULL DEFAULT ''",
+                 "add jobs.session_id (v20)", err, cap))
+        return false;
+    if (!has_column(db, "jobs", "group_id") &&
+        !run_sql(db, "ALTER TABLE jobs ADD COLUMN group_id INTEGER NOT NULL DEFAULT 0",
+                 "add jobs.group_id (v20)", err, cap))
+        return false;
+    return true;
+}
+
+static bool verify_v20(sqlite3 *db, char *err, size_t cap)
+{
+    if (!has_column(db, "jobs", "session_id") || !has_column(db, "jobs", "group_id"))
+    {
+        set_err(err, cap, "v20 is stamped but jobs lacks session_id / group_id");
+        return false;
+    }
+    return true;
+}
+
 static const struct edc_migration EDC_MIGRATIONS[] = {
     {7, step_v7_to_v8, verify_v8},
     {8, step_v8_to_v9, verify_v9},
@@ -756,6 +805,7 @@ static const struct edc_migration EDC_MIGRATIONS[] = {
     {16, step_v16_to_v17, verify_v17},
     {17, step_v17_to_v18, verify_v18},
     {18, step_v18_to_v19, verify_v19},
+    {19, step_v19_to_v20, verify_v20},
     {0, NULL, NULL},
 };
 

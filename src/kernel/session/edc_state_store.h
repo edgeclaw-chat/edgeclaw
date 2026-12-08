@@ -27,7 +27,7 @@ struct edc_scheduler;
 
 /* Schema version. Bump together with any DDL change. Deliberately a single number: there is
  * nothing to be compatible with. */
-#define EDC_DB_VERSION 19
+#define EDC_DB_VERSION 20
 
 /* Open <workspace>/edgeclaw.db for the lifetime of the process. Refuses, logging why, when: the
  * database, its -wal or -shm is a symlink (the workspace is model-writable); the resolved file is
@@ -200,6 +200,12 @@ struct edc_job_row
     char *cron_expr;
     int64_t next_run_at;
     int once;
+    /* Where a fired job's task should land. Captured at creation time; both default to
+     * "no pin" (empty label / id 0), which means the active session's foreground group.
+     * session_id is an opaque label resolved through edc_session_store_resolve_session;
+     * group_id is a group id WITHIN that session (0 = no specific group). */
+    char *session_id;
+    int64_t group_id;
 };
 
 /* Scheduled jobs live in the `jobs` table (no longer workspace/jobs.json). */

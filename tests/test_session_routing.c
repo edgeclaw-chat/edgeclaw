@@ -140,6 +140,33 @@ static void deliver_input(struct edc_scheduler *sched, const char *tag, const ch
     actor->handler(actor, msg); /* dispatches + frees msg */
 }
 
+/* A fired scheduled job: message carries a session label AND a pinned group id, exactly
+ * as the crontab ticker / `/jobs run` now construct it. */
+static void deliver_job_input(struct edc_scheduler *sched, const char *tag, int64_t group_id,
+                              const char *content)
+{
+    edc_actor_t *actor = edc_scheduler_get_actor(sched);
+    struct edc_channel_message *cm =
+        edc_channel_message_new(edc_channel_adapter, EDC_CHANNEL_MESSAGE_USER_TYPE, sdsnew(content));
+    if (tag)
+        cm->session_id = sdsnew(tag);
+    cm->place_group_id = group_id;
+    edc_actor_msg_t *msg =
+        edc_actor_msg_new(BC_ACTOR_MSG_CHANNEL_RECV, NULL, NULL, edc_channel_input_new(cm),
+                          (edc_actor_data_free_fn)edc_channel_input_free);
+    actor->handler(actor, msg); /* dispatches + frees msg */
+}
+
+/* Build a live (accepting work) group in a session, returning its group_id. */
+static int64_t make_live_group(struct edc_config *cfg, struct edc_session *sess, const char *name)
+{
+    struct edc_task *leader =
+        edc_task_new(edc_test_id(name), sess->session_id, 0, "leader work", edc_channel_adapter);
+    struct edc_task_group *g = edc_task_group_new(leader);
+    edc_session_add_group(sess, g);
+    return g->group_id;
+}
+
 /* ══════════════════════════════════════════════════════════════
  *  Test 1: 标签说 B, 任务就落 B —— 哪怕 scheduler 绑的是 A
  * ══════════════════════════════════════════════════════════════ */
@@ -238,6 +265,95 @@ static void test_tagless_input_uses_the_default(void)
     g_sess_a = g_sess_b = NULL;
 }
 
+/* ══════════════════════════════════════════════════════════════
+ *  定时任务落组: 触发的任务回到创建时的 session/group
+ * ══════════════════════════════════════════════════════════════ */
+
+static void test_job_lands_in_captured_group(void)
+{
+    TEST("job: 触发的任务落在创建时记录的 session/group，而非当前前台");
+
+    struct edc_config *cfg = make_config();
+    g_sess_a = edc_session_new(cfg, edc_test_session_id("sess-a"), "A"); /* active */
+    g_sess_b = edc_session_new(cfg, edc_test_session_id("sess-b"), "B");
+    struct edc_scheduler *sched = edc_scheduler_new(cfg);
+    install_store(sched, g_sess_a, g_sess_b);
+
+    int64_t captured_gid = make_live_group(cfg, g_sess_b, "captured-group");
+    struct edc_task_group *captured = edc_session_find_group(g_sess_b, captured_gid);
+    CHECK(edc_task_group_accepts_work(captured), "fixture: the captured group accepts work");
+
+    /* Fire a job pinned to B / captured_gid. A's foreground is untouched. */
+    deliver_job_input(sched, edc_id_str(edc_test_session_id("sess-b")), captured_gid, "scheduled work");
+
+    CHECK(count_tasks(g_sess_b) == 2, "B has the leader + the fired task");
+    CHECK(captured->member_count == 2, "the fired task joined the captured group");
+    CHECK(count_tasks(g_sess_a) == 0, "active session A did not get the task");
+    struct edc_task *fired = captured->members;
+    while (fired && fired->task_id == edc_test_id("captured-group"))
+        fired = fired->group_next;
+    CHECK(fired != NULL, "the fired task is in the captured group");
+    CHECK(fired && fired->session_id == edc_test_session_id("sess-b"), "fired task's session is B");
+
+    edc_scheduler_free(sched);
+    edc_session_free(g_sess_a);
+    edc_session_free(g_sess_b);
+    edc_config_free(cfg);
+    g_sess_a = g_sess_b = NULL;
+}
+
+static void test_job_group_gone_falls_back_to_active(void)
+{
+    TEST("job: 创建时的组已消失 → 落回 active session 的前台组");
+
+    struct edc_config *cfg = make_config();
+    g_sess_a = edc_session_new(cfg, edc_test_session_id("sess-a"), "A"); /* active */
+    g_sess_b = edc_session_new(cfg, edc_test_session_id("sess-b"), "B");
+    struct edc_scheduler *sched = edc_scheduler_new(cfg);
+    install_store(sched, g_sess_a, g_sess_b);
+
+    /* Establish a foreground group in the active session A (the "where the user is now"). */
+    int64_t active_gid = make_live_group(cfg, g_sess_a, "active-fg");
+    edc_scheduler_set_foreground(g_sess_a, edc_session_find_group(g_sess_a, active_gid));
+    struct edc_task_group *active_fg = g_sess_a->foreground_group;
+    CHECK(active_fg != NULL, "fixture: A has a foreground group");
+
+    /* Job pinned to B / a group id that no longer exists there. */
+    deliver_job_input(sched, edc_id_str(edc_test_session_id("sess-b")), 987654321, "scheduled work");
+
+    CHECK(count_tasks(g_sess_a) == 2, "A's foreground group got the fired task (leader + task)");
+    CHECK(active_fg->member_count == 2, "the fired task joined A's foreground group");
+    CHECK(count_tasks(g_sess_b) == 0, "B (captured session) got nothing");
+    CHECK(count_groups(g_sess_b) == 0, "no new group was created in B");
+
+    edc_scheduler_free(sched);
+    edc_session_free(g_sess_a);
+    edc_session_free(g_sess_b);
+    edc_config_free(cfg);
+    g_sess_a = g_sess_b = NULL;
+}
+
+static void test_job_session_gone_falls_back_to_active(void)
+{
+    TEST("job: 创建时的 session 已消失 → 落回 active session");
+
+    struct edc_config *cfg = make_config();
+    g_sess_a = edc_session_new(cfg, edc_test_session_id("sess-a"), "A"); /* active */
+    struct edc_scheduler *sched = edc_scheduler_new(cfg);
+    install_store(sched, g_sess_a, NULL); /* only A is installed */
+
+    /* Job pinned to a session label that no longer resolves, group id set. */
+    deliver_job_input(sched, "gone-session-label", 424242, "scheduled work");
+
+    CHECK(count_tasks(g_sess_a) == 1, "the fired task landed in the active session A");
+    CHECK(g_sess_a->foreground_group != NULL, "A got a foreground group (and thus the task)");
+
+    edc_scheduler_free(sched);
+    edc_session_free(g_sess_a);
+    edc_config_free(cfg);
+    g_sess_a = NULL;
+}
+
 /* ══════════════════════════════════════════════════════════════ */
 
 int main(void)
@@ -248,6 +364,9 @@ int main(void)
     test_input_lands_in_the_tagged_session();
     test_unknown_tag_is_rejected();
     test_tagless_input_uses_the_default();
+    test_job_lands_in_captured_group();
+    test_job_group_gone_falls_back_to_active();
+    test_job_session_gone_falls_back_to_active();
 
     log_info("=== %d passed, %d failed ===", test_passed, test_failed);
     printf("%d passed, %d failed\n", test_passed, test_failed);

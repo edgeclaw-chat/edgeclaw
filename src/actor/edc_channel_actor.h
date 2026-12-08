@@ -5,6 +5,7 @@
 #include "edc_actor.h"
 #include "edc_config.h"
 #include "sds.h"
+#include <stdint.h>
 
 /* There is one adapter (the TUI's path through edc_app_channel_adapter_init), so the actor
  * holds a single send callback and no handler registry. edc_channel_type has one value and
@@ -19,6 +20,10 @@ struct edc_channel_message
     sds task_id;    /* NULL when the sender is not a task (user input, snapshot) */
     sds session_id; /* NULL when the sender is not a task; lets the frontend route a
                      * background session's output into that session's own transcript */
+    /* A fired scheduled job carries the group it was created in (>0). The scheduler
+     * pins the resulting task to that group in |session_id|, falling back to the active
+     * foreground group when the session/group no longer exists. 0 = ordinary input. */
+    int64_t place_group_id;
     edc_channel_type type;
     edc_channel_message_type message_type;
     edc_render_pref_t render_pref; /* declared by the sender; 0 = PLAIN */

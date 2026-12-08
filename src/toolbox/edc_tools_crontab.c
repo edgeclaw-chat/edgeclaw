@@ -13,6 +13,8 @@
 #include "edc_file_utils.h"
 #include "edc_scheduler.h"
 #include "edc_service.h"
+#include "edc_session.h"
+#include "edc_task.h"
 #include "edc_string_utils.h"
 #include "edc_toolbox.h"
 #include "edc_tools.h"
@@ -398,6 +400,15 @@ static void edc_tool_crontab_scan(struct edc_service *svc, void *ud)
         sds text = edc_crontab_task_message(job_name, job_msg);
         struct edc_channel_message *message =
             edc_channel_message_new(edc_channel_adapter, EDC_CHANNEL_MESSAGE_USER_TYPE, text);
+        /* Carry the job's creation-time landing zone. Both are plain data copied into
+         * the message; the scheduler resolves/pins (or falls back to active) on receipt. */
+        struct edc_crontab_place place;
+        if (edc_crontab_job_place(job, &place))
+        {
+            if (place.session_id && *place.session_id)
+                message->session_id = sdsnew(place.session_id);
+            message->place_group_id = place.group_id;
+        }
         edc_actor_send(state->scheduler_actor,
                        edc_actor_msg_new(BC_ACTOR_MSG_CHANNEL_RECV, NULL, NULL, edc_channel_input_new(message),
                                          (edc_actor_data_free_fn)edc_channel_input_free));
@@ -508,6 +519,20 @@ static void edc_tool_crontab_exec_add_async(struct edc_toolbox_call_ctx *ctx, st
     free(job_id);
 
     cJSON_AddItemToObject(job, "channel", edc_channel_to_json());
+
+    /* Remember where this job was created so that, when it fires, its task lands back
+     * in the same session/group instead of wherever the user happens to be then. Both
+     * values are plain data copied out of the task at call time (never a live pointer):
+     * the session label is the numeric id (the scheduler resolves it by id or name), and
+     * the group id is only meaningful inside that session. No task (e.g. a tool call from
+     * the API) leaves both unpinned -> the active foreground group, as before. */
+    struct edc_session *home = ctx->task ? edc_task_session(ctx->task) : NULL;
+    if (home && home->session_id > 0)
+    {
+        cJSON_AddStringToObject(job, "session_id", edc_id_str(home->session_id));
+        if (ctx->task->group_id > 0)
+            cJSON_AddNumberToObject(job, "group_id", (double)ctx->task->group_id);
+    }
 
     cJSON *schedule = cJSON_AddObjectToObject(job, "schedule");
     cJSON_AddStringToObject(schedule, "tz", tz_name ? tz_name : "");
