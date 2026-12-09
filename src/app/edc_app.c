@@ -137,6 +137,138 @@ bool edc_app_update_can_self_upgrade(const struct edc_app *app)
     return ok;
 }
 
+/* ── Deferred upgrade operations ──────────────────────────────────────────
+ * edc_upgrade_run_start/stop create and close libuv handles on app->runner->loop. Those
+ * handles MUST be touched on the thread that owns the loop (the runner thread): the update
+ * callback already runs there, but a user-initiated upgrade (and the tests) call from other
+ * threads. Doing uv_async_init/uv_timer_init while the runner is inside uv_run corrupts the
+ * loop's handle queue (ASan saw a heap-use-after-free between the caller's uv_async_init and
+ * the runner's uv__finish_close). So every op is marshalled onto the runner thread.
+ *
+ * The op is self-contained and heap-owned; the scheduler app_op port consumes it, signals
+ * the caller through its condvar, and frees it. A caller already on the runner thread runs
+ * the op inline instead -- waiting there would self-deadlock (the runner cannot process the
+ * message while it is blocked waiting for it). */
+enum edc_app_op_kind
+{
+    EDC_APP_OP_START,
+    EDC_APP_OP_STOP,
+};
+
+struct edc_app_op
+{
+    enum edc_app_op_kind kind;
+    struct edc_app *app;
+    /* START args (borrowed/duplicated by the runner before any wait returns): */
+    sds tag;
+    sds cacert;
+    sds dir;
+    sds script_url;
+    edc_upgrade_done_observer on_done;
+    void *ud;
+    /* STOP arg: the run to stop, handed over (no longer used by the caller). */
+    struct edc_upgrade_run *run;
+
+    uv_mutex_t mu;
+    uv_cond_t done;
+    bool finished;
+    bool result; /* START: whether the run was created */
+};
+
+static void app_upgrade_done(bool ok, const char *detail, void *ud);
+
+/* Runs ONLY on the runner thread (called by the scheduler app_op port, or inline when the
+ * caller already is the runner thread). The caller handles signalling/cleanup. */
+static void app_op_execute(struct edc_app *app, struct edc_app_op *op)
+{
+    switch (op->kind)
+    {
+    case EDC_APP_OP_START:
+        if (op->run == NULL && op->script_url)
+        {
+            struct edc_upgrade_run *run =
+                edc_upgrade_run_start(&app->runner->loop, op->cacert, op->script_url, op->tag, op->dir,
+                                      120000, app_upgrade_done, app);
+            op->result = run != NULL;
+            if (run)
+            {
+                app->upgrade = run;
+                app->upgrade_done = op->on_done;
+                app->upgrade_done_ud = op->ud;
+            }
+        }
+        break;
+    case EDC_APP_OP_STOP:
+        if (op->run)
+        {
+            if (app->upgrade == op->run)
+                app->upgrade = NULL;
+            app->upgrade_done = NULL;
+            app->upgrade_done_ud = NULL;
+            edc_upgrade_run_stop(op->run);
+        }
+        break;
+    }
+    op->run = NULL;
+}
+
+/* Ownership: the op (strings, mutex, cond, struct) is owned by app_defer_op's caller and
+ * released by app_defer_op on both paths. The scheduler port only executes the business and
+ * signals; it never frees the op. */
+static void app_op_free(struct edc_app_op *op)
+{
+    sdsfree(op->tag);
+    sdsfree(op->cacert);
+    sdsfree(op->dir);
+    sdsfree(op->script_url);
+    uv_cond_destroy(&op->done);
+    uv_mutex_destroy(&op->mu);
+    free(op);
+}
+
+/* Scheduler port: runs on the runner thread. Executes the op, then wakes the waiting caller
+ * under op->mu; the caller frees the op after it observes `finished`. */
+static void app_scheduler_op(struct edc_scheduler *sched, void *data)
+{
+    (void)sched;
+    struct edc_app_op *op = data;
+    if (!op)
+        return;
+    app_op_execute(op->app, op);
+    uv_mutex_lock(&op->mu);
+    op->finished = true;
+    uv_cond_signal(&op->done);
+    uv_mutex_unlock(&op->mu);
+}
+
+/* Post |op| to the runner thread and wait for its result. On the runner thread, run inline
+ * (posting + waiting would self-deadlock). Returns the START result; STOP ignores it. */
+static bool app_defer_op(struct edc_app *app, struct edc_app_op *op)
+{
+    uv_mutex_init(&op->mu);
+    uv_cond_init(&op->done);
+    op->finished = false;
+    op->result = false;
+
+    if (edc_actor_runner_is_on_thread(app->runner))
+    {
+        app_op_execute(app, op); /* inline: no wait needed, port not involved */
+    }
+    else
+    {
+        edc_actor_send(edc_scheduler_get_actor(app->scheduler),
+                       edc_actor_msg_new(BC_ACTOR_MSG_APP_OP, NULL, NULL, op, NULL));
+        uv_mutex_lock(&op->mu);
+        while (!op->finished)
+            uv_cond_wait(&op->done, &op->mu);
+        uv_mutex_unlock(&op->mu);
+    }
+
+    bool result = op->result;
+    app_op_free(op);
+    return result;
+}
+
 /* Clears the slot BEFORE reporting: the observer may start another upgrade at once. */
 static void app_upgrade_done(bool ok, const char *detail, void *ud)
 {
@@ -163,42 +295,45 @@ bool edc_app_update_start(struct edc_app *app, const char *tag, edc_upgrade_done
 
     sds exe = edc_platform_exe_path();
     sds home = edc_homedir();
-    sds dir = exe ? edc_path_dirname(exe) : NULL;
-    sds cacert =
+    struct edc_app_op *op = exe ? calloc(1, sizeof(*op)) : NULL;
+    if (!op)
+    {
+        sdsfree(exe);
+        sdsfree(home);
+        return false;
+    }
+    op->kind = EDC_APP_OP_START;
+    op->app = app;
+    op->dir = exe ? edc_path_dirname(exe) : NULL;
+    op->cacert =
         app->config && app->config->workspace ? edc_path_join(app->config->workspace, "ssl", "cacert.pem", NULL) : NULL;
     /* Pinned to |tag|, never a moving branch: the installer and the archive it verifies
      * then come from the same release. */
-    sds script_url = sdscatprintf(sdsempty(),
+    op->tag = sdsnew(tag);
+    op->script_url = sdscatprintf(sdsempty(),
                                   "https://raw.githubusercontent.com/edgeclaw-chat/edgeclaw/%s/tools/%s", tag,
                                   edc_upgrade_installer_filename());
-    struct edc_upgrade_run *run =
-        exe ? edc_upgrade_run_start(&app->runner->loop, cacert, script_url, tag, dir, /* timeout */ 120000,
-                                    app_upgrade_done, app)
-            : NULL;
+    op->on_done = on_done;
+    op->ud = ud;
 
-    sdsfree(script_url);
+    const bool started = app_defer_op(app, op); /* takes ownership of |op| on both paths */
     sdsfree(exe);
     sdsfree(home);
-    sdsfree(dir);
-    sdsfree(cacert);
-    if (!run)
-        return false;
-
-    app->upgrade = run;
-    app->upgrade_done = on_done;
-    app->upgrade_done_ud = ud;
-    return true;
+    return started;
 }
 
 /* The child process is killed if still running, so |on_done| may or may not fire. */
 void edc_app_update_cancel(struct edc_app *app)
 {
-    if (!app || !app->upgrade)
+    if (!app || !app->runner || !app->upgrade)
         return;
-    app->upgrade_done = NULL;
-    app->upgrade_done_ud = NULL;
-    edc_upgrade_run_stop(app->upgrade);
-    app->upgrade = NULL;
+    struct edc_app_op *op = calloc(1, sizeof(*op));
+    if (!op)
+        return;
+    op->kind = EDC_APP_OP_STOP;
+    op->app = app;
+    op->run = app->upgrade; /* handed to the runner thread; cleared there under the op */
+    app_defer_op(app, op);  /* takes ownership of |op| on both paths */
 }
 
 void edc_app_update_manual_hint(const struct edc_app *app, char *buf, size_t cap)
@@ -287,6 +422,9 @@ struct edc_app *edc_app_new(bool setup, int sandbox_override, int memo_extract_o
 
     edc_channel_actor_bind_scheduler(app->channel_actor, app->scheduler);
     edc_commands_bind_scheduler(app->scheduler);
+    /* Deferred app ops (upgrade start/stop) must run on the runner thread so their libuv
+     * handles are created/closed on the loop's owning thread. Installed before start. */
+    app->scheduler->app_op = app_scheduler_op;
 
     edc_channel_actor_set_observer(app->channel_actor, edc_scheduler_get_actor(app->scheduler));
 

@@ -103,6 +103,14 @@ void edc_actor_runner_stop(edc_actor_runner_t *runner)
     runner->thread_started = 0;
 }
 
+bool edc_actor_runner_is_on_thread(const edc_actor_runner_t *runner)
+{
+    if (!runner || !runner->thread_started)
+        return false;
+    uv_thread_t self = uv_thread_self();
+    return uv_thread_equal(&runner->thread, &self) != 0;
+}
+
 void edc_actor_runner_free(edc_actor_runner_t *runner)
 {
     if (!runner)
