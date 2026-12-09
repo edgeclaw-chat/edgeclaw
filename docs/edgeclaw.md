@@ -782,6 +782,13 @@ assistant (the `crontab` tool). These commands are how a person sees and manages
 `<id>` is any unique prefix of a job's id (they are uuids, so the first eight characters
 are enough). An unknown or ambiguous prefix changes nothing and says which it was.
 
+**Where a fired job's task lands.** A job records the session and group it was
+created in. When it fires — by timer or by `/jobs run` — the task is placed back
+in that group, not in whichever group happens to be in front at the time. If that
+group no longer exists or cannot take work (archived, orphaned, or its session is
+gone), the task falls back to the active session's foreground group. Jobs created
+before this behavior was added carry no group and always use the foreground group.
+
 ---
 
 ### Where a template's task goes

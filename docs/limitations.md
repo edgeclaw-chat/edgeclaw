@@ -7,7 +7,7 @@ a limitation nobody wrote down becomes a bug report, and a limitation written do
 If something here is wrong — a feature listed as missing that now exists — that is a bug in
 this file. Fix the file in the same commit that adds the feature.
 
-Last reviewed: 2026-12-03 (v0.1.28 release preparation).
+Last reviewed: 2026-12-09 (v0.1.32 release).
 
 ---
 
