@@ -1764,6 +1764,13 @@ void edc_scheduler_actor_handler(edc_actor_t *actor, edc_actor_msg_t *msg)
     case BC_ACTOR_MSG_CHAT_BUBBLE_PAGE:
         sched_handle_pull_chat_bubble_page(sched, (const char *)msg->data);
         break;
+    case BC_ACTOR_MSG_APP_OP:
+        /* data is owned by the app port; it consumes/frees the op. Do not let
+         * edc_actor_msg_free free it again: detach it first. */
+        if (sched->app_op)
+            sched->app_op(sched, msg->data);
+        msg->data = NULL;
+        break;
     default:
         break;
     }

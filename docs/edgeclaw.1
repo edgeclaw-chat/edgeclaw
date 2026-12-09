@@ -606,6 +606,12 @@ COMMAND REFERENCE
      /group list              List all process groups.
      /group info [id]         A group's context / fold numbers (default:
                               the foreground group).
+     /group files [id]        The files the group's folded work read or
+                              modified (default: the foreground group).  A
+                              snapshot taken when the fold lands, not a live
+                              view: later edits are not reflected, and
+                              exec_shell calls (sed -i, cat, git checkout) are
+                              never tracked.
      /group history <id>      The whole group's history, one block per member.
      /group fold [id] [focus] Fold the group now, ignoring the trigger
                               (default: the foreground group).
@@ -621,6 +627,15 @@ COMMAND REFERENCE
                               cross-group dependency edges are dropped, the
                               memory entry is kept.
 
+     Theme
+     /theme [list]            List installed Vim colorschemes in ~/.edgeclaw/
+                              colors/ and show the active one.
+     /theme use <name>        Apply an installed colorscheme immediately
+                              (persisted to config.json; no restart).
+     /theme reload            Re-read the active colorscheme after editing its
+                              file.
+     /theme off               Restore the built-in dark/light palette.
+
      Scheduling
      /jobs                     List the scheduled jobs (edgeclaw.db jobs table):
                                id, name, schedule and the next run in local
@@ -632,6 +647,15 @@ COMMAND REFERENCE
                                <id> is any unique prefix (uuids, so eight
                                characters is plenty); an unknown or ambiguous
                                prefix changes nothing.
+
+                               A fired job's task is placed back in the group
+                               where the job was created, not in the group in
+                               front at fire time.  If that group is gone or
+                               cannot take work (archived, orphaned, or its
+                               session is gone), the task falls back to the
+                               active session's foreground group.  Jobs made
+                               before this behavior existed carry no group
+                               and always use the foreground group.
 
 OUTPUT
      Only the session's active task outputs to the terminal.  Other tasks
