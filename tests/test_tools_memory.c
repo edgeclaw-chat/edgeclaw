@@ -599,6 +599,51 @@ int main(void)
         free(target_id);
     }
 
+    TEST("expected_revs: malformed arrays are refused (never a partial rev check)");
+    {
+        /* m1 survives from earlier tests. A malformed expected_revs must refuse the whole call
+         * before touching the entry — a half-parsed rev of 0 could match by accident. */
+        struct capture bad_len = run_tool(tb, task, "memory_delete",
+                                          "{\"ids\":[\"m1\"],\"expected_revs\":[1,2]}");
+        CHECK(bad_len.error != NULL && bad_len.result && strstr(bad_len.result, "one rev per id") != NULL,
+              "长度不符整批被拒");
+        CHECK(edc_session_memory_entry(session->memo, "m1") != NULL, "m1 没被误删");
+        free_capture(&bad_len);
+
+        struct capture bad_type = run_tool(tb, task, "memory_delete",
+                                           "{\"ids\":[\"m1\"],\"expected_revs\":[\"x\"]}");
+        /* A non-number element is caught by the tool schema validator before the exec body.
+         * Either layer refusing is correct: nothing is deleted. */
+        CHECK(bad_type.error != NULL, "非数字 rev 被拒 (schema 或 parse 层)");
+        CHECK(edc_session_memory_entry(session->memo, "m1") != NULL, "m1 没被误删");
+        free_capture(&bad_type);
+
+        struct capture bad_len_s = run_tool(tb, task, "memory_supersede",
+                                            "{\"ids\":[\"m1\"],\"expected_revs\":[]}");
+        CHECK(bad_len_s.error != NULL && bad_len_s.result && strstr(bad_len_s.result, "one rev per id") != NULL,
+              "supersede 长度不符整批被拒");
+        free_capture(&bad_len_s);
+
+        struct capture bad_type_s = run_tool(tb, task, "memory_supersede",
+                                             "{\"ids\":[\"m1\"],\"expected_revs\":[null]}");
+        CHECK(bad_type_s.error != NULL, "supersede 非数字 rev 被拒 (schema 或 parse 层)");
+        free_capture(&bad_type_s);
+    }
+
+    TEST("expected_revs: unknown id with revs ⇒ atomic unknown refusal (m1 untouched)");
+    {
+        struct capture unk = run_tool(tb, task, "memory_delete",
+                                      "{\"ids\":[\"m404\"],\"expected_revs\":[1]}");
+        CHECK(unk.error != NULL && unk.result && strstr(unk.result, "unknown") != NULL,
+              "带 revs 的未知 id 仍报 unknown（不是 stale）");
+        free_capture(&unk);
+        struct capture unks = run_tool(tb, task, "memory_supersede",
+                                       "{\"ids\":[\"m404\"],\"expected_revs\":[1]}");
+        CHECK(unks.error != NULL && unks.result && strstr(unks.result, "unknown") != NULL,
+              "supersede 带 revs 的未知 id 报 unknown");
+        free_capture(&unks);
+    }
+
     edc_toolbox_free(tb);
     edc_session_free(session); /* 连带释放 group / task / memo */
     edc_config_free(cfg);
