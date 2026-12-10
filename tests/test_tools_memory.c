@@ -535,8 +535,10 @@ int main(void)
         CHECK(fresh.error == NULL && fresh.result && strstr(fresh.result, "m") != NULL,
               "建专用条目成功");
         free_capture(&fresh);
-        /* Locate the fresh entry by its title (ids are not assumed). */
-        const char *target_id = NULL;
+        /* Locate the fresh entry by its title (ids are not assumed). Copy the id with strdup:
+         * entry ids are plain C strings (not sds), and the final delete frees the entry, so
+         * borrowing cand->id would leave target_id dangling. */
+        char *target_id = NULL;
         struct edc_memo_entry *e = NULL;
         for (size_t k = 0; k < session->memo->entry_count; k++)
         {
@@ -544,7 +546,7 @@ int main(void)
             if (cand->title && strcmp(cand->title, "并发实验") == 0)
             {
                 e = cand;
-                target_id = cand->id;
+                target_id = strdup(cand->id);
                 break;
             }
         }
@@ -594,6 +596,7 @@ int main(void)
         CHECK(good_del.error == NULL, "正确 rev 的 delete 成功");
         CHECK(edc_session_memory_entry(session->memo, target_id) == NULL, "条目真被删掉");
         free_capture(&good_del);
+        free(target_id);
     }
 
     edc_toolbox_free(tb);
