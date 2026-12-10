@@ -1498,6 +1498,15 @@ cc_test(
 )
 
 cc_test(
+    name = "test_config_sidebar",
+    srcs = ["test_config_sidebar.c", "test_fs_util.h"],
+    deps = [
+        "//src/common:common",
+    ],
+    linkopts = LINK_OPTS,
+)
+
+cc_test(
     name = "test_config_shell_syntax",
     srcs = ["test_config_shell_syntax.c", "test_ws.h", "test_fs_util.h"],
     deps = [
@@ -2410,6 +2419,15 @@ cc_test(
 cc_test(
     name = "test_commands_theme",
     srcs = ["test_commands_theme.c", "test_ws.h"],
+    deps = [
+        "//src/shell:shell",
+    ],
+    linkopts = LINK_OPTS,
+)
+
+cc_test(
+    name = "test_commands_sidebar",
+    srcs = ["test_commands_sidebar.c", "test_ws.h"],
     deps = [
         "//src/shell:shell",
     ],

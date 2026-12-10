@@ -412,6 +412,9 @@ static const struct edc_cmd_doc k_cmd_docs[] = {
     {"Theme", "/theme use <name>", "apply an installed colorscheme immediately (no restart)", NULL},
     {"Theme", "/theme reload", "re-read the active colorscheme file after you edit it", NULL},
     {"Theme", "/theme off", "restore the built-in dark/light palette", NULL},
+    {"Display", "/sidebar on|off|toggle", "show or hide the task sidebar (persisted)", NULL},
+    {"Display", "/sidebar left|right", "move the sidebar to the left or right edge (persisted)", NULL},
+    {"Display", "/sidebar status", "show whether the sidebar is visible and which side", NULL},
 };
 
 #define EDC_CMD_DOC_COUNT (sizeof(k_cmd_docs) / sizeof(k_cmd_docs[0]))
@@ -426,6 +429,7 @@ static const struct edc_cmd_doc k_cmd_families[] = {
     {"Session", "/session", "new / switch / list / save / remove sessions, and the session memory", NULL},
     {"Group", "/group", "list groups and their context / fold state", NULL},
     {"Theme", "/theme", "load and switch vim colorschemes (list/use/off/reload)", NULL},
+    {"Display", "/sidebar", "show/hide the task sidebar and move it left/right", NULL},
     {"General", "/help", "show this list, or one command's detail", NULL},
     {"General", "/whoami", "show the current session, model and foreground task", NULL},
     {"General", "/model", "list / switch / search models", NULL},
@@ -4494,6 +4498,69 @@ static bool edc_commands_handle_theme(struct edc_config *cfg, struct edc_session
     return true;
 }
 
+/* `/sidebar`: show/hide the task sidebar and move it to either edge. Layout lives in
+ * config.json under "sidebar"; this is the only writer. The TUI watches sidebar_rev
+ * per frame, so every successful change hot-applies without a restart. */
+static bool edc_commands_handle_sidebar(struct edc_config *cfg, struct edc_session_manager *sm,
+                                        struct edc_scheduler *sched, struct edc_reply_to to,
+                                        struct edc_channel_message *message, const struct edc_ast_cmd *cmd)
+{
+    (void)sm;
+    (void)sched;
+    (void)message;
+    const char *sub = cmd->argc > 0 ? cmd->argv[0] : "";
+    sds reply = NULL;
+
+    if (*sub == '\0' || strcmp(sub, "status") == 0)
+    {
+        reply = sdscatprintf(sdsempty(), "**Sidebar** — %s, on the %s.\n\n"
+                                        "`/sidebar on|off|toggle` · `/sidebar left|right`",
+                             cfg->sidebar_visible ? "visible" : "hidden",
+                             cfg->sidebar_on_left ? "left" : "right");
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+
+    if (strcmp(sub, "on") == 0 || strcmp(sub, "off") == 0 || strcmp(sub, "toggle") == 0)
+    {
+        const bool visible = strcmp(sub, "on") == 0    ? true
+                             : strcmp(sub, "off") == 0 ? false
+                                                       : !cfg->sidebar_visible;
+        if (!edc_config_set_sidebar_visible(cfg, visible))
+        {
+            edc_commands_reply(to, "**Could not save** the sidebar setting to config.json.");
+            return true;
+        }
+        reply = sdscatprintf(sdsempty(), "**Sidebar** — %s%s.", visible ? "shown" : "hidden",
+                             visible ? "" : " (the task tree and todos are still tracking; `/sidebar on` brings them back)");
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+
+    if (strcmp(sub, "left") == 0 || strcmp(sub, "right") == 0)
+    {
+        const bool on_left = strcmp(sub, "left") == 0;
+        if (!edc_config_set_sidebar_side(cfg, on_left))
+        {
+            edc_commands_reply(to, "**Could not save** the sidebar setting to config.json.");
+            return true;
+        }
+        reply = sdscatprintf(sdsempty(), "**Sidebar** — moved to the %s side.", on_left ? "left" : "right");
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+
+    reply = sdscatprintf(sdsempty(), "**Unknown sidebar subcommand** — `%s`. Use `on`, `off`, `toggle`, "
+                                     "`left`, `right` or `status`.",
+                         sub);
+    edc_commands_reply(to, reply);
+    sdsfree(reply);
+    return true;
+}
+
 struct edc_cmd_entry
 {
     const char *name; /* 不含斜杠 */
@@ -4510,6 +4577,7 @@ static const struct edc_cmd_entry k_commands[] = {
     {"group", false, edc_commands_handle_group},
     {"jobs", false, edc_commands_handle_jobs},
     {"theme", false, edc_commands_handle_theme},
+    {"sidebar", false, edc_commands_handle_sidebar},
     {"session", false, edc_commands_handle_session},
     {"help", false, edc_commands_handle_help_cmd},
 };

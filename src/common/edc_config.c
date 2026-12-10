@@ -610,6 +610,23 @@ struct edc_config *edc_config_load(const char *edc_home)
         strlen(cJSON_GetStringValue(theme)) < 128)
         config->theme = sdsnew(cJSON_GetStringValue(theme));
 
+    /* Task sidebar layout (top-level "sidebar": {"visible": bool, "side": str}).
+     * Defaults: visible on the right -- the layout every install had before this
+     * key existed, so an absent/malformed object changes nothing. An explicit
+     * false / "left" is honoured. */
+    config->sidebar_visible = true;
+    config->sidebar_on_left = false;
+    cJSON *sidebar = cJSON_GetObjectItem(conf, "sidebar");
+    if (sidebar && cJSON_IsObject(sidebar))
+    {
+        cJSON *sb_visible = cJSON_GetObjectItem(sidebar, "visible");
+        if (sb_visible && cJSON_IsBool(sb_visible))
+            config->sidebar_visible = cJSON_IsTrue(sb_visible);
+        cJSON *sb_side = cJSON_GetObjectItem(sidebar, "side");
+        if (sb_side && cJSON_IsString(sb_side) && strcmp(cJSON_GetStringValue(sb_side), "left") == 0)
+            config->sidebar_on_left = true;
+    }
+
     config->enable_sandbox = true;
 
     /* Background services master switch, top-level "services_enabled". Defaults on. */
@@ -1345,6 +1362,59 @@ bool edc_config_set_theme(struct edc_config *cfg, const char *name)
     sdsfree(cfg->theme);
     cfg->theme = (name && name[0]) ? sdsnew(name) : NULL;
     cfg->theme_rev++;
+    return true;
+}
+
+/* ── task sidebar layout ("sidebar": {"visible", "side"}) ──────────────
+ * The two fields share one nested object; each edit rewrites only its own key
+ * and preserves the sibling (and every unrelated key) via config_edit's
+ * read-modify-write. */
+struct config_sidebar_edit
+{
+    const char *key; /* "visible" or "side" */
+    /* Which edit: true = bool (visible), false = string (side). */
+    bool is_bool;
+    bool bool_value;
+    const char *str_value;
+};
+static void config_edit_sidebar(cJSON *conf, void *ctx)
+{
+    struct config_sidebar_edit *e = ctx;
+    cJSON *sidebar = cJSON_GetObjectItem(conf, "sidebar");
+    if (!sidebar || !cJSON_IsObject(sidebar))
+    {
+        if (sidebar)
+            cJSON_DeleteItemFromObject(conf, "sidebar");
+        sidebar = cJSON_AddObjectToObject(conf, "sidebar");
+    }
+    cJSON_DeleteItemFromObject(sidebar, e->key);
+    if (e->is_bool)
+        cJSON_AddBoolToObject(sidebar, e->key, e->bool_value);
+    else
+        cJSON_AddStringToObject(sidebar, e->key, e->str_value);
+}
+
+bool edc_config_set_sidebar_visible(struct edc_config *cfg, bool visible)
+{
+    if (!cfg || !cfg->edc_home)
+        return false;
+    struct config_sidebar_edit e = {"visible", true, visible, NULL};
+    if (!config_edit(cfg->edc_home, config_edit_sidebar, &e))
+        return false;
+    cfg->sidebar_visible = visible;
+    cfg->sidebar_rev++;
+    return true;
+}
+
+bool edc_config_set_sidebar_side(struct edc_config *cfg, bool on_left)
+{
+    if (!cfg || !cfg->edc_home)
+        return false;
+    struct config_sidebar_edit e = {"side", false, false, on_left ? "left" : "right"};
+    if (!config_edit(cfg->edc_home, config_edit_sidebar, &e))
+        return false;
+    cfg->sidebar_on_left = on_left;
+    cfg->sidebar_rev++;
     return true;
 }
 

@@ -40,6 +40,8 @@
 #include <iterator>
 #include <string>
 #include <sys/stat.h>
+#include <thread>
+#include <chrono>
 #include <utility>
 
 /* MSVC: <windows.h> defines RGB(r,g,b), which collides with the ftxui::Color::RGB
@@ -478,6 +480,26 @@ std::pair<int, int> FindCell(const std::string &frame, const std::string &needle
         pos = end + 1;
     }
     return {-1, -1};
+}
+
+// The column of the FIRST row containing |needle|'s own text (not a glyph on that
+// row), i.e. where the text itself starts. Used to locate the sidebar by its
+// "Todos" header, which never appears in a chat bubble.
+int ColumnOfText(const std::string &frame, const std::string &needle)
+{
+    size_t pos = 0;
+    while (pos <= frame.size())
+    {
+        const size_t end = frame.find('\n', pos);
+        const std::string line = end == std::string::npos ? frame.substr(pos) : frame.substr(pos, end - pos);
+        const size_t col = line.find(needle);
+        if (col != std::string::npos)
+            return static_cast<int>(col);
+        if (end == std::string::npos)
+            break;
+        pos = end + 1;
+    }
+    return -1;
 }
 
 // 终端失焦再回来（DECSET 1004 的 focus-in = CSI I）：这条报告必须被窗口吃掉、
@@ -1277,6 +1299,74 @@ void TestSelectionDragArmsCopy(edc::TUIWindow &win)
     Check(edc::IsSelectionDrag(3, 5, 12, 9), "probe coordinates are not a selection drag");
 }
 
+// `/sidebar` hot-applies: the task label must jump from the right half to the left
+// half when side flips, vanish entirely when hidden, and come back when restored.
+// The layout write goes through the real config setters (via the facade's test
+// seam -- /sidebar's command layer is covered separately in test_commands_sidebar);
+// what this asserts is the rev -> SyncSidebar -> RebuildSplit hot-apply path.
+void TestSidebarToggleAndSide(edc::TUIWindow &win)
+{
+    std::cout << "/sidebar 开关与左右切换（即时生效）\n";
+    // A known label in the sidebar gives us an unambiguous column to track.
+    Feed(win, MakeMsg(HARNESS_MSG_TASK_SNAPSHOT, SnapJson(kShown, "SIDEBAR_LAYOUT_TASK").c_str(), kShown));
+
+    // Locate the sidebar by its own "Todos" header -- unlike a task label, that
+    // text never appears in a chat bubble (e.g. a command's "moved to the right"
+    // reply), so the column can't be fooled by the log.
+    const auto sidebar_col = [&win] { return ColumnOfText(FrameOf(win), "Todos"); };
+    // Default: sidebar on the right half.
+    Check(sidebar_col() > kW / 2, "default sidebar sits on the right");
+
+    win.App()->SetSidebarForTest(/*visible=*/true, /*on_left=*/true);
+    Check(sidebar_col() >= 0 && sidebar_col() < kW / 2, "left side moves it to the left half");
+
+    win.App()->SetSidebarForTest(/*visible=*/false, /*on_left=*/true);
+    Check(sidebar_col() < 0, "hidden removes the whole sidebar");
+
+    win.App()->SetSidebarForTest(/*visible=*/true, /*on_left=*/false);
+    Check(sidebar_col() > kW / 2, "restored to the right brings it back on the right");
+
+    /* The real command path (harness issue aside): send `/sidebar left` then
+     * `/sidebar right` through SendUserMessage with an empty session id, which the
+     * scheduler resolves to the active session, and wait for the rev to move. This
+     * is exactly what a user typing the command in the running TUI exercises. */
+    const int rev_before = win.App()->SidebarRev();
+    win.App()->SendUserMessage("", "/sidebar left", "", "");
+    for (int i = 0; i < 50 && win.App()->SidebarRev() == rev_before; i++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    Check(win.App()->SidebarOnLeft() && sidebar_col() < kW / 2,
+          "real `/sidebar left` command moves it to the left half");
+
+    // FOCUS: after any rebuild, typing must still land in the input box without a
+    // click. A rebuilt split has a fresh Horizontal container with selector=0; in
+    // Direction::Left that makes the sidebar (child 0) active and steals focus from
+    // the input, so this probe pins the fix (TakeFocus after rebuild).
+    auto input_line = [](const std::string &f) {
+        std::string line = LineOf(f, RowOf(f, "❯"));
+        const size_t at = line.find("❯");
+        if (at != std::string::npos) line = line.substr(at);
+        while (!line.empty() && line.back() == ' ') line.pop_back();
+        return line;
+    };
+    auto typing_reaches_input = [&](const char *what) {
+        const std::string before = input_line(FrameOf(win));
+        for (const char c : std::string("FOCUSPROBE"))
+            win.OnEvent(::ftxui::Event::Character(std::string(1, c)));
+        const std::string after = input_line(FrameOf(win));
+        Check(after.find("FOCUSPROBE") != std::string::npos, what);
+        for (int i = 0; i < 40; i++) win.OnEvent(::ftxui::Event::Backspace); // leave a clean draft
+    };
+    typing_reaches_input("typing after the left-side rebuild reaches the input (no click needed)");
+
+    const int rev_left = win.App()->SidebarRev();
+    win.App()->SendUserMessage("", "/sidebar right", "", "");
+    for (int i = 0; i < 50 && win.App()->SidebarRev() == rev_left; i++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    Check(!win.App()->SidebarOnLeft() && sidebar_col() > kW / 2,
+          "real `/sidebar right` command moves it back to the right half");
+    typing_reaches_input("typing after the right-side rebuild reaches the input (no click needed)");
+}
+
 int main()
 {
     // ftxui 的测试进程没有 tty：先声明颜色支持，断言前再看文本（见 test_theme.cpp）。
@@ -1324,6 +1414,7 @@ int main()
     TestUpdateSurface(win);
     TestUpdateBanner(win);
     TestSelectionDragArmsCopy(win);
+    TestSidebarToggleAndSide(win); // last: it leaves the sidebar on the right (updated)
 
     if (g_failures)
     {

@@ -260,12 +260,25 @@ class TUIWindow : public ::ftxui::ComponentBase, public control::IChannelHost, p
     ::ftxui::Component chat_router_;
     ::ftxui::Component container_;
 
-    // Drag-adjustable split: the task sidebar is on the right, resized by the
-    // separator.
+    // Drag-adjustable split hosting the task sidebar on either edge. Rebuilt
+    // whenever `/sidebar` changes visibility or side (ResizableSplit fixes its
+    // child order at construction, so a rebuild is the reliable way to flip).
+    // sidebar_/main_area_ are held so they outlive every split handed out.
     int sidebar_width_ = 36;
+    bool sidebar_visible_ = true;
+    bool sidebar_on_left_ = false;
+    int applied_sidebar_rev_ = -1;
     ::ftxui::Component split_;
+    ::ftxui::Component main_area_;
     // The sidebar column; held so it outlives the split it was handed to.
     std::shared_ptr<ui::SidebarView> sidebar_;
+    // Rebuild |split_| from the current visible/side state and re-attach it as
+    // this component's single child. Called once in the ctor and on every
+    // `/sidebar` change detected by SyncSidebar().
+    void RebuildSplit();
+    // Per-frame watcher: if config's sidebar revision moved, adopt the new
+    // visibility/side and rebuild. Mirrors SyncTheme's race-free polling.
+    void SyncSidebar();
 
     // Set between the bracketed-paste ESC[200~ and ESC[201~, where Return is
     // inserted as a newline instead of submitting.

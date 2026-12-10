@@ -158,6 +158,20 @@ class IAppFacade
     {
         return -1;
     }
+    // Task sidebar layout. Read per frame so `/sidebar` hot-applies. Defaults match
+    // config.json: visible on the right; rev default -1 so fakes never re-layout.
+    virtual bool SidebarVisible() const
+    {
+        return true;
+    }
+    virtual bool SidebarOnLeft() const
+    {
+        return false;
+    }
+    virtual int SidebarRev() const
+    {
+        return -1;
+    }
     // Whether a usable API key is stored (false when there is none / the app is not ready).
     virtual bool HasApiKey() const = 0;
     virtual bool SandboxEnabled() const = 0;
@@ -271,6 +285,16 @@ class IAppFacade
         (void)tag;
     }
 
+    /* Deterministic harness seam: apply a sidebar layout change through the real
+     * config setter (same write the `/sidebar` command makes), so a test can drive
+     * the rev -> SyncSidebar -> RebuildSplit hot-apply path without a scheduler
+     * session. Default no-op so FakeFacade implementations stay concrete. */
+    virtual void SetSidebarForTest(bool visible, bool on_left)
+    {
+        (void)visible;
+        (void)on_left;
+    }
+
     /* Whether this copy can replace itself: the installer put it there and the platform has
      * one. False means the dialog shows the manual command instead of a button that would
      * fail. */
@@ -309,6 +333,9 @@ class AppFacade : public IAppFacade
     bool ConfigTheme(std::string *out) const override;
     bool ConfigHome(std::string *out) const override;
     int ConfigThemeRev() const override;
+    bool SidebarVisible() const override;
+    bool SidebarOnLeft() const override;
+    int SidebarRev() const override;
     bool HasApiKey() const override;
     bool SandboxEnabled() const override;
     bool ShellSyntax() const override;
@@ -353,6 +380,7 @@ class AppFacade : public IAppFacade
     /* Deterministic harness seam: run the update-found trampoline with |tag|
      * right now, on this thread. No worker, no network, no timing. */
     void EmitUpdateFoundForTest(const std::string &tag) override;
+    void SetSidebarForTest(bool visible, bool on_left) override;
     bool UpdateCanSelfUpgrade() const override;
     bool UpdateStart(const std::string &tag, std::function<void(bool ok, std::string detail)> on_done) override;
     void UpdateCancel() override;
