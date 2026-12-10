@@ -188,8 +188,10 @@ The check, the banner and `/update` ship in this release, so what they do *not* 
 here rather than in an issue tracker.
 
 **Only the installer's own copies can update themselves.** `edc_upgrade_detect()` recognises
-exactly `$HOME/.local/bin` and `$HOME/bin` (after path normalisation), which is where
-`tools/install.sh` puts the binary by default. Anything else — a container image, an install
+exactly `$HOME/.local/bin` and `$HOME/bin` (after path normalisation); the call path uses
+`edc_upgrade_detect_resolved()`, which additionally follows symlinks, so a symlinked `$HOME` or
+`~/.local/bin` still counts. Those are where `tools/install.sh` puts the binary by default.
+Anything else — a container image, an install
 with `--dir` somewhere else, a binary copied by hand, a build tree — gets the manual command
 instead of a button. That narrowing is deliberate: matching more eagerly means running an
 installer against a directory nobody put the binary in.

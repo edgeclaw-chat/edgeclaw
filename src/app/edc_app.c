@@ -131,7 +131,7 @@ bool edc_app_update_can_self_upgrade(const struct edc_app *app)
         return false;
     sds exe = edc_platform_exe_path();
     sds home = edc_homedir();
-    const bool ok = exe && home && edc_upgrade_detect(exe, home) == EDC_UPGRADE_METHOD_INSTALLER;
+    const bool ok = exe && home && edc_upgrade_detect_resolved(exe, home) == EDC_UPGRADE_METHOD_INSTALLER;
     sdsfree(exe);
     sdsfree(home);
     return ok;

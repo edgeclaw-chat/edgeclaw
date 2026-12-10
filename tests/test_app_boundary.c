@@ -116,9 +116,10 @@ static void write_file_or_die(const char *path, const char *content)
 /* Build the temp HOME, the config, the catalog and the app. */
 /* ── self-bootstrapping: run the binary from where the installer would put it ──
  *
- * `edc_app_update_can_self_upgrade()` asks `edc_upgrade_detect(dirname(/proc/self/exe), $HOME)`,
- * which answers "the installer's copy" only when the executable sits in `$HOME/.local/bin` or
- * `$HOME/bin`. A bazel test binary sits in bazel-out, so the whole upgrade path reads as
+ * `edc_app_update_can_self_upgrade()` asks `edc_upgrade_detect_resolved()` (the filesystem-
+ * backed wrapper over `edc_upgrade_detect()`), which answers "the installer's copy" only when
+ * the executable sits in `$HOME/.local/bin` or `$HOME/bin` (symlinks resolved). A bazel test
+ * binary sits in bazel-out, so the whole upgrade path reads as
  * "cannot upgrade itself" and the SUCCESS half of the feature -- update_start, the completion
  * callback, the banner -- could not be exercised at all.
  *

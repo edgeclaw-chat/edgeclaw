@@ -42,6 +42,16 @@ sds edc_platform_exe_path(void);
  * environment for the same reason. */
 edc_upgrade_method edc_upgrade_detect(const char *exe_path, const char *home);
 
+/* Filesystem-backed counterpart of edc_upgrade_detect(), for callers holding paths exactly as
+ * the OS reported them. Not pure: it resolves through realpath() the three directories that
+ * take part in the comparison -- the executable's directory, $HOME/.local/bin and $HOME/bin --
+ * so a symlinked $HOME or a symlinked ~/.local/bin names the same directory as its target. The
+ * comparison rule itself is shared with the pure detector, so it is stated in one place. On
+ * realpath failure (a path that does not exist, or a permission error) the offending directory
+ * falls back to its lexical normal form, so the answer is never worse than the pure function's.
+ * This is the side of the module that touches the disk; edc_upgrade_detect() stays table-testable. */
+edc_upgrade_method edc_upgrade_detect_resolved(const char *exe_path, const char *home);
+
 /* The command that performs the upgrade, as an argv vector.
  *
  * |script_path| is a local copy of the installer for |tag| (see §8.1 of the design: the
