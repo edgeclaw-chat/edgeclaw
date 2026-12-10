@@ -234,6 +234,13 @@ v1 的设计是程序自己完成全部动作：下载归档、解 gzip、解 ta
 | macOS | `_NSGetExecutablePath()` + `realpath` |
 | Windows | `GetModuleFileNameW(NULL, ...)` |
 
+上表中的路径（尤其 Linux 的 `/proc/self/exe`）已经是解析过符号链接的真实路径，而 `$HOME`
+保留用户设置的拼写（可能是符号链接），且其下的 `.local/bin` 本身也可能是符号链接。若只做
+字符串比较，这些情况会误判为 `unknown`、静默禁用自升级。因此实际调用走
+`edc_upgrade_detect_resolved()`：在共享的比较规则之前，用 `realpath()` 解析 exe 所在目录、
+`$HOME/.local/bin` 和 `$HOME/bin` 三者再比较；解析失败（路径不存在等）退回词法规范化，结果
+不比纯函数差。比较规则本身仍只在纯函数 `edc_upgrade_detect()` 里表述一次，可被表驱动测试钉死。
+
 ## 8. 委托升级
 
 ### 8.1 执行什么

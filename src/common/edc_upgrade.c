@@ -124,6 +124,19 @@ static bool dir_is(const char *dir, sds candidate)
     return dn == n && strncmp(dir, candidate, n) == 0;
 }
 
+/* The comparison itself, shared by the pure detector and its filesystem-backed wrapper, so
+ * there is exactly ONE statement of the rule. All three arguments are already in one spelling
+ * (lexical normal form for detect(), resolved form for detect_resolved()); this function never
+ * touches the disk. */
+static edc_upgrade_method method_from_dirs(sds dir, sds local_bin, sds home_bin)
+{
+    if (!dir)
+        return EDC_UPGRADE_METHOD_UNKNOWN;
+    if (dir_is(dir, local_bin) || dir_is(dir, home_bin))
+        return EDC_UPGRADE_METHOD_INSTALLER;
+    return EDC_UPGRADE_METHOD_UNKNOWN;
+}
+
 edc_upgrade_method edc_upgrade_detect(const char *exe_path, const char *home)
 {
     if (!exe_path || !exe_path[0] || !home || !home[0])
@@ -150,13 +163,65 @@ edc_upgrade_method edc_upgrade_detect(const char *exe_path, const char *home)
     sdsfree(local_bin_joined);
     sdsfree(home_bin_joined);
 
-    edc_upgrade_method m = EDC_UPGRADE_METHOD_UNKNOWN;
-    if (dir_is(dir, local_bin) || dir_is(dir, home_bin))
-        m = EDC_UPGRADE_METHOD_INSTALLER;
+    const edc_upgrade_method m = method_from_dirs(dir, local_bin, home_bin);
 
     sdsfree(local_bin);
     sdsfree(home_bin);
     sdsfree(dir);
+    return m;
+}
+
+/* Resolve |path| to the filesystem's own spelling, following symlinks and dropping "..".
+ *
+ * Both sides of the comparison must be spelled the same way. The OS gives an already-resolved
+ * executable path (/proc/self/exe, realpath on macOS), but $HOME can keep a symlinked spelling
+ * -- and, more subtly, the .local/bin under it can itself be a symlink that the pure detector
+ * never sees because it appends that component from a string. So this wrapper resolves the
+ * three directories that actually take part in the comparison: the exe's directory and the two
+ * candidate install directories.
+ *
+ * realpath() needs the path to exist, so an unresolvable directory falls back to its lexical
+ * normal form. That keeps the answer no worse than edc_upgrade_detect()'s and lets this
+ * function be called with paths that were never installed (the "cannot upgrade" cases).
+ * Caller frees. */
+static sds resolve_existing(const char *path)
+{
+    if (!path || !path[0])
+        return NULL;
+
+    char *resolved = realpath(path, NULL);
+    if (resolved)
+    {
+        sds out = sdsnew(resolved);
+        free(resolved);
+        return out;
+    }
+    return edc_path_norm(path);
+}
+
+edc_upgrade_method edc_upgrade_detect_resolved(const char *exe_path, const char *home)
+{
+    if (!exe_path || !exe_path[0] || !home || !home[0])
+        return EDC_UPGRADE_METHOD_UNKNOWN;
+
+    sds raw_dir = edc_path_dirname(exe_path);
+    if (!raw_dir)
+        return EDC_UPGRADE_METHOD_UNKNOWN;
+    sds dir = resolve_existing(raw_dir);
+    sdsfree(raw_dir);
+
+    sds local_bin_joined = edc_path_join(home, ".local/bin", NULL);
+    sds home_bin_joined = edc_path_join(home, "bin", NULL);
+    sds local_bin = resolve_existing(local_bin_joined);
+    sds home_bin = resolve_existing(home_bin_joined);
+    sdsfree(local_bin_joined);
+    sdsfree(home_bin_joined);
+
+    const edc_upgrade_method m = method_from_dirs(dir, local_bin, home_bin);
+
+    sdsfree(dir);
+    sdsfree(local_bin);
+    sdsfree(home_bin);
     return m;
 }
 

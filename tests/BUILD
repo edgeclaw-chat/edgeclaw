@@ -206,7 +206,10 @@ cc_test(
 
 cc_test(
     name = "test_upgrade",
-    srcs = ["test_upgrade.c"],
+    srcs = [
+        "test_fs_util.h",
+        "test_upgrade.c",
+    ],
     deps = [
         "//src/common:common",
     ],

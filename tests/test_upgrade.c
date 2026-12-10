@@ -12,10 +12,15 @@
 
 #include "edc_upgrade.h"
 #include "sds.h"
+#include "test_fs_util.h"
 
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <unistd.h> /* symlink */
+#endif
 
 static int g_passed = 0;
 static int g_failed = 0;
@@ -252,6 +257,86 @@ int main(void)
     CHECK(edc_upgrade_unavailable_reason(EDC_UPGRADE_METHOD_UNKNOWN) != NULL, "unknown has a reason");
     CHECK(edc_upgrade_unavailable_reason(EDC_UPGRADE_METHOD_INSTALLER) != NULL, "installer has a reason");
     CHECK(edc_upgrade_unavailable_reason((edc_upgrade_method)999) != NULL, "an out-of-range method has a reason");
+
+    /* ── symlinked install locations ────────────────────────────────────────
+     * The OS hands us the executable's REAL path (/proc/self/exe is already resolved), but
+     * $HOME keeps whatever spelling the user set -- often a symlink. When ~/.local/bin itself
+     * is a symlink to somewhere else, the pure comparison sees two different strings and says
+     * UNKNOWN, silently disabling self-upgrade. The resolved wrapper has to follow the link
+     * on BOTH sides so they name the same directory again. */
+#ifndef _WIN32
+    {
+        char tmpl[1024];
+        char *root = mkdtemp(test_tmp_template(tmpl, sizeof(tmpl), "edc-upgrade-symlink"));
+        CHECK(root != NULL, "a scratch directory was created for the symlink fixture");
+        if (root)
+        {
+            /* Layout, built in dependency order:
+             *   <root>/real/bin/edgeclaw          the real binary
+             *   <root>/home/.local                a real directory
+             *   <root>/home/.local/bin -> ../../real/bin   (symlink)
+             *   <root>/home-link -> home          (symlinked $HOME)
+             * The exe path is the OS-resolved REAL path; HOME keeps the symlinked spelling.
+             * Both sides must resolve to <root>/real/bin for self-upgrade to be recognised. */
+            char home[1200], home_local[1200], real_bin[1200], real_exe[1200], link_bin[1200], link_exe[1200];
+            snprintf(home, sizeof(home), "%s/home", root);
+            snprintf(home_local, sizeof(home_local), "%s/home/.local", root);
+            snprintf(real_bin, sizeof(real_bin), "%s/real/bin", root);
+            snprintf(real_exe, sizeof(real_exe), "%s/real/bin/edgeclaw", root);
+            snprintf(link_bin, sizeof(link_bin), "%s/home/.local/bin", root);
+            snprintf(link_exe, sizeof(link_exe), "%s/home/.local/bin/edgeclaw", root);
+
+            test_mkdir_p(real_bin);
+            test_mkdir_p(home_local);
+            {
+                FILE *f = fopen(real_exe, "wb");
+                CHECK(f != NULL, "the fixture binary exists at its real path");
+                if (f)
+                {
+                    fputs("not really a binary", f);
+                    fclose(f);
+                }
+            }
+            CHECK(symlink("../../real/bin", link_bin) == 0, "symlink ~/.local/bin -> ../../real/bin was created");
+            {
+                /* Anti-hole assertions -- prove the fixture really reproduces the bug: the
+                 * PURE detector mismatches a real exe path against the symlinked HOME spelling.
+                 * If either ever becomes INSTALLER, this test is not exercising the fix. */
+                CHECK(edc_upgrade_detect(real_exe, home) == EDC_UPGRADE_METHOD_UNKNOWN,
+                      "the pure detector misses a symlinked ~/.local/bin (fixture is live)");
+                /* When BOTH sides keep the same spelling the pure detector already matches --
+                 * the mismatch only appears once the exe is the OS-resolved real path. */
+                CHECK(edc_upgrade_detect(link_exe, home) == EDC_UPGRADE_METHOD_INSTALLER,
+                      "the pure detector matches two identically-spelled paths");
+
+                /* The resolved wrapper must follow the link on the HOME side and recognise it. */
+                CHECK(edc_upgrade_detect_resolved(real_exe, home) == EDC_UPGRADE_METHOD_INSTALLER,
+                      "the resolved detector recognises a symlinked ~/.local/bin");
+                CHECK(edc_upgrade_detect_resolved(link_exe, home) == EDC_UPGRADE_METHOD_INSTALLER,
+                      "the resolved detector recognises an exe reached through a symlink");
+
+                /* A symlink on $HOME itself must behave the same way. */
+                char home_link[1200];
+                snprintf(home_link, sizeof(home_link), "%s/home-link", root);
+                if (symlink("home", home_link) == 0)
+                    CHECK(edc_upgrade_detect_resolved(real_exe, home_link) == EDC_UPGRADE_METHOD_INSTALLER,
+                          "the resolved detector recognises a symlinked $HOME");
+                else
+                    CHECK(false, "symlink $HOME -> home was created");
+
+                /* Realpath failure must degrade gracefully to the pure answer, not crash. */
+                CHECK(edc_upgrade_detect_resolved("/no/such/path/edgeclaw", "/no/such/home") ==
+                          EDC_UPGRADE_METHOD_UNKNOWN,
+                      "an unresolvable path degrades to UNKNOWN");
+            }
+            test_rm_rf(root);
+        }
+    }
+#else
+    /* Creating symlinks on Windows needs a privilege or Developer Mode; skip there rather than
+     * fail. The pure table above still pins the detection rules on every platform. */
+    printf("  (skip: symlink fixture needs privilege on Windows)\n");
+#endif
 
     printf("\n=== %d passed, %d failed ===\n", g_passed, g_failed);
     return g_failed > 0 ? 1 : 0;
