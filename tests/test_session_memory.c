@@ -407,7 +407,7 @@ static void test_notice(void)
 
         /* retired 也走字段名 */
         const char *rids[] = {uid};
-        edc_session_memory_supersede(mu, rids, 1);
+        edc_session_memory_supersede(mu, rids, 1, NULL, NULL);
         sds un3 = edc_session_memory_notice(mu, 0, 20, &mi);
         CHECK(un3 && strstr(un3, "superseded") != NULL, "supersede 事件照常");
         sdsfree(un3);
@@ -463,7 +463,7 @@ static void test_catalogue(void)
 
     /* 已删条目不出现在目录里：目录走 entries[]，不是 events[]（后者留墓碑） */
     const char *del_ids[] = {b};
-    edc_session_memory_delete(m, del_ids, 1);
+    edc_session_memory_delete(m, del_ids, 1, NULL, NULL);
     sds cat2 = edc_session_memory_catalogue(m, 2000);
     CHECK(cat2 && strstr(cat2, "共 2 条") != NULL, "删后总数 2");
     CHECK(cat2 && strstr(cat2, "[m2]") == NULL, "**已删条目不许出现在目录**（墓碑污染的根因）");
@@ -645,14 +645,14 @@ static void test_delete_and_trim(void)
     CHECK_STREQ(id2, "m2", "id2 = m2");
 
     const char *one[] = {"m1"};
-    CHECK(edc_session_memory_delete(m, one, 1), "删除 m1");
+    CHECK(edc_session_memory_delete(m, one, 1, NULL, NULL), "删除 m1");
     CHECK(m->entry_count == 1, "条目表真的少了一条");
     CHECK(edc_session_memory_entry(m, "m1") == NULL, "按 id 查不到了");
     CHECK(edc_session_memory_get_detail(m, "m1") == NULL, "明细也读不到了");
     CHECK(m->events[m->event_count - 1].kind == EDC_MEMO_DELETED, "留了一条 DELETED 事件（变化流要告诉别人）");
-    CHECK(!edc_session_memory_delete(m, one, 1), "再删一次 = 未知 id（不是幂等）");
+    CHECK(!edc_session_memory_delete(m, one, 1, NULL, NULL), "再删一次 = 未知 id（不是幂等）");
     const char *mixed[] = {"m2", "m404"};
-    CHECK(!edc_session_memory_delete(m, mixed, 2), "原子: 含未知 id 就整批拒绝");
+    CHECK(!edc_session_memory_delete(m, mixed, 2, NULL, NULL), "原子: 含未知 id 就整批拒绝");
     CHECK(edc_session_memory_entry(m, "m2") != NULL, "m2 没被牵连");
 
     size_t total = 0;

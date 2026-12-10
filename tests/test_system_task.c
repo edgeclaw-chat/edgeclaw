@@ -716,6 +716,52 @@ static void test_session_memory_join_cascades_failure(void)
     edc_config_free(cfg);
 }
 
+/* Barrier removed (2026-12-10): a running compact no longer holds new/resumed tasks. Verified
+ * empirically in review B (m481): with both barrier edges gone, the new task has no dependency
+ * and runs freely — the architecture supported concurrency all along, no runner/LLM change
+ * needed. Writes stay safe via expected_rev (delete/supersede included) and the compact's view
+ * stays fresh via the notice tail. This test locks in that a new task is NOT held. */
+static void test_compact_does_not_hold_new_task(void)
+{
+    TEST("compact 在跑时新建普通 task 不被 barrier 挂住 (可与 compact 并行)");
+
+    struct edc_config *cfg = make_config();
+    struct edc_session *session = edc_session_new(cfg, edc_test_session_id("sess-conc"), "Conc");
+    struct edc_scheduler *sched = edc_scheduler_new(cfg);
+    install_resolver(sched, session);
+
+    /* A foreground group so the new task has somewhere to land. */
+    struct edc_task *lead = edc_task_new(edc_test_id("1"), edc_test_session_id("sess-conc"), edc_test_id("1"),
+                                         "lead", edc_channel_adapter);
+    struct edc_task_group *ug = edc_task_group_new(lead);
+    edc_session_add_group(session, ug);
+    give_input_and_complete(lead, "hi");
+
+    /* Start a REAL compact task: it stays unfinished (no input advanced), so it is "running". */
+    struct edc_task *compact = edc_session_memory_start_compact(sched, session);
+    CHECK(compact != NULL && compact->memo_kind == EDC_MEMO_KIND_COMPACT, "真 compact task 起来了");
+    CHECK(!edc_task_is_finished(compact), "compact 仍在跑 (没被 settle)");
+
+    /* A brand-new foreground task, adopted through the real creation path that calls
+     * sched_attach_maintenance_barrier() -> hold_task(). */
+    struct edc_task *fresh = edc_task_new(edc_test_id("2"), edc_test_session_id("sess-conc"), edc_test_id("2"),
+                                          "fresh work", edc_channel_adapter);
+    struct edc_task_spec spec;
+    memset(&spec, 0, sizeof(spec));
+    spec.place = EDC_TASK_PLACE_FOREGROUND;
+    spec.sink = EDC_SINK_CHANNEL;
+    CHECK(edc_scheduler_task_adopt(sched, session, fresh, &spec), "新 task 走 adopt 落组");
+
+    /* Barrier removed: the new task must be free to run alongside the compact. */
+    CHECK(!edc_task_has_unresolved_deps(fresh),
+          "compact 在跑时新 task 无未决依赖，可与它并行");
+    CHECK(!edc_task_awaits_deps(fresh), "新 task 没被挂到 AWAIT_DEPS");
+
+    edc_session_free(session);
+    edc_scheduler_free(sched);
+    edc_config_free(cfg);
+}
+
 int main(void)
 {
     edc_test_workspace(); /* open the disposable store before anything writes */
@@ -728,6 +774,7 @@ int main(void)
     test_persistent_not_reaped();
     test_system_task_is_visible();
     test_fold_tool_call_is_failure();
+    test_compact_does_not_hold_new_task();
 
     log_info("=== %d passed, %d failed ===", test_passed, test_failed);
     printf("%d passed, %d failed\n", test_passed, test_failed);
