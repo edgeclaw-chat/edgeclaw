@@ -287,19 +287,19 @@ int main(void)
     CHECK(strstr(edc_session_memory_compact_prompt(), "SMALLER") != NULL, "它要的是变小");
 
     {
-        /* 屏障：还在跑的任务都依赖这个压缩任务，且是 BARRIER（源无论怎么结束都放行） */
-        bool barrier = false;
+        /* Barrier removed: a running compact no longer holds other tasks. The runner must have
+         * NO dependency edge on the compact — it can run concurrently. */
+        bool held_by_compact = false;
         struct edc_task_dep *dep = NULL;
         LL_FOREACH(runner->deps, dep)
         {
-            if (dep->source == ct && dep->type == TASK_DEP_BARRIER && !dep->cancelled)
-                barrier = true;
+            if (dep->source == ct && !dep->cancelled && !dep->completed)
+                held_by_compact = true;
         }
-        CHECK(barrier, "还在跑的 task 依赖了压缩任务（TASK_DEP_BARRIER）");
+        CHECK(!held_by_compact, "barrier 已移除：在跑的 task 不依赖压缩任务，可与它并行");
 
-        /* 压缩任务结束 ⇒ 屏障作废、被攥着的任务放行（走 host 的统一结算路径） */
-        /* 真的把它结算掉：READY 不能直接 COMPLETED（迁移矩阵），先过一步 AWAIT_EXEC，
-         * 然后走 host 的统一结算（那里才会 notify_dependents）。 */
+        /* Settle the compact so it stops occupying the one-system-task slot (the same room the
+         * later tests need). READY can't jump straight to COMPLETED — go via AWAIT_EXEC. */
         CHECK(edc_task_await_exec(ct), "压缩任务被驱动");
         CHECK(edc_task_mark_completed(ct), "压缩任务完成");
         struct edc_advance_result res;
@@ -308,16 +308,10 @@ int main(void)
         res.changed = true;
         res.settled = true;
         edc_scheduler_apply_advance(sched, ct, NULL, &res);
-        /* 源正常完成 ⇒ 边标记 completed；源取消/失败 ⇒ 边被作废(cancelled)。
-         * 两种都不再攥着目标（BARRIER 的"怎么结束都放行"由 test_edc_task.c 的
-         * 失败放行用例钉住）。 */
-        bool holds = false;
-        LL_FOREACH(runner->deps, dep)
-        {
-            if (dep->source == ct && !dep->cancelled && !dep->completed)
-                holds = true;
-        }
-        CHECK(!holds, "压缩任务一结束就不再攥着它（边已 completed/cancelled，任务接着跑）");
+
+        /* Retire the runner too: it was only here to prove the barrier is gone. Leaving a ready
+         * task around would make the later per-command g_llm_calls assertions see its requests. */
+        edc_task_mark_cancelled(runner);
     }
 
     /* 防抖：这次压缩是在 201 条时起的（compact_at_entries），所以同一个尺寸不会再起一个。 */

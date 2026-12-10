@@ -896,6 +896,47 @@ static void test_curate_request_is_self_contained(void)
     harness_down(&h);
 }
 
+static void test_compact_request_gets_notice(void)
+{
+    TEST("compact 请求: 唯一拿到 session-memory notice 的后台 task; curation/fold 仍不拿");
+
+    struct harness h;
+    harness_up(&h);
+    make_group(&h, NULL, edc_test_session_id("sess-compact"));
+
+    /* Two entries written "after" the compact snapshot. */
+    sds id1 = memo_add(h.sess, "条目甲", "甲摘要", NULL);
+    sds id2 = memo_add(h.sess, "条目乙", "乙摘要", NULL);
+
+    struct edc_task *compact = edc_scheduler_spawn_system_task_as(h.sched, h.sess, "compact session memory",
+                                                                 EDC_SINK_SESSION_MEMORY);
+    CHECK(compact != NULL, "起一个 compact 任务");
+    compact->memo_kind = EDC_MEMO_KIND_COMPACT;
+    /* start_compact() seeds these; mirror it here: baseline done, watermark at snapshot time (0),
+     * so the two entries above arrive as the change feed. */
+    compact->memo_baseline_done = true;
+    compact->memo_seen_seq = 0;
+    edc_scheduler_attach_input(h.sched, compact, "COMPACT-INDEX");
+
+    g_req_msgs = 0;
+    edc_llm_request_send(h.sched, compact, NULL, NULL, h.llm_actor, NULL);
+    pump(&h);
+
+    CHECK(g_req_msgs == 1, "请求发出去了");
+    if (g_req)
+    {
+        const char *note = notice_part(g_req, NULL);
+        CHECK(note != NULL, "compact 拿到了 notice (其它 memory sink 拿不到)");
+        CHECK(note && strstr(note, "## Session Memory Updates") != NULL, "队尾是变化通知");
+        edc_llm_actor_req_free(g_req);
+        g_req = NULL;
+    }
+
+    sdsfree(id1);
+    sdsfree(id2);
+    harness_down(&h);
+}
+
 static void test_summary_request_is_capped(void)
 {
     TEST("max_tokens: 折叠的摘要请求带上限, 普通回复一个字段都不多发");
@@ -1239,6 +1280,7 @@ int main(void)
     test_unresolvable_reference_is_literal_and_logged();
     test_one_bad_reference_disables_the_good_ones();
     test_curate_request_is_self_contained();
+    test_compact_request_gets_notice();
     test_summary_request_is_capped();
     test_extract_summary_request_has_no_tools();
     test_fold_request_is_self_contained();

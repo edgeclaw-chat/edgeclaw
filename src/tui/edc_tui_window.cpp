@@ -305,7 +305,8 @@ TUIWindow::TUIWindow(int sandbox_override, int memo_extract_override, int mcp_ov
     // shown where it matters -- see the input line).
     status_bar_ = std::make_shared<ui::StatusBarView>(
         session_model_, terminal_, [this] { return app_ && app_->SandboxEnabled(); },
-        [this] { return sidebar_width_; }, [this] { return app_ ? app_->ContextWindow() : 0; });
+        [this] { return sidebar_visible_ ? sidebar_width_ : 0; },
+        [this] { return app_ ? app_->ContextWindow() : 0; });
 
     const auto &pal = style::palette();
     // The prompt glyph is a step darker than the input box's frame (style::input_prompt_color):
@@ -350,7 +351,7 @@ TUIWindow::TUIWindow(int sandbox_override, int memo_extract_override, int mcp_ov
      * window_bg, the same one the split gutter and the frame use) rather than whatever
      * the terminal happens to be themed with, which is what makes the edge measurable.
      * The pane's outer edge is still the gutter's hairline (style::split_gutter). */
-    auto main_area = ::ftxui::Renderer(container_, [this] {
+    main_area_ = ::ftxui::Renderer(container_, [this] {
         return RenderMain();
     });
     // The sidebar column is a real component (ui::SidebarView, built in
@@ -359,15 +360,11 @@ TUIWindow::TUIWindow(int sandbox_override, int memo_extract_override, int mcp_ov
     // that anchoring keeps the active task's row on screen when the todo list has
     // a lot to say.
     sidebar_ = std::make_shared<ui::SidebarView>(task_widget_, todo_widget_);
-    auto right_pane = sidebar_->pane();
-    split_ = ::ftxui::ResizableSplit({
-        right_pane,                         // main (right pane)
-        main_area,                          // back (left pane)
-        ::ftxui::Direction::Right,          // direction
-        &sidebar_width_,                    // main_size
-        style::split_gutter,                // gutter + hairline, and the drag grab area
-    });
-    Add(split_);
+    /* Build the first split with the defaults (visible, right). The real config
+     * is adopted by SyncSidebar() on the first OnRender, once the app/facade
+     * exists and can answer for sidebar_rev. That path also handles every later
+     * `/sidebar` change, so there is exactly one place that rebuilds the split. */
+    RebuildSplit();
 
     // The dispatcher is the AppFacade sink; it updates the models and calls back
     // into this window (IChannelHost) for the view actions. Created before the
@@ -1205,6 +1202,69 @@ void TUIWindow::OpenUpdate()
         screen_->RequestAnimationFrame();
 }
 
+void TUIWindow::RebuildSplit()
+{
+    /* split_ is this window's single child. Detach it before replacing so the
+     * old split (and its internal Container::Horizontal) is released and the
+     * new one is the only child. main_area_/sidebar_ are held as members, so
+     * detaching never destroys the widgets the split borrows. */
+    DetachAllChildren();
+
+    if (!sidebar_visible_)
+    {
+        // No split, no gutter: the chat pane owns the whole surface. main_area_
+        // is a Renderer(child=container_), so events still reach the editor.
+        split_ = main_area_;
+    }
+    else if (sidebar_on_left_)
+    {
+        split_ = ::ftxui::ResizableSplit({
+            sidebar_->pane(),                   // main (left pane)
+            main_area_,                         // back (right pane)
+            ::ftxui::Direction::Left,           // direction
+            &sidebar_width_,                    // main_size
+            style::split_gutter,                // gutter + hairline, drag grab area
+        });
+    }
+    else
+    {
+        split_ = ::ftxui::ResizableSplit({
+            sidebar_->pane(),                   // main (right pane)
+            main_area_,                         // back (left pane)
+            ::ftxui::Direction::Right,          // direction
+            &sidebar_width_,                    // main_size
+            style::split_gutter,                // gutter + hairline, drag grab area
+        });
+    }
+    Add(split_);
+}
+
+void TUIWindow::SyncSidebar()
+{
+    if (!app_ || !app_->Ready())
+        return;
+    const int rev = app_->SidebarRev();
+    if (rev == applied_sidebar_rev_)
+        return; // no `/sidebar` change since the last frame
+    const bool visible = app_->SidebarVisible();
+    const bool on_left = app_->SidebarOnLeft();
+    applied_sidebar_rev_ = rev;
+    if (visible == sidebar_visible_ && on_left == sidebar_on_left_)
+        return; // revision moved (e.g. a same-value write) but layout is unchanged
+    sidebar_visible_ = visible;
+    sidebar_on_left_ = on_left;
+    RebuildSplit();
+    /* A rebuilt split brings a brand-new horizontal Container with selector=0.
+     * In Direction::Left the sidebar is that container's child 0, so the freshly
+     * built tree leaves the sidebar active and the input box (child 1) unfocused --
+     * typing then goes nowhere until the user clicks the input. Put focus back on
+     * the editor explicitly after every rebuild. TakeFocus walks the whole parent
+     * chain, so it also sets the new split's internal selector correctly. */
+    input_->TakeFocus();
+    if (screen_)
+        screen_->RequestAnimationFrame();
+}
+
 void TUIWindow::SyncTheme()
 {
     if (!app_ || !app_->Ready())
@@ -1248,6 +1308,7 @@ void TUIWindow::SyncTheme()
 ::ftxui::Element TUIWindow::OnRender()
 {
     SyncTheme();
+    SyncSidebar();
 
     // The drag that just ended copies on this frame, not on the release itself:
     // FTXUI rebuilds its selection *while* a frame is drawn, so the text under

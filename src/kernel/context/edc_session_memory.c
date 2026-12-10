@@ -687,6 +687,15 @@ static const char kCompactSystemPrompt[] =
     "Call memory_get on an entry BEFORE you rewrite or delete it -- never guess or invent what "
     "an entry says. Others rewrote entries too, so read before you touch.\n"
     "\n"
+    "Pass the rev you read as expected_rev (memory_update) or in expected_revs (memory_delete / "
+    "memory_supersede): if another task changed an entry since you read it, the write is refused "
+    "atomically. Re-read and redo rather than forcing a stale delete.\n"
+    "\n"
+    "Other tasks keep writing while you work. A `## Session Memory Updates` notice at the end of "
+    "a round lists entries added or changed since you started — memory_get them and REVISE any "
+    "merge or dedup decision that the new information invalidates (e.g. a new entry that overlaps "
+    "one you were about to keep).\n"
+    "\n"
     "The whole index is in this turn. Judge globally with it: entries whose\n"
     "subjects overlap belong together even when they sit far apart in the list.\n"
     "\n"
@@ -830,25 +839,13 @@ static sds build_compact_prompt(struct edc_session *session)
 
 int edc_session_memory_hold_task(struct edc_task *task)
 {
-    if (!task || !task->group || !task->group->session)
-        return 0;
-    if (edc_task_is_memory_sink(task))
-        return 0;
-
-    struct edc_task_group *sys = edc_session_find_system_group(task->group->session);
-    if (!sys)
-        return 0;
-
-    int added = 0;
-    struct edc_task *t;
-    LL_FOREACH2(sys->members, t, group_next)
-    {
-        if (t == task || edc_task_is_finished(t) || t->memo_kind != EDC_MEMO_KIND_COMPACT)
-            continue;
-        if (edc_task_add_dependency(task, t, TASK_DEP_BARRIER))
-            added++;
-    }
-    return added;
+    /* A running compact no longer holds new/resumed tasks. Concurrency with a compaction is safe:
+     * writes are guarded by expected_rev (delete/supersede included) and a compact sees entries
+     * written after its snapshot via the notice tail, so there is nothing for a barrier to
+     * protect. The function stays (called by sched_attach_maintenance_barrier alongside the fold
+     * hold) but is a no-op; the group-fold hold is unaffected. */
+    (void)task;
+    return 0;
 }
 
 bool edc_session_memory_compact_due(struct edc_session *session)
@@ -880,20 +877,15 @@ struct edc_task *edc_session_memory_start_compact(struct edc_scheduler *sched, s
         return NULL;
     }
     task->memo_kind = EDC_MEMO_KIND_COMPACT;
+    /* The compact prompt already carries the whole-table index. Seed the notice baseline so the
+     * task does NOT get a catalogue re-injection (duplicate + huge); it should only learn about
+     * entries written AFTER this snapshot, via the notice tail on later tool rounds. */
+    task->memo_baseline_done = true;
+    task->memo_seen_seq = m->next_seq;
 
-    {
-        struct edc_task_group *g = NULL;
-        DL_FOREACH(session->groups, g)
-        {
-            struct edc_task *m = NULL;
-            LL_FOREACH2(g->members, m, group_next)
-            {
-                if (m == task || edc_task_is_completed(m) || edc_task_is_cancelled(m) || edc_task_has_failed(m))
-                    continue;
-                edc_task_add_dependency(m, task, TASK_DEP_BARRIER);
-            }
-        }
-    }
+    /* No barrier: existing tasks are no longer hung on this compact. A compaction runs
+     * concurrently with foreground work; expected_rev + the notice tail keep writes safe and the
+     * compact's view fresh (see edc_session_memory_hold_task). */
     if (!edc_scheduler_attach_input(sched, task, prompt))
     {
         log_error("L2 memo: could not attach the compaction prompt — nothing started");
@@ -1853,15 +1845,41 @@ enum edc_memo_write_result edc_session_memory_update(struct edc_session_memory *
     return EDC_MEMO_WRITE_OK;
 }
 
-bool edc_session_memory_supersede(struct edc_session_memory *m, const char *const *ids, size_t n)
+/* Validate a whole retire/delete batch BEFORE mutating anything: every id must resolve, and
+ * when expected_revs is given every entry must still be at the rev the caller read. This is the
+ * same optimistic-concurrency guard edc_session_memory_update() applies to writes; without it a
+ * delete/supersede decided from a stale view could swallow facts another task just wrote. */
+static bool memo_mutate_batch_validate(struct edc_session_memory *m, const char *const *ids, size_t n,
+                                       const uint64_t *expected_revs, const char **out_conflict)
 {
+    if (out_conflict)
+        *out_conflict = NULL;
     if (!m || !ids || n == 0)
         return false;
     for (size_t i = 0; i < n; i++)
     {
-        if (!ids[i] || !edc_session_memory_entry(m, ids[i]))
+        struct edc_memo_entry *e = ids[i] ? edc_session_memory_entry(m, ids[i]) : NULL;
+        if (!e)
+        {
+            if (out_conflict)
+                *out_conflict = ids[i] ? ids[i] : "(not a string)";
             return false;
+        }
+        if (expected_revs && expected_revs[i] != e->updated_seq)
+        {
+            if (out_conflict)
+                *out_conflict = ids[i];
+            return false;
+        }
     }
+    return true;
+}
+
+bool edc_session_memory_supersede(struct edc_session_memory *m, const char *const *ids, size_t n,
+                                  const uint64_t *expected_revs, const char **out_conflict)
+{
+    if (!memo_mutate_batch_validate(m, ids, n, expected_revs, out_conflict))
+        return false;
     for (size_t i = 0; i < n; i++)
     {
         struct edc_memo_entry *e = edc_session_memory_entry(m, ids[i]);
@@ -1878,15 +1896,11 @@ bool edc_session_memory_supersede(struct edc_session_memory *m, const char *cons
     return true;
 }
 
-bool edc_session_memory_delete(struct edc_session_memory *m, const char *const *ids, size_t n)
+bool edc_session_memory_delete(struct edc_session_memory *m, const char *const *ids, size_t n,
+                               const uint64_t *expected_revs, const char **out_conflict)
 {
-    if (!m || !ids || n == 0)
+    if (!memo_mutate_batch_validate(m, ids, n, expected_revs, out_conflict))
         return false;
-    for (size_t i = 0; i < n; i++)
-    {
-        if (!ids[i] || !edc_session_memory_entry(m, ids[i]))
-            return false;
-    }
     for (size_t i = 0; i < n; i++)
     {
         struct edc_memo_entry *e = edc_session_memory_entry(m, ids[i]);

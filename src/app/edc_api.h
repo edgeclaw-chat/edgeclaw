@@ -58,6 +58,14 @@ extern int edc_app_config_theme_rev(const struct edc_app *app);
 extern bool edc_app_sandbox_enabled(const struct edc_app *app);
 /* ON by default; read per frame so the input line can show how the line will be read. */
 extern bool edc_app_shell_syntax(const struct edc_app *app);
+/* Task sidebar layout. The TUI reads these per frame (watching the revision) so
+ * `/sidebar` hot-applies without a restart. Defaults: visible on the right. */
+extern bool edc_app_sidebar_visible(const struct edc_app *app);
+extern bool edc_app_sidebar_on_left(const struct edc_app *app);
+extern int edc_app_config_sidebar_rev(const struct edc_app *app);
+/* Apply a sidebar layout change as `/sidebar` would (persist + update + bump rev).
+ * Exposed for the TUI's deterministic test seam; production never calls it. */
+extern bool edc_app_sidebar_apply(const struct edc_app *app, bool visible, bool on_left);
 
 /* The frontend's copy of the ONE predicate (edc_commands_input_kind), so a tag on the input
  * line can never disagree with what Enter does. |text| is the raw draft, not trimmed. */

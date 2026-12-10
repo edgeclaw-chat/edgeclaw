@@ -39,6 +39,8 @@ brief in three bullets, and the second turns those bullets into a two-sentence a
 
 - **Task control in one terminal.** Watch task states and results in the sidebar. Continue
   typing while work runs, queue it in the same conversation, or start a separate group.
+  The sidebar is optional and movable: `/sidebar on|off|toggle` and `/sidebar left|right`
+  (persisted to `config.json`, applied immediately).
 - **Pipes, background jobs and forks.** Use `|` to pass one task's output to the next, `;`
   to run in sequence, `&` for background work, and `/task fork` to branch with context.
 - **Local tools and file references.** Read, write and edit files; search, run shell
@@ -348,7 +350,7 @@ model, and continues instead of starting over. The id is required (there is no b
 
 | Group | Commands |
 |---|---|
-| General | `/help` `/whoami` `/model` `/prompt` `/skill` `/reload` `/connect` `/sandbox` `/shell` `/update` |
+| General | `/help` `/whoami` `/model` `/prompt` `/skill` `/reload` `/connect` `/sandbox` `/shell` `/sidebar` `/update` |
 | Session | `/session new · switch · list · info · status · save · stop · remove · rename · memo` |
 | Tasks | `/task new · fork · list · status · output · history · fg · bg · stop · resume` |
 | Groups | `/group list · info · history · fold · archive · restore · rm` (archive retires a group out of the sidebar without losing its memory) |

@@ -95,6 +95,21 @@ int AppFacade::ConfigThemeRev() const
     return app_ ? edc_app_config_theme_rev(app_) : -1;
 }
 
+bool AppFacade::SidebarVisible() const
+{
+    return app_ ? edc_app_sidebar_visible(app_) : true;
+}
+
+bool AppFacade::SidebarOnLeft() const
+{
+    return app_ && edc_app_sidebar_on_left(app_);
+}
+
+int AppFacade::SidebarRev() const
+{
+    return app_ ? edc_app_config_sidebar_rev(app_) : -1;
+}
+
 bool AppFacade::HasApiKey() const
 {
     /* Asks the app whether a key exists without handing one to the caller, and the buffer is
@@ -569,6 +584,12 @@ void AppFacade::EmitUpdateFoundForTest(const std::string &tag)
      * copies the tag, marshals through IUiDispatcher::Post and then asks for a
      * frame, so the harness covers that path without a worker thread. */
     UpdateFoundTrampoline(tag.c_str(), this);
+}
+
+void AppFacade::SetSidebarForTest(bool visible, bool on_left)
+{
+    if (app_)
+        edc_app_sidebar_apply(app_, visible, on_left);
 }
 
 void AppFacade::UpdateFoundTrampoline(const char *tag, void *ud)

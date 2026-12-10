@@ -101,6 +101,43 @@ static bool json_u64(cJSON *args, const char *key, uint64_t *out)
     return true;
 }
 
+/* Same, for a bare number array element (the parallel `expected_revs` array). */
+static bool json_num(cJSON *v, uint64_t *out)
+{
+    if (!v || !cJSON_IsNumber(v))
+        return false;
+    *out = (uint64_t)v->valuedouble;
+    return true;
+}
+
+/* Parse the optional `expected_revs` array that parallels `ids` for delete/supersede.
+ * Returns NULL on success (revs = NULL if the field is absent = no version check), else an
+ * error string the caller must sdsfree. A PRESENT but malformed array is an error, never a
+ * partial check: a half-parsed rev of 0 could stale-refuse or, worse, match by accident. */
+static sds parse_expected_revs(cJSON *args, int n, uint64_t **out_revs)
+{
+    *out_revs = NULL;
+    cJSON *arr = cJSON_GetObjectItem(args, "expected_revs");
+    if (!arr)
+        return NULL;
+    if (!cJSON_IsArray(arr) || cJSON_GetArraySize(arr) != (int)n)
+        return sdscatprintf(sdsempty(),
+                            "Error: `expected_revs` must be an array with one rev per id (%d).", n);
+    uint64_t *revs = calloc((size_t)n, sizeof(*revs));
+    if (!revs)
+        return sdsnew("Error: out of memory.");
+    for (int i = 0; i < n; i++)
+    {
+        if (!json_num(cJSON_GetArrayItem(arr, i), &revs[i]))
+        {
+            free(revs);
+            return sdscatprintf(sdsempty(), "Error: expected_revs[%d] is not a number.", i);
+        }
+    }
+    *out_revs = revs;
+    return NULL;
+}
+
 /* ── echo header = the CALL, not just the tool name ──────────
  * The TOOL echo's header is the line the user reads to know WHICH question was asked;
  * the result alone does not say it (index rows / "Stored as m1" never name what was
@@ -617,21 +654,48 @@ static void memory_supersede_exec(struct edc_toolbox_call_ctx *ctx, struct edc_t
         ids[i] = (it && cJSON_IsString(it)) ? it->valuestring : NULL;
     }
 
-    if (!edc_session_memory_supersede(m, ids, (size_t)n))
+    /* Optional version guard, parallel to `ids`: the rev each entry had when the caller read it.
+     * Absent => no check (legacy callers); present => every entry must still match, atomically. */
+    uint64_t *revs = NULL;
+    sds rev_err = parse_expected_revs(args, n, &revs);
+    if (rev_err)
     {
-        /* Atomic refusal (all-or-nothing): name the ids that do not resolve. */
-        sds unknown = sdsempty();
-        for (int i = 0; i < n; i++)
-        {
-            if (!ids[i] || !edc_session_memory_entry(m, ids[i]))
-                unknown = sdscatprintf(unknown, "%s%s", sdslen(unknown) ? ", " : "",
-                                       ids[i] ? ids[i] : "(not a string)");
-        }
-        fail(ctx, callback, "Error: these ids are unknown — nothing retired (atomic): %s.", unknown);
-        sdsfree(unknown);
+        fail(ctx, callback, "%s", rev_err);
+        sdsfree(rev_err);
         free(ids);
         return;
     }
+
+    const char *conflict = NULL;
+    bool ok = edc_session_memory_supersede(m, ids, (size_t)n, revs, &conflict);
+    if (!ok)
+    {
+        if (revs && conflict && edc_session_memory_entry(m, conflict))
+        {
+            struct edc_memo_entry *e = edc_session_memory_entry(m, conflict);
+            fail(ctx, callback,
+                 "Error: stale expected_rev for %s (now %" PRIu64 ") — nothing retired; "
+                 "memory_get it again and retry.",
+                 conflict, e->updated_seq);
+        }
+        else
+        {
+            /* Atomic refusal (all-or-nothing): name the ids that do not resolve. */
+            sds unknown = sdsempty();
+            for (int i = 0; i < n; i++)
+            {
+                if (!ids[i] || !edc_session_memory_entry(m, ids[i]))
+                    unknown = sdscatprintf(unknown, "%s%s", sdslen(unknown) ? ", " : "",
+                                           ids[i] ? ids[i] : "(not a string)");
+            }
+            fail(ctx, callback, "Error: these ids are unknown — nothing retired (atomic): %s.", unknown);
+            sdsfree(unknown);
+        }
+        free(revs);
+        free(ids);
+        return;
+    }
+    free(revs);
 
     sds list = sdsempty();
     for (int i = 0; i < n; i++)
@@ -680,21 +744,46 @@ static void memory_delete_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool
         ids[i] = (it && cJSON_IsString(it)) ? it->valuestring : NULL;
     }
 
-    if (!edc_session_memory_delete(m, ids, (size_t)n))
+    uint64_t *revs = NULL;
+    sds rev_err = parse_expected_revs(args, n, &revs);
+    if (rev_err)
     {
-        /* Atomic refusal (all-or-nothing): name the ids that do not resolve. */
-        sds unknown = sdsempty();
-        for (int i = 0; i < n; i++)
-        {
-            if (!ids[i] || !edc_session_memory_entry(m, ids[i]))
-                unknown = sdscatprintf(unknown, "%s%s", sdslen(unknown) ? ", " : "",
-                                       ids[i] ? ids[i] : "(not a string)");
-        }
-        fail(ctx, callback, "Error: these ids are unknown — nothing deleted (atomic): %s.", unknown);
-        sdsfree(unknown);
+        fail(ctx, callback, "%s", rev_err);
+        sdsfree(rev_err);
         free(ids);
         return;
     }
+
+    const char *conflict = NULL;
+    bool ok = edc_session_memory_delete(m, ids, (size_t)n, revs, &conflict);
+    if (!ok)
+    {
+        if (revs && conflict && edc_session_memory_entry(m, conflict))
+        {
+            struct edc_memo_entry *e = edc_session_memory_entry(m, conflict);
+            fail(ctx, callback,
+                 "Error: stale expected_rev for %s (now %" PRIu64 ") — nothing deleted; "
+                 "memory_get it again and retry.",
+                 conflict, e->updated_seq);
+        }
+        else
+        {
+            /* Atomic refusal (all-or-nothing): name the ids that do not resolve. */
+            sds unknown = sdsempty();
+            for (int i = 0; i < n; i++)
+            {
+                if (!ids[i] || !edc_session_memory_entry(m, ids[i]))
+                    unknown = sdscatprintf(unknown, "%s%s", sdslen(unknown) ? ", " : "",
+                                           ids[i] ? ids[i] : "(not a string)");
+            }
+            fail(ctx, callback, "Error: these ids are unknown — nothing deleted (atomic): %s.", unknown);
+            sdsfree(unknown);
+        }
+        free(revs);
+        free(ids);
+        return;
+    }
+    free(revs);
 
     sds list = sdsempty();
     for (int i = 0; i < n; i++)
@@ -830,13 +919,20 @@ void edc_tools_memory_register(struct edc_toolbox *tb)
     {
         const char *desc = "Mark one or more session-memory entries as retired (obsolete or wrong). Retired entries "
                            "are kept and stay visible as (retired); use memory_delete when a fact should leave the "
-                           "views entirely. ATOMIC: if any id is unknown, none is retired. Ids come from "
+                           "views entirely. Pass `expected_revs` — the rev of each id from memory_get — so a stale "
+                           "retire cannot hide a fact another task just wrote; a mismatched rev refuses the whole "
+                           "batch. ATOMIC: if any id is unknown or any rev is stale, none is retired. Ids come from "
                            "memory_search / memory_list / memory_get.";
         struct edc_tool_param *sp = edc_tool_param_new(
             "ids",
             edc_param_array_type("Entry ids to retire, e.g. [\"m9\",\"m12\"]",
                                  edc_param_str_type("Entry id, e.g. \"m9\"", NULL)),
             true);
+        sp->next = edc_tool_param_new(
+            "expected_revs",
+            edc_param_array_type("Rev of each id from memory_get, same order as ids, e.g. [47,12]",
+                                 edc_param_int_type("The entry's rev from memory_get", 1, 2000000000)),
+            false);
         struct edc_tool *tool = edc_tool_new("memory_supersede", desc, sp, memory_supersede_exec);
         edc_tool_set_snippet(tool, "Retire a note (kept, marked obsolete)");
         edc_tool_set_keep_full_output(tool, true); /* the agent's own store: never cut silently */
@@ -850,13 +946,20 @@ void edc_tools_memory_register(struct edc_toolbox *tb)
         const char *desc = "Delete one or more session-memory entries for real (use this for a fact that is simply "
                            "wrong or no longer wanted, rather than cluttering the index). Unlike memory_supersede "
                            "(which only marks an entry obsolete and keeps it visible), a deleted entry is removed: "
-                           "it can no longer be listed, searched or fetched. ATOMIC: if any id is unknown, none is "
-                           "deleted. Ids come from memory_search / memory_list / memory_get.";
+                           "it can no longer be listed, searched or fetched. Pass `expected_revs` — the rev of each "
+                           "id from memory_get — so a stale delete cannot swallow a fact another task just wrote; a "
+                           "mismatched rev refuses the whole batch. ATOMIC: if any id is unknown or any rev is stale, "
+                           "none is deleted. Ids come from memory_search / memory_list / memory_get.";
         struct edc_tool_param *dp = edc_tool_param_new(
             "ids",
             edc_param_array_type("Entry ids to delete, e.g. [\"m9\",\"m12\"]",
                                  edc_param_str_type("Entry id, e.g. \"m9\"", NULL)),
             true);
+        dp->next = edc_tool_param_new(
+            "expected_revs",
+            edc_param_array_type("Rev of each id from memory_get, same order as ids, e.g. [47,12]",
+                                 edc_param_int_type("The entry's rev from memory_get", 1, 2000000000)),
+            false);
         struct edc_tool *tool = edc_tool_new("memory_delete", desc, dp, memory_delete_exec);
         edc_tool_set_snippet(tool, "Delete a note for real");
         edc_tool_set_keep_full_output(tool, true); /* the agent's own store: never cut silently */

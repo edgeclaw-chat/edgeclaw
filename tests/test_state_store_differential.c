@@ -618,7 +618,7 @@ static void test_memo_removals_persist(void)
 
     /* now remove one for real -- that must reach the database, not just RAM */
     const char *drop = ids[1];
-    CHECK(edc_session_memory_delete(s->memo, &drop, 1), "真删 m2");
+    CHECK(edc_session_memory_delete(s->memo, &drop, 1, NULL, NULL), "真删 m2");
     CHECK(s->memo && s->memo->entry_count == 2, "内存里剩两条");
 
     /* and let the real trim run, so old events leave RAM too */

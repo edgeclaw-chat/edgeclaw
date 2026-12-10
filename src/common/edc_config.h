@@ -246,6 +246,17 @@ struct edc_config
     /* Bumped on every /theme change (including `reload`) so the TUI's per-frame
      * watcher can detect a same-name re-apply. Not persisted; starts at 0. */
     int theme_rev;
+    /* Task sidebar layout, persisted under config.json's top-level "sidebar":
+     *   "sidebar": {"visible": true, "side": "right"}
+     * visible defaults true and side defaults "right" (the long-standing layout),
+     * so an install with no such key keeps looking exactly as before. The in-TUI
+     * `/sidebar on|off|toggle|left|right` command is the only writer; the TUI
+     * polls sidebar_rev per frame to hot-apply without a restart. */
+    bool sidebar_visible;
+    bool sidebar_on_left; /* false = right (default) */
+    /* Bumped on every /sidebar change so the TUI's per-frame watcher notices even
+     * a same-value write. Not persisted; starts at 0. */
+    int sidebar_rev;
     sds sandbox_root_real;
     sds *sandbox_ro_paths;
     sds *sandbox_rw_paths;
@@ -316,6 +327,14 @@ extern bool edc_config_set_shell_syntax(struct edc_config *cfg, bool enable);
  * and `/theme off` are the only writers. */
 extern bool edc_config_update_theme(const char *edc_home, const char *name);
 extern bool edc_config_set_theme(struct edc_config *cfg, const char *name);
+
+/* Persist the task sidebar layout (config.json top-level "sidebar": a nested
+ * object with "visible" and "side"). `/sidebar` is the only writer. Both setters
+ * persist first, then update the running config (see /sandbox's pattern) and
+ * bump sidebar_rev so the TUI hot-applies on its next frame. Returns true on
+ * success. */
+extern bool edc_config_set_sidebar_visible(struct edc_config *cfg, bool visible);
+extern bool edc_config_set_sidebar_side(struct edc_config *cfg, bool on_left);
 
 /* Add (add=true) or remove (add=false) a directory from a sandbox path list
  * and persist it to <edc_home>/config.json, preserving all other settings.

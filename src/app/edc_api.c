@@ -187,6 +187,37 @@ bool edc_app_shell_syntax(const struct edc_app *app)
     return cfg && cfg->shell_syntax;
 }
 
+bool edc_app_sidebar_visible(const struct edc_app *app)
+{
+    struct edc_config *cfg = edc_app_config(app);
+    return cfg ? cfg->sidebar_visible : true;
+}
+
+bool edc_app_sidebar_on_left(const struct edc_app *app)
+{
+    struct edc_config *cfg = edc_app_config(app);
+    return cfg && cfg->sidebar_on_left;
+}
+
+int edc_app_config_sidebar_rev(const struct edc_app *app)
+{
+    struct edc_config *cfg = edc_app_config(app);
+    return cfg ? cfg->sidebar_rev : 0;
+}
+
+bool edc_app_sidebar_apply(const struct edc_app *app, bool visible, bool on_left)
+{
+    struct edc_config *cfg = edc_app_config(app);
+    if (!cfg)
+        return false;
+    bool ok = true;
+    if (cfg->sidebar_visible != visible)
+        ok = edc_config_set_sidebar_visible(cfg, visible);
+    if (cfg->sidebar_on_left != on_left)
+        ok = edc_config_set_sidebar_side(cfg, on_left) && ok;
+    return ok;
+}
+
 edc_input_mode edc_app_input_mode(const struct edc_app *app, const char *text)
 {
     struct edc_config *cfg = edc_app_config(app);

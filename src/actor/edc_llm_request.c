@@ -274,7 +274,15 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
                                                                   : EDC_FOLD_SUMMARY_MAX_TOKENS;
     req->history_owned = true;
     req->tail_parts = NULL;
-    if (!is_memory_sink)
+    /* Session-memory notice is for normal replies (so a running conversation learns that the
+     * shared memory changed) and, uniquely among the maintenance tasks, for COMPACTION: it must
+     * see entries written while it runs or its whole-table dedup decisions go stale. Other
+     * memory sinks (group fold, curation, extract) do NOT get it — injecting a change feed into a
+     * one-shot summarizer is noise and would break its cached-prefix assumption. start_compact()
+     * seeds the compact task's baseline/watermark so it only receives post-start changes. */
+    const bool is_compact = (task->memo_kind == EDC_MEMO_KIND_COMPACT);
+    const bool wants_notice = !is_memory_sink || (is_compact && task->sink == EDC_SINK_SESSION_MEMORY);
+    if (wants_notice)
     {
         struct edc_session *own = (task->group && task->group->session) ? task->group->session : NULL;
         if (own && own->memo)
@@ -306,7 +314,7 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
                 sdsfree(card);
             }
         }
-        if (edc_task_llm_request_poke(task))
+        if (!is_memory_sink && edc_task_llm_request_poke(task))
         {
             cJSON *todo = edc_context_make_todo_reminder(task);
             if (todo)

@@ -182,9 +182,16 @@ extern enum edc_memo_write_result edc_session_memory_update(struct edc_session_m
                                                             const char *title, const char *summary, const char *detail,
                                                             uint64_t expected_rev, uint64_t *out_rev);
 
-extern bool edc_session_memory_supersede(struct edc_session_memory *m, const char *const *ids, size_t n);
+/* Retire / delete a batch atomically. When `expected_revs` is non-NULL it must point to n revs
+ * (one per id, the `updated_seq` the caller read); EVERY entry must still match its rev or the
+ * whole batch is refused. Pass NULL to skip the version check (in-memory callers that own the
+ * store). Returns false on any unknown id or rev conflict, with nothing changed. `out_conflict`
+ * (optional) names the first id whose rev did not match, for a useful tool error. */
+extern bool edc_session_memory_supersede(struct edc_session_memory *m, const char *const *ids, size_t n,
+                                         const uint64_t *expected_revs, const char **out_conflict);
 
-extern bool edc_session_memory_delete(struct edc_session_memory *m, const char *const *ids, size_t n);
+extern bool edc_session_memory_delete(struct edc_session_memory *m, const char *const *ids, size_t n,
+                                      const uint64_t *expected_revs, const char **out_conflict);
 
 extern size_t edc_session_memory_trim_events(struct edc_session_memory *m);
 
