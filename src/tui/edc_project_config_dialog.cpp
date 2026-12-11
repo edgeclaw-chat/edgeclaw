@@ -35,7 +35,7 @@ namespace
 {
     using namespace ::ftxui;
     const auto &pal = style::palette();
-    auto e = text(" " + s.label + " ");
+    auto e = text("  " + s.label + " ");
     return s.focused ? (e | bold | bgcolor(pal.accent) | color(pal.dialog_bg)) : (e | color(pal.text));
 }
 
@@ -110,11 +110,10 @@ void ProjectConfigDialog::RebuildControls()
     };
     cancel_button_ = Button(cancel_opt);
 
-    rows.push_back(Container::Horizontal({
-        Renderer([] { return ::ftxui::filler(); }), load_button_,
-        Renderer([] { return ::ftxui::text("  "); }), cancel_button_,
-        Renderer([] { return ::ftxui::filler(); }),
-    }));
+    /* Buttons are direct children of the vertical container so Up/Down reaches both; wrapping
+     * them in a Horizontal container made Down land in that container and require Left/Right. */
+    rows.push_back(load_button_);
+    rows.push_back(cancel_button_);
     container_ = Container::Vertical(std::move(rows));
 }
 
@@ -169,11 +168,8 @@ bool ProjectConfigDialog::OnEvent(::ftxui::Event event)
     const auto &pal = style::palette();
 
     Elements rows;
-    rows.push_back(hbox({text("  Project MCP") | bold | color(pal.accent), filler(),
-                         text("session opt-in ") | color(pal.text_dim)}));
+    rows.push_back(hbox({text("  Project MCP") | bold | color(pal.accent), filler()}));
     rows.push_back(separator() | color(pal.line_dim) | bgcolor(pal.dialog_bg));
-    rows.push_back(text("  Project config detected in:") | color(pal.text));
-    rows.push_back(text("  " + workdir_) | color(pal.accent));
     rows.push_back(text("  Select the MCP servers to load:") | color(pal.text_dim));
     if (container_)
         rows.push_back(container_->Render());

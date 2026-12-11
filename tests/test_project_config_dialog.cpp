@@ -68,12 +68,12 @@ int main(void)
         CHECK(dlg.OnEvent(::ftxui::Event::Tab), "Tab moves to the next control");
         CHECK(dlg.OnEvent(::ftxui::Event::Character(' ')), "Space toggles the second checkbox");
 
-        /* Confirm: walk focus to the Load button with Tab, then Enter. The dialog has
-         * 3 server checkboxes + select-all + 2 buttons = 6 focusable controls; from the 2nd
-         * checkbox 4 Tabs land on Load. */
-        for (int i = 0; i < 4; i++)
-            dlg.OnEvent(::ftxui::Event::Tab);
-        CHECK(dlg.OnEvent(::ftxui::Event::Return), "Enter activates the focused button");
+        /* Confirm: walk DOWN to the Load button (regression: Up/Down must reach the buttons,
+         * not require Left/Right). Focus order is checkbox0,1,2, select-all, Load, Cancel;
+         * from the 2nd checkbox, 3 ArrowDowns land on Load. */
+        for (int i = 0; i < 3; i++)
+            dlg.OnEvent(::ftxui::Event::ArrowDown);
+        CHECK(dlg.OnEvent(::ftxui::Event::Return), "Enter activates the Load button reached by Down");
         CHECK(decides == 1, "Confirm fired the decide callback once");
         CHECK(decided == "edgeclaw/everything,pi/filesystem", "Confirm returned exactly the chosen server keys");
         CHECK(!dlg.IsOpen(), "Confirm closes the dialog");
@@ -81,9 +81,9 @@ int main(void)
         /* Select-all path: reopen, focus the select-all checkbox (3 Tabs from first row), toggle. */
         decided = "<none>";
         dlg.Open("/work/repo", "edgeclaw/everything|everything\npi/filesystem|filesystem");
-        /* 2 server checkboxes then Select-all: two Tabs from the first row. */
+        /* 2 server checkboxes then Select-all: two Downs from the first row. */
         for (int i = 0; i < 2; i++)
-            dlg.OnEvent(::ftxui::Event::Tab);
+            dlg.OnEvent(::ftxui::Event::ArrowDown);
         CHECK(dlg.OnEvent(::ftxui::Event::Character(' ')), "Space toggles Select all");
         frame = Frame(dlg);
         int ticks = 0;
