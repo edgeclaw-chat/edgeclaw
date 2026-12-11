@@ -41,6 +41,7 @@
 #include "edc_config.h"
 #include "edc_models.h"
 #include "edc_project_config.h"
+#include "edc_session.h"
 #include "edc_update.h"
 #include "sds.h"
 
@@ -1119,6 +1120,9 @@ static void test_project_config_offer_and_decision_on_a_real_app(void)
               "decision read on NULL app is false");
         CHECK(edc_app_test_active_session_id(NULL) == 0, "active session id on NULL app is 0");
     }
+    /* Session decision accessors' degenerate inputs. */
+    CHECK(strcmp(edc_session_get_project_mcp_decision(NULL), "") == 0, "a NULL session has no decision");
+    edc_session_set_project_mcp_decision(NULL, "{\"pi\":true}"); /* no crash */
 }
 
 static void test_update_surface_on_a_real_app()

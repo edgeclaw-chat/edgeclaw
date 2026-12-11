@@ -53,6 +53,18 @@ int main(void)
     CHECK(edc_mcp_project_load(root, EDC_PROJECT_PI, &error) == NULL, "missing pi config -> NULL");
     CHECK(error == NULL, "missing config is not an error");
 
+    /* Low-level guards: a NULL path and a non-object servers node. */
+    CHECK(edc_mcp_config_load_path(NULL, &error) == NULL, "load_path(NULL) -> NULL");
+    CHECK(edc_mcp_config_load_path("", &error) == NULL, "load_path(\"\") -> NULL");
+    {
+        cJSON *not_obj = cJSON_CreateArray();
+        error = NULL;
+        CHECK(edc_mcp_config_parse_object(not_obj, &error) == NULL, "parse_object(non-object) -> NULL");
+        CHECK(error != NULL, "parse_object(non-object) sets an error");
+        if (error) { edc_error_free(error); error = NULL; }
+        cJSON_Delete(not_obj);
+    }
+
     /* pi: mcpServers + command array + timeout in seconds. */
     char pi_dir[1200], pi_cfg[1250];
     snprintf(pi_dir, sizeof pi_dir, "%s/.pi", root);
