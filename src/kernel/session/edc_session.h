@@ -60,6 +60,11 @@ struct edc_session
      * use it. */
     sds workdir;
 
+    /* The session's decision about loading project-level MCP config from |workdir|. NULL/empty =
+     * undecided; otherwise a compact JSON object keyed by tool id, e.g.
+     * {"edgeclaw":true,"pi":false}. Persisted in sessions.project_mcp_decision; owned here. */
+    sds project_mcp_decision;
+
     uint32_t next_completion_seq; /* completion-order counter, starts at 1 */
 };
 
@@ -87,6 +92,12 @@ extern sds edc_session_resolve_workdir(const char *base, const char *workdir, Ed
 /* Also grants read+write in the sandbox (edc_config_add_sandbox_rw). NULL/empty unbinds. On
  * failure |error| carries the reason and the binding is unchanged. */
 extern bool edc_session_set_workdir(struct edc_session *session, const char *workdir, EdcError **error);
+
+/* The project-MCP decision, owned by the session. Returns "" when undecided (never NULL). The
+ * setter copies |json| (NULL/empty clears it back to undecided). */
+extern const char *edc_session_get_project_mcp_decision(const struct edc_session *session);
+extern void edc_session_set_project_mcp_decision(struct edc_session *session, const char *json);
+
 extern void edc_session_free(struct edc_session *session);
 
 extern sds edc_session_status_text(struct edc_session *session, bool is_current, const char *foreground_group_id);

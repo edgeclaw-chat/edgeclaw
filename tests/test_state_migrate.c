@@ -1093,6 +1093,90 @@ static void test_v20_step_is_idempotent(void)
     drop_dir();
 }
 
+/* v20 -> v21 gives each session its own project-MCP decision column. The fixture has a real
+ * session row: migration must add the column with an empty default and leave the row intact. */
+static void test_real_v20_to_v21(void)
+{
+    printf("\n── the real v20 -> v21 step (session project-MCP decision) ──\n");
+    fresh_dir();
+    char path[600];
+    db_path(path, sizeof path);
+    sqlite3 *db = NULL;
+    CHECK(sqlite3_open(path, &db) == SQLITE_OK, "open a fresh db");
+    bool built = exec_ok(db, "PRAGMA journal_mode=WAL") &&
+                 exec_ok(db, "CREATE TABLE sessions(session_id INTEGER PRIMARY KEY, "
+                             "name TEXT NOT NULL, workdir TEXT NOT NULL DEFAULT '', "
+                             "updated_at INTEGER NOT NULL DEFAULT 0)") &&
+                 exec_ok(db, "INSERT INTO sessions(session_id,name,workdir,updated_at) "
+                             "VALUES(1,'keep-me','/work',1)") &&
+                 exec_ok(db, "CREATE TABLE groups(group_id INTEGER PRIMARY KEY, "
+                             "is_archived INTEGER NOT NULL DEFAULT 0, archived_at INTEGER NOT NULL DEFAULT 0, "
+                             "idle_since INTEGER NOT NULL DEFAULT 0)") &&
+                 exec_ok(db, "CREATE TABLE tasks(task_id INTEGER PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE memo_entries(entry_id TEXT PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE memo_events(seq INTEGER PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE chat_bubbles(session_id TEXT, seq INTEGER, kind TEXT, render_pref INTEGER, "
+                             "task_id TEXT, header TEXT, content TEXT, highlight_lang TEXT)") &&
+                 exec_ok(db, "CREATE TABLE jobs(job_id TEXT PRIMARY KEY, kind TEXT NOT NULL, "
+                             "session_id TEXT NOT NULL DEFAULT '', group_id INTEGER NOT NULL DEFAULT 0)") &&
+                 exec_ok(db, "PRAGMA user_version=20");
+    CHECK(built, "fixture v20 database with one session and no decision column");
+    CHECK(!column_exists(db, "sessions", "project_mcp_decision"),
+          "fixture has no decision column before migration");
+    sqlite3_close(db);
+
+    CHECK(sqlite3_open(path, &db) == SQLITE_OK, "reopen the fixture");
+    char err[1024] = {0};
+    CHECK(edc_migrate_run(db, path, 20, err, sizeof err), "v20 migrates to v21");
+    CHECK(query_int64(db, "PRAGMA user_version") == EDC_DB_VERSION, "user_version is current");
+    CHECK(column_exists(db, "sessions", "project_mcp_decision"), "decision column exists");
+    char v[256];
+    query_text(db, "SELECT name FROM sessions WHERE session_id=1", v, sizeof v);
+    CHECK(strcmp(v, "keep-me") == 0, "the existing session row survives");
+    query_text(db, "SELECT project_mcp_decision FROM sessions WHERE session_id=1", v, sizeof v);
+    CHECK(v[0] == '\0', "existing sessions start undecided (empty string)");
+    sqlite3_close(db);
+    drop_dir();
+}
+
+/* v21 applied to a database that already has the column is a no-op, not an error. */
+static void test_v21_step_is_idempotent(void)
+{
+    printf("\n── the v20 -> v21 step is idempotent on a complete v20 ──\n");
+    fresh_dir();
+    char path[600];
+    db_path(path, sizeof path);
+    sqlite3 *db = NULL;
+    CHECK(sqlite3_open(path, &db) == SQLITE_OK, "open a fresh db");
+    bool built = exec_ok(db, "PRAGMA journal_mode=WAL") &&
+                 exec_ok(db, "CREATE TABLE sessions(session_id INTEGER PRIMARY KEY, "
+                             "project_mcp_decision TEXT NOT NULL DEFAULT '{\"pi\":true}')") &&
+                 exec_ok(db, "INSERT INTO sessions(session_id) VALUES(1)") &&
+                 exec_ok(db, "CREATE TABLE groups(group_id INTEGER PRIMARY KEY, "
+                             "is_archived INTEGER NOT NULL DEFAULT 0, archived_at INTEGER NOT NULL DEFAULT 0, "
+                             "idle_since INTEGER NOT NULL DEFAULT 0)") &&
+                 exec_ok(db, "CREATE TABLE tasks(task_id INTEGER PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE memo_entries(entry_id TEXT PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE memo_events(seq INTEGER PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE chat_bubbles(session_id TEXT, seq INTEGER, kind TEXT, render_pref INTEGER, "
+                             "task_id TEXT, header TEXT, content TEXT, highlight_lang TEXT)") &&
+                 exec_ok(db, "CREATE TABLE jobs(job_id TEXT PRIMARY KEY, kind TEXT NOT NULL, "
+                             "session_id TEXT NOT NULL DEFAULT '', group_id INTEGER NOT NULL DEFAULT 0)") &&
+                 exec_ok(db, "PRAGMA user_version=20");
+    CHECK(built, "fixture: a v20 that already has the decision column with data");
+    sqlite3_close(db);
+
+    CHECK(sqlite3_open(path, &db) == SQLITE_OK, "reopen the fixture");
+    char err[1024] = {0};
+    CHECK(edc_migrate_run(db, path, 20, err, sizeof err), "complete v20 migrates to v21");
+    CHECK(query_int64(db, "PRAGMA user_version") == EDC_DB_VERSION, "user_version is current");
+    char v[128];
+    query_text(db, "SELECT project_mcp_decision FROM sessions WHERE session_id=1", v, sizeof v);
+    CHECK(strcmp(v, "{\"pi\":true}") == 0, "the already-present decision is untouched by the idempotent step");
+    sqlite3_close(db);
+    drop_dir();
+}
+
 /* Running it twice: the second run must refuse (there is nothing to do), not "succeed"
  * silently and not corrupt anything. That is what makes a retry after a crash safe. */
 static void test_rerun_is_refused(void)
@@ -1140,6 +1224,8 @@ int main(void)
     test_v18_to_v19_with_chat_bubbles();
     test_real_v19_to_v20();
     test_v20_step_is_idempotent();
+    test_real_v20_to_v21();
+    test_v21_step_is_idempotent();
     test_rerun_is_refused();
 
     printf("\n%d passed, %d failed\n", g_passed, g_failed);

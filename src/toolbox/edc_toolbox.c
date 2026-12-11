@@ -14,6 +14,7 @@
 #include "edc_tools_todo.h"
 #include "edc_tools_memory.h"
 #include "edc_task.h" /* the sink, which decides what a task may run (edc_tool_scope_for_task) */
+#include "edc_session.h" /* project-tool owner guard: task session workdir */
 #include "log.h"
 #include "sds.h"
 #include "uthash.h"
@@ -452,6 +453,24 @@ void edc_toolbox_exec(struct edc_toolbox_call_ctx *ctx, const char *name, cJSON 
             sdsfree(available);
             callback(ctx, NULL, error);
             return;
+        }
+
+        /* A project-level MCP tool is bound to the workdir that opted into it. A tool call from
+         * a task in a different session/workdir is refused even though the tool name is global
+         * in the toolbox -- without this, opting into project A would leak its tools into B. */
+        if (tool->owner)
+        {
+            struct edc_session *owner_sess = ctx->task ? edc_task_session(ctx->task) : NULL;
+            const char *task_wd = owner_sess ? edc_session_get_workdir(owner_sess) : NULL;
+            if (!task_wd || strcmp(task_wd, tool->owner) != 0)
+            {
+                edc_error_set(&error, EDC_ERR_INVAL,
+                              "Error: %s belongs to project '%s' and is not available here", name, tool->owner);
+                log_info("toolbox: refused project tool %s (owner %s, task workdir %s)", name, tool->owner,
+                         task_wd ? task_wd : "(none)");
+                callback(ctx, NULL, error);
+                return;
+            }
         }
 
         if (!edc_tool_validate_params(tool, args, &error))

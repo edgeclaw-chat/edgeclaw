@@ -6,6 +6,7 @@
 #include "edc_compat.h"
 #include "edc_platform.h"
 #include "edc_config.h"
+#include "edc_project_config.h"
 #include "edc_context.h"
 #include "edc_endpoint_probe.h"
 #include "edc_file_utils.h"
@@ -15,6 +16,8 @@
 #include "edc_sandbox.h"
 #include "edc_secret.h"
 #include "edc_state_store.h"
+#include "edc_session.h"
+#include "edc_session_manager.h"
 #include "edc_string_utils.h"
 #include "edc_task.h"
 #include "edc_task_group.h"
@@ -86,6 +89,9 @@ struct edc_app
     edc_update_found_observer update_observer;
     void *update_observer_ud;
 
+    edc_project_config_prompt_observer project_config_prompt;
+    void *project_config_prompt_ud;
+
     edc_upgrade_done_observer upgrade_done;
     void *upgrade_done_ud;
 
@@ -125,6 +131,36 @@ void edc_app_set_update_observer(struct edc_app *app, edc_update_found_observer 
     app->update_observer_ud = ud;
 }
 
+void edc_app_set_project_config_prompt_observer(struct edc_app *app,
+                                                edc_project_config_prompt_observer fn, void *ud)
+{
+    if (!app)
+        return;
+    app->project_config_prompt = fn;
+    app->project_config_prompt_ud = ud;
+}
+
+bool edc_app_offer_project_config(struct edc_app *app, int64_t session_id, const char *workdir)
+{
+    if (!app || !app->project_config_prompt || !workdir || !workdir[0])
+        return false;
+    char warn[512];
+    unsigned bits = edc_project_config_detect(workdir, warn, sizeof warn);
+    if (warn[0])
+        log_warn("project config: %s", warn);
+    if (!bits)
+        return false;
+    app->project_config_prompt(session_id, workdir, bits, app->project_config_prompt_ud);
+    return true;
+}
+
+/* Adapter for the command layer's offer hook: it holds the app as user data and calls the real
+ * offer with the right argument order. */
+static bool app_project_config_offer(int64_t session_id, const char *workdir, void *ud)
+{
+    return edc_app_offer_project_config((struct edc_app *)ud, session_id, workdir);
+}
+
 bool edc_app_update_can_self_upgrade(const struct edc_app *app)
 {
     if (!app || !edc_upgrade_supported())
@@ -153,6 +189,7 @@ enum edc_app_op_kind
 {
     EDC_APP_OP_START,
     EDC_APP_OP_STOP,
+    EDC_APP_OP_PROJECT_DECISION,
 };
 
 struct edc_app_op
@@ -168,6 +205,11 @@ struct edc_app_op
     void *ud;
     /* STOP arg: the run to stop, handed over (no longer used by the caller). */
     struct edc_upgrade_run *run;
+
+    /* PROJECT_DECISION args. */
+    int64_t session_id;
+    sds workdir;
+    unsigned chosen;
 
     uv_mutex_t mu;
     uv_cond_t done;
@@ -208,6 +250,31 @@ static void app_op_execute(struct edc_app *app, struct edc_app_op *op)
             edc_upgrade_run_stop(op->run);
         }
         break;
+    case EDC_APP_OP_PROJECT_DECISION:
+    {
+        char idtext[32];
+        snprintf(idtext, sizeof idtext, "%lld", (long long)op->session_id);
+        struct edc_session *s = app->scheduler && app->scheduler->sessions
+                                    ? edc_session_manager_find(app->scheduler->sessions, idtext)
+                                    : NULL;
+        if (s)
+        {
+            char json[128];
+            edc_project_decision_json(op->chosen, json, sizeof json);
+            edc_session_set_project_mcp_decision(s, json);
+            /* Persist the decision immediately: "only asked once" survives a restart. */
+            edc_state_store_flush(s, app->scheduler);
+            /* Load the project MCP servers the user ticked. Only edgeclaw's own mcp.json format
+             * is wired so far; the other tools' formats are added in the next batch. */
+            if ((op->chosen & EDC_PROJECT_EDGECLAW) && app->mcp_registry)
+                edc_mcp_registry_attach_project(app->mcp_registry, op->workdir, op->chosen);
+            op->result = true;
+        }
+        else
+            log_warn("project config: session %lld no longer exists; decision dropped",
+                     (long long)op->session_id);
+        break;
+    }
     }
     op->run = NULL;
 }
@@ -221,6 +288,7 @@ static void app_op_free(struct edc_app_op *op)
     sdsfree(op->cacert);
     sdsfree(op->dir);
     sdsfree(op->script_url);
+    sdsfree(op->workdir);
     uv_cond_destroy(&op->done);
     uv_mutex_destroy(&op->mu);
     free(op);
@@ -267,6 +335,46 @@ static bool app_defer_op(struct edc_app *app, struct edc_app_op *op)
     bool result = op->result;
     app_op_free(op);
     return result;
+}
+
+bool edc_app_apply_project_mcp_decision(struct edc_app *app, int64_t session_id, const char *workdir,
+                                        unsigned chosen)
+{
+    if (!app || !app->runner || !workdir || !workdir[0])
+        return false;
+    struct edc_app_op *op = calloc(1, sizeof(*op));
+    if (!op)
+        return false;
+    op->kind = EDC_APP_OP_PROJECT_DECISION;
+    op->app = app;
+    op->session_id = session_id;
+    op->workdir = sdsnew(workdir);
+    op->chosen = chosen;
+    /* Marshalled onto the runner thread: writing the session and flushing the DB must not race
+     * the scheduler. The caller (UI thread) waits, as update_start does. */
+    return app_defer_op(app, op);
+}
+
+int64_t edc_app_test_active_session_id(const struct edc_app *app)
+{
+    if (!app || !app->scheduler || !app->scheduler->sessions)
+        return 0;
+    struct edc_session *s = edc_session_manager_get_active(app->scheduler->sessions);
+    return s ? s->session_id : 0;
+}
+
+bool edc_app_test_session_project_mcp_decision(const struct edc_app *app, int64_t session_id, char *buf, size_t cap)
+{
+    if (!app || !app->scheduler || !app->scheduler->sessions || !buf || cap == 0)
+        return false;
+    char idtext[32];
+    snprintf(idtext, sizeof idtext, "%lld", (long long)session_id);
+    struct edc_session *s = edc_session_manager_find(app->scheduler->sessions, idtext);
+    if (!s)
+        return false;
+    const char *d = edc_session_get_project_mcp_decision(s);
+    snprintf(buf, cap, "%s", d ? d : "");
+    return true;
 }
 
 /* Clears the slot BEFORE reporting: the observer may start another upgrade at once. */
@@ -422,6 +530,7 @@ struct edc_app *edc_app_new(bool setup, int sandbox_override, int memo_extract_o
 
     edc_channel_actor_bind_scheduler(app->channel_actor, app->scheduler);
     edc_commands_bind_scheduler(app->scheduler);
+    edc_commands_set_project_config_offer(app_project_config_offer, app);
     /* Deferred app ops (upgrade start/stop) must run on the runner thread so their libuv
      * handles are created/closed on the loop's owning thread. Installed before start. */
     app->scheduler->app_op = app_scheduler_op;

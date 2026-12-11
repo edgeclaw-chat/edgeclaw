@@ -277,6 +277,24 @@ class IAppFacade
      * (the facade's trampoline pops through the dispatcher and requests a frame). */
     virtual void SetUpdateObserver(std::function<void(std::string tag)> observer) = 0;
 
+    /* Register where "a session was created in a workdir with project config" is delivered.
+     * Called on the actor-loop thread; the implementation marshals to the UI thread. Default
+     * no-op so FakeFacade implementations stay concrete. */
+    virtual void SetProjectConfigPromptObserver(
+        std::function<void(int64_t session_id, std::string workdir, unsigned bits)> observer)
+    {
+        (void)observer;
+    }
+
+    /* The user decided which project MCP configs to load for the just-created session.
+     * |chosen| is a subset of the offered bits (0 = load none). Default no-op. */
+    virtual void ApplyProjectMcpDecision(int64_t session_id, const std::string &workdir, unsigned chosen)
+    {
+        (void)session_id;
+        (void)workdir;
+        (void)chosen;
+    }
+
     /* Deterministic harness seam: fire the update-found trampoline right now.
      * Default no-op so FakeFacade implementations stay concrete; only AppFacade
      * (which owns the real trampoline) implements it. */
@@ -377,6 +395,9 @@ class AppFacade : public IAppFacade
     void HandleChannelMessage(struct edc_channel_message *message) override;
 
     void SetUpdateObserver(std::function<void(std::string tag)> observer) override;
+    void SetProjectConfigPromptObserver(
+        std::function<void(int64_t, std::string, unsigned)> observer) override;
+    void ApplyProjectMcpDecision(int64_t session_id, const std::string &workdir, unsigned chosen) override;
     /* Deterministic harness seam: run the update-found trampoline with |tag|
      * right now, on this thread. No worker, no network, no timing. */
     void EmitUpdateFoundForTest(const std::string &tag) override;
@@ -392,6 +413,8 @@ class AppFacade : public IAppFacade
     // The update observer trampoline: the app calls it on the actor-loop thread, so it
     // marshals onto the UI thread before running |update_observer_|.
     static void UpdateFoundTrampoline(const char *tag, void *ud);
+    // The project-config prompt trampoline, same marshalling rule as update.
+    static void ProjectConfigPromptTrampoline(int64_t session_id, const char *workdir, unsigned bits, void *ud);
     // The upgrade completion trampoline, same marshalling rule.
     static void UpgradeDoneTrampoline(bool ok, const char *detail, void *ud);
     // Read the C message -> build the typed event -> Post to the UI thread. Fields
@@ -405,6 +428,7 @@ class AppFacade : public IAppFacade
     // Held here rather than captured by the C callback: the app stores a plain function
     // pointer plus void*, and this object is that void*.
     std::function<void(std::string)> update_observer_;
+    std::function<void(int64_t, std::string, unsigned)> project_config_prompt_observer_;
     std::function<void(bool, std::string)> upgrade_done_;
 
 };

@@ -33,10 +33,25 @@ deliberately limited rather than work still to come.
 ### MCP servers
 
 MCP client support shipped in v0.1.23. Scope is **streamable HTTP (including plaintext over
-`http://`) + stdio**, configured only from the user-level `~/.edgeclaw/mcp.json`; project-level
-configuration stays closed until project trust (`/trust`) exists. A configured stdio command is a
-command the user explicitly trusts and executes — EdgeClaw bundles and installs no runtime. Code
-Mode, OAuth, resources/prompts and EdgeClaw-as-MCP-server are not implemented.
+`http://`) + stdio**. A configured stdio command is a command the user explicitly trusts and
+executes — EdgeClaw bundles and installs no runtime. Code Mode, OAuth, resources/prompts and
+EdgeClaw-as-MCP-server are not implemented.
+
+The always-loaded configuration is the user-level `~/.edgeclaw/mcp.json`. **Project-level
+configuration is opt-in per session**: when `/session new <dir>` binds a workdir that carries
+project agent config, the TUI offers a dialog listing what was found — one checkbox per tool
+(`.edgeclaw/mcp.json`, pi `.pi/mcp.json`, opencode `opencode.json(c)`, Claude Code `.mcp.json`) plus
+a select-all toggle, default none checked. The user's choice is saved on that session (DB), so the
+question is not repeated for it; project MCP servers are attached only after that choice. Project
+tools are execution-guarded to the session's workdir: a tool opted into for one project cannot be
+called from a task bound to another. Config files writable by group/others are refused.
+
+Known limits of project MCP: the decision is per session (a second session in the same directory
+is asked again); a project config that is *allowed* by a stored decision is not automatically
+re-attached after a process restart (re-opt in via `/session new`), and project servers are torn
+down at process exit rather than individually on `/session remove`. Only the `mcpServers`/`mcp`
+shapes documented above are parsed; a project entry with the same server name replaces the
+user-level one.
 
 For HTTP servers EdgeClaw opens a long-lived GET `text/event-stream` alongside its POST calls, so
 server-initiated notifications such as `notifications/tools/list_changed` are received and trigger

@@ -5,6 +5,7 @@
 #include "edc_clipboard.hpp"
 #include "edc_colorscheme_palette.hpp"
 #include "edc_ports.hpp"
+#include "edc_project_config_dialog.hpp"
 #include "edc_setup_dialog.hpp"
 #include "edc_update_dialog.hpp"
 #include "edc_task_snapshot.hpp"
@@ -130,6 +131,9 @@ class TUIWindow : public ::ftxui::ComponentBase, public control::IChannelHost, p
     // Public so a harness can re-register it after exercising SetUpdateObserver
     // and drive the banner deterministically.
     void OnUpdateFound(std::string tag);
+
+    // A session was created in a workdir with project agent config; open the selection dialog.
+    void OnProjectConfigPrompt(int64_t session_id, std::string workdir, unsigned bits);
 
     // Application port (lifetime tied to the window).
     port::IAppFacade *App()
@@ -358,6 +362,9 @@ class TUIWindow : public ::ftxui::ComponentBase, public control::IChannelHost, p
     /* The update dialog: confirm -> running -> done/failed, and the "cannot upgrade here"
      * page. Modal, same as the wizard. */
     std::shared_ptr<ui::UpdateDialog> update_dialog_;
+    std::shared_ptr<ui::ProjectConfigDialog> project_config_dialog_;
+    int64_t pending_project_session_id_ = 0;
+    std::string pending_project_workdir_;
 
     /* The release the check found, empty when there is nothing to offer. This is the banner's
      * whole state: it appears when this is non-empty and the dialog is closed. */

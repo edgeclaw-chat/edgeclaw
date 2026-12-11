@@ -37,6 +37,7 @@ void edc_tool_free(struct edc_tool *tool)
     }
 
     sdsfree(tool->name);
+    sdsfree(tool->owner);
     sdsfree(tool->desc);
     sdsfree(tool->snippet);
     sdsfree(tool->guidelines);
@@ -105,6 +106,14 @@ void edc_tool_set_exposure(struct edc_tool *tool, uint8_t exposure)
 {
     if (tool)
         tool->exposure = exposure;
+}
+
+void edc_tool_set_owner(struct edc_tool *tool, const char *owner)
+{
+    if (!tool)
+        return;
+    sdsfree(tool->owner);
+    tool->owner = (owner && owner[0]) ? sdsnew(owner) : NULL;
 }
 
 /* Kept out of edc_tool_new so the existing constructions did not have to grow a NULL arg. */

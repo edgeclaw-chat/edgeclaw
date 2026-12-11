@@ -77,6 +77,10 @@ struct edc_tool
      * DECLARATION bitmask, not a permission gate: the execution-side check lives in
      * edc_toolbox_exec and answers a different question. */
     uint32_t scope;
+    /* Non-NULL = a project-level MCP tool owned by this canonical workdir. Such a tool may only
+     * be CALLED by a task whose session is bound to the same workdir (execution-side guard in
+     * edc_toolbox_exec). NULL = a built-in or user-level tool, available everywhere. */
+    sds owner;
     /* EDC_TOOL_EXPOSURE_DIRECT = the request's `tools` field carries this tool's full
      * schema; DEFERRED = only the prompt's prose names it and the model calls it by name
      * (the MCP shape, unused until B4). */
@@ -109,6 +113,7 @@ extern void edc_tool_set_raw_schema(struct edc_tool *tool, cJSON *schema);
 extern void edc_tool_set_scope(struct edc_tool *tool, uint32_t scope);
 /* How the model sees this tool (EDC_TOOL_EXPOSURE_*). DIRECT is the default. */
 extern void edc_tool_set_exposure(struct edc_tool *tool, uint8_t exposure);
+extern void edc_tool_set_owner(struct edc_tool *tool, const char *owner);
 /* Install the tool's abort hook (kept out of edc_tool_new so the 17 existing constructions
  * did not have to grow a NULL argument). */
 extern void edc_tool_set_abort(struct edc_tool *tool, edc_tool_abort_fn abort);

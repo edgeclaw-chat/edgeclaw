@@ -41,6 +41,15 @@ struct edc_mcp_config
  *     no MCP servers -- a bad MCP config must never prevent the app from starting).
  * The file is always user-level; this function never looks at the working directory. */
 extern struct edc_mcp_config *edc_mcp_config_load(const char *edc_home, EdcError **error);
+
+/* Load MCP servers from an explicit config file path (project-level configs). A missing file
+ * returns NULL with no error; a malformed/invalid file returns NULL with |error| set. The caller
+ * is responsible for any permission policy on the file (project configs are lighter-gated). */
+extern struct edc_mcp_config *edc_mcp_config_load_path(const char *path, EdcError **error);
+
+/* Parse an already-parsed `mcpServers`-shaped JSON object into a config. The object is borrowed
+ * (not deleted). Used by project-format adapters that first normalise their own schema. */
+extern struct edc_mcp_config *edc_mcp_config_parse_object(cJSON *servers, EdcError **error);
 extern void edc_mcp_config_free(struct edc_mcp_config *cfg);
 
 /* Expand $VAR and ${VAR} in a string from the process environment. Returns an owned sds; when
