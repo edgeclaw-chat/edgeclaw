@@ -200,3 +200,35 @@ struct edc_mcp_config *edc_mcp_project_load(const char *workdir, unsigned tool_b
     sdsfree(path);
     return cfg;
 }
+
+struct edc_project_server_list *edc_mcp_project_discover(const char *workdir)
+{
+    struct edc_project_server_list *list = calloc(1, sizeof(*list));
+    if (!list || !workdir || !workdir[0])
+        return list;
+    static const unsigned kBits[] = {EDC_PROJECT_EDGECLAW, EDC_PROJECT_PI, EDC_PROJECT_OPENCODE, EDC_PROJECT_CLAUDE};
+    for (size_t b = 0; b < sizeof(kBits) / sizeof(kBits[0]); b++)
+    {
+        EdcError *error = NULL;
+        struct edc_mcp_config *cfg = edc_mcp_project_load(workdir, kBits[b], &error);
+        if (error)
+            edc_error_free(error);
+        if (!cfg)
+            continue;
+        for (int i = 0; i < cfg->count; i++)
+        {
+            const char *name = cfg->servers[i].name;
+            if (!name || !name[0])
+                continue;
+            list->items = realloc(list->items, (size_t)(list->count + 1) * sizeof(*list->items));
+            if (!list->items)
+                break;
+            struct edc_project_server *item = &list->items[list->count++];
+            item->tool_bit = kBits[b];
+            item->name = sdsnew(name);
+            item->key = sdscatprintf(sdsempty(), "%s/%s", edc_project_tool_name(kBits[b]), name);
+        }
+        edc_mcp_config_free(cfg);
+    }
+    return list;
+}

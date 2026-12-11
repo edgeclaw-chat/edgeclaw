@@ -9,6 +9,8 @@
  * "no execution before approval" rule testable.
  *
  * Tool ids are fixed so they can be used as keys in the session's persisted decision JSON. */
+#include "sds.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -26,12 +28,38 @@ enum
  * enough to execute anything. */
 unsigned edc_project_config_detect(const char *workdir, char *warn, size_t warn_cap);
 
-/* Stable tool id for an enum bit, or NULL. Used as the JSON key in the session decision. */
+/* Stable tool id for an enum bit, or NULL. */
 const char *edc_project_tool_name(unsigned bit);
 
-/* Render the persisted decision JSON for a set of chosen tool bits: every known tool gets a key,
- * true when chosen, false otherwise, e.g. {"edgeclaw":true,"pi":false,...}. |buf| must hold at
- * least 128 bytes. Returns |buf|. */
-char *edc_project_decision_json(unsigned chosen, char *buf, size_t cap);
+/* One discovered MCP server in a project config. |key| is "tool/name" and is the stable key used
+ * in the persisted decision JSON (two tools can both have a server named "filesystem"); |name|
+ * is the bare server name for display. Both owned by the list. */
+struct edc_project_server
+{
+    unsigned tool_bit;
+    sds key;  /* "edgeclaw/everything" */
+    sds name; /* "everything" */
+};
+
+/* Owned list of discovered project servers. */
+struct edc_project_server_list
+{
+    struct edc_project_server *items;
+    int count;
+};
+
+void edc_project_server_list_free(struct edc_project_server_list *list);
+
+/* Build the decision JSON for a set of selected server keys. |selected| is a NULL-terminated
+ * array of keys (tool/name); every key known to |discovered| gets true when selected, false
+ * otherwise, e.g. {"edgeclaw/everything":true,"pi/filesystem":false}. |buf| should be 512 bytes.
+ * Returns |buf|. */
+char *edc_project_decision_json(const struct edc_project_server_list *discovered,
+                                const char *const *selected, char *buf, size_t cap);
+
+/* Parse the decision JSON previously written by edc_project_decision_json: for each discovered
+ * key, set checked[i] when the JSON has that key true. Returns the number of checked keys. */
+int edc_project_decision_parse(const struct edc_project_server_list *discovered, const char *json,
+                               bool *checked);
 
 #endif /* __EDC_PROJECT_CONFIG_H__ */

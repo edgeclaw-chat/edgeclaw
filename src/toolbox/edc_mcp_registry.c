@@ -579,14 +579,16 @@ static bool drop_user_server(struct edc_mcp_registry *r, const char *name)
     return false;
 }
 
-int edc_mcp_registry_attach_project(struct edc_mcp_registry *r, const char *workdir, unsigned tool_bits)
+/* Shared attach: load each tool's config under |owner| and connect the enabled servers whose
+ * "tool/name" key passes |key_filter| (NULL = accept all). */
+static int attach_project_filtered(struct edc_mcp_registry *r, const char *owner, unsigned tool_bits,
+                                   const char *const *key_filter)
 {
-    if (!r || !workdir || !workdir[0] || r->closing)
+    if (!r || !owner || !owner[0] || r->closing)
         return 0;
-
     int attached = 0;
-    sds owner = edc_path_norm(workdir);
     static const unsigned kBits[] = {EDC_PROJECT_EDGECLAW, EDC_PROJECT_PI, EDC_PROJECT_OPENCODE, EDC_PROJECT_CLAUDE};
+    const char *tool_names[] = {"edgeclaw", "pi", "opencode", "claude"};
     for (size_t b = 0; b < sizeof(kBits) / sizeof(kBits[0]); b++)
     {
         if (!(tool_bits & kBits[b]))
@@ -610,17 +612,31 @@ int edc_mcp_registry_attach_project(struct edc_mcp_registry *r, const char *work
             struct edc_mcp_server_cfg *sc = &cfg->servers[i];
             if (!sc->enabled)
                 continue;
-            drop_user_server(r, sc->name); /* project config overrides a user-level server of same name */
+            sds key = sdscatprintf(sdsempty(), "%s/%s", tool_names[b], sc->name);
+            bool wanted = true;
+            if (key_filter)
+            {
+                wanted = false;
+                for (const char *const *k = key_filter; *k; k++)
+                    if (strcmp(*k, key) == 0)
+                    {
+                        wanted = true;
+                        break;
+                    }
+            }
+            sdsfree(key);
+            if (!wanted)
+                continue;
+            drop_user_server(r, sc->name);
             struct mcp_server *s = calloc(1, sizeof(*s));
             s->cfg = sc;
             s->owner = sdsdup(owner);
             s->registry = r;
             s->retry_timer.data = s;
             uv_timer_init(r->loop, &s->retry_timer);
-            const char *tool = edc_project_tool_name(kBits[b]);
             s->label = sdscatprintf(sdsempty(), "%s (%s, project/%s)", sc->name,
                                     sc->transport == EDC_MCP_TRANSPORT_HTTP ? "http" : "stdio",
-                                    tool ? tool : "?");
+                                    tool_names[b]);
             s->next = r->servers;
             r->servers = s;
             r->server_count++;
@@ -628,17 +644,38 @@ int edc_mcp_registry_attach_project(struct edc_mcp_registry *r, const char *work
             n++;
             start_server(s);
         }
-        /* Keep the parsed config alive while any of its servers is registered. */
-        struct project_cfg_holder *h = calloc(1, sizeof(*h));
-        h->owner = sdsdup(owner);
-        h->tool_bit = kBits[b];
-        h->cfg = cfg;
-        h->next = r->project_cfgs;
-        r->project_cfgs = h;
-        (void)n;
+        if (n > 0)
+        {
+            struct project_cfg_holder *h = calloc(1, sizeof(*h));
+            h->owner = sdsdup(owner);
+            h->tool_bit = kBits[b];
+            h->cfg = cfg;
+            h->next = r->project_cfgs;
+            r->project_cfgs = h;
+        }
+        else
+            edc_mcp_config_free(cfg);
     }
-    sdsfree(owner);
     return attached;
+}
+
+int edc_mcp_registry_attach_project(struct edc_mcp_registry *r, const char *workdir, unsigned tool_bits)
+{
+    sds owner = edc_path_norm(workdir);
+    int n = attach_project_filtered(r, owner, tool_bits, NULL);
+    sdsfree(owner);
+    return n;
+}
+
+int edc_mcp_registry_attach_project_keys(struct edc_mcp_registry *r, const char *workdir,
+                                         const char *const *keys)
+{
+    if (keys && !keys[0])
+        return 0; /* explicitly empty -> load none */
+    sds owner = edc_path_norm(workdir);
+    int n = attach_project_filtered(r, owner, ~0u, keys);
+    sdsfree(owner);
+    return n;
 }
 
 int edc_mcp_registry_detach_project(struct edc_mcp_registry *r, const char *workdir)

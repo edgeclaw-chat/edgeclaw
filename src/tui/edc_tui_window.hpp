@@ -133,7 +133,7 @@ class TUIWindow : public ::ftxui::ComponentBase, public control::IChannelHost, p
     void OnUpdateFound(std::string tag);
 
     // A session was created in a workdir with project agent config; open the selection dialog.
-    void OnProjectConfigPrompt(int64_t session_id, std::string workdir, unsigned bits);
+    void OnProjectConfigPrompt(int64_t session_id, std::string workdir, std::string findings);
 
     // Application port (lifetime tied to the window).
     port::IAppFacade *App()

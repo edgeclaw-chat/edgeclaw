@@ -474,14 +474,15 @@ TUIWindow::TUIWindow(int sandbox_override, int memo_extract_override, int mcp_ov
      * the banner would only appear at the user's next keystroke. */
     app_->SetUpdateObserver([this](std::string tag) { OnUpdateFound(std::move(tag)); });
 
-    /* The project-config dialog: one checkbox per detected tool + select-all. Its only coupling
-     * to the app is the decision callback; detection and loading stay behind the facade. */
-    project_config_dialog_ = std::make_shared<ui::ProjectConfigDialog>([this](unsigned chosen) {
-        app_->ApplyProjectMcpDecision(pending_project_session_id_, pending_project_workdir_, chosen);
+    /* The project-config dialog: one checkbox per discovered MCP server + select-all, native
+     * ftxui controls. Its only coupling to the app is the decision callback. */
+    project_config_dialog_ = std::make_shared<ui::ProjectConfigDialog>([this](const std::string &keys) {
+        app_->ApplyProjectMcpDecision(pending_project_session_id_, pending_project_workdir_, keys);
     });
-    app_->SetProjectConfigPromptObserver([this](int64_t session_id, std::string workdir, unsigned bits) {
-        OnProjectConfigPrompt(session_id, std::move(workdir), bits);
-    });
+    app_->SetProjectConfigPromptObserver(
+        [this](int64_t session_id, std::string workdir, std::string findings) {
+            OnProjectConfigPrompt(session_id, std::move(workdir), std::move(findings));
+        });
 
     // The transcript store owns the chat-log file I/O (path, append, replay); it
     // needs the app port for the workspace path and the symlink-safe writes.
@@ -2003,13 +2004,13 @@ void TUIWindow::OnUpdateFound(std::string tag)
         screen_->RequestAnimationFrame();
 }
 
-void TUIWindow::OnProjectConfigPrompt(int64_t session_id, std::string workdir, unsigned bits)
+void TUIWindow::OnProjectConfigPrompt(int64_t session_id, std::string workdir, std::string findings)
 {
-    if (!project_config_dialog_ || workdir.empty() || !bits)
+    if (!project_config_dialog_ || workdir.empty() || findings.empty())
         return;
     pending_project_session_id_ = session_id;
     pending_project_workdir_ = workdir;
-    project_config_dialog_->Open(workdir, bits);
+    project_config_dialog_->Open(workdir, findings);
     RequestFrame();
 }
 

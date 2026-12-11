@@ -579,31 +579,35 @@ void AppFacade::SetUpdateObserver(std::function<void(std::string tag)> observer)
 }
 
 void AppFacade::SetProjectConfigPromptObserver(
-    std::function<void(int64_t, std::string, unsigned)> observer)
+    std::function<void(int64_t, std::string, std::string)> observer)
 {
     project_config_prompt_observer_ = std::move(observer);
     if (app_)
         edc_app_set_project_config_prompt_observer(app_, &AppFacade::ProjectConfigPromptTrampoline, this);
 }
 
-void AppFacade::ProjectConfigPromptTrampoline(int64_t session_id, const char *workdir, unsigned bits, void *ud)
+void AppFacade::ProjectConfigPromptTrampoline(int64_t session_id, const char *workdir, const char *findings, void *ud)
 {
     AppFacade *self = static_cast<AppFacade *>(ud);
     if (!self || !self->project_config_prompt_observer_)
         return;
-    std::string copy = workdir ? workdir : "";
-    std::function<void(int64_t, std::string, unsigned)> observer = self->project_config_prompt_observer_;
+    /* Copy both strings here, on the loop thread, before posting to the UI thread. */
+    std::string wd_copy = workdir ? workdir : "";
+    std::string findings_copy = findings ? findings : "";
+    std::function<void(int64_t, std::string, std::string)> observer = self->project_config_prompt_observer_;
     IUiDispatcher *dispatcher = self->dispatcher_;
     if (!dispatcher)
         return;
-    dispatcher->Post([observer, session_id, copy, bits]() { observer(session_id, copy, bits); });
+    dispatcher->Post([observer, session_id, wd_copy, findings_copy]() {
+        observer(session_id, wd_copy, findings_copy);
+    });
     dispatcher->RequestFrame();
 }
 
-void AppFacade::ApplyProjectMcpDecision(int64_t session_id, const std::string &workdir, unsigned chosen)
+void AppFacade::ApplyProjectMcpDecision(int64_t session_id, const std::string &workdir, const std::string &keys)
 {
     if (app_)
-        edc_app_apply_project_mcp_decision(app_, session_id, workdir.c_str(), chosen);
+        edc_app_apply_project_mcp_decision(app_, session_id, workdir.c_str(), keys.c_str());
 }
 
 void AppFacade::EmitUpdateFoundForTest(const std::string &tag)

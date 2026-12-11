@@ -6,6 +6,7 @@
 #include "edc_compat.h"
 #include "edc_platform.h"
 #include "edc_config.h"
+#include "edc_mcp_project_parse.h"
 #include "edc_project_config.h"
 #include "edc_context.h"
 #include "edc_endpoint_probe.h"
@@ -144,13 +145,24 @@ bool edc_app_offer_project_config(struct edc_app *app, int64_t session_id, const
 {
     if (!app || !app->project_config_prompt || !workdir || !workdir[0])
         return false;
-    char warn[512];
-    unsigned bits = edc_project_config_detect(workdir, warn, sizeof warn);
-    if (warn[0])
-        log_warn("project config: %s", warn);
-    if (!bits)
+    struct edc_project_server_list *list = edc_mcp_project_discover(workdir);
+    if (!list || list->count == 0)
+    {
+        if (list)
+            edc_project_server_list_free(list);
         return false;
-    app->project_config_prompt(session_id, workdir, bits, app->project_config_prompt_ud);
+    }
+    /* findings = newline-separated "key|display-name"; the UI copies it on the loop thread. */
+    sds findings = sdsempty();
+    for (int i = 0; i < list->count; i++)
+    {
+        if (i)
+            findings = sdscat(findings, "\n");
+        findings = sdscatprintf(findings, "%s|%s", list->items[i].key, list->items[i].name);
+    }
+    app->project_config_prompt(session_id, workdir, findings, app->project_config_prompt_ud);
+    sdsfree(findings);
+    edc_project_server_list_free(list);
     return true;
 }
 
@@ -209,7 +221,7 @@ struct edc_app_op
     /* PROJECT_DECISION args. */
     int64_t session_id;
     sds workdir;
-    unsigned chosen;
+    sds selected_keys; /* comma-separated "tool/name" keys, or "" for none */
 
     uv_mutex_t mu;
     uv_cond_t done;
@@ -259,15 +271,36 @@ static void app_op_execute(struct edc_app *app, struct edc_app_op *op)
                                     : NULL;
         if (s)
         {
-            char json[128];
-            edc_project_decision_json(op->chosen, json, sizeof json);
+            /* Re-discover so the decision JSON covers the same key set that was offered. */
+            struct edc_project_server_list *discovered = edc_mcp_project_discover(op->workdir);
+            int count = 0;
+            sds *parts = sdssplitlen(op->selected_keys ? op->selected_keys : "", 
+                                     sdslen(op->selected_keys ? op->selected_keys : ""), ",", 1, &count);
+            const char **selected = count > 0 ? calloc((size_t)count + 1, sizeof(*selected)) : NULL;
+            if (selected)
+            {
+                int n = 0;
+                for (int i = 0; i < count; i++)
+                    if (sdslen(parts[i]))
+                        selected[n++] = parts[i];
+                selected[n] = NULL;
+            }
+            char json[512];
+            edc_project_decision_json(discovered, selected, json, sizeof json);
             edc_session_set_project_mcp_decision(s, json);
             /* Persist the decision immediately: "only asked once" survives a restart. */
             edc_state_store_flush(s, app->scheduler);
-            /* Load the project MCP servers the user ticked. Only edgeclaw's own mcp.json format
-             * is wired so far; the other tools' formats are added in the next batch. */
-            if ((op->chosen & EDC_PROJECT_EDGECLAW) && app->mcp_registry)
-                edc_mcp_registry_attach_project(app->mcp_registry, op->workdir, op->chosen);
+            /* Connect only the servers the user ticked, identified by their tool/name keys. */
+            if (app->mcp_registry)
+                edc_mcp_registry_attach_project_keys(app->mcp_registry, op->workdir, selected);
+            free(selected);
+            if (parts)
+            {
+                for (int i = 0; i < count; i++)
+                    sdsfree(parts[i]);
+                free(parts);
+            }
+            edc_project_server_list_free(discovered);
             op->result = true;
         }
         else
@@ -289,6 +322,7 @@ static void app_op_free(struct edc_app_op *op)
     sdsfree(op->dir);
     sdsfree(op->script_url);
     sdsfree(op->workdir);
+    sdsfree(op->selected_keys);
     uv_cond_destroy(&op->done);
     uv_mutex_destroy(&op->mu);
     free(op);
@@ -338,7 +372,7 @@ static bool app_defer_op(struct edc_app *app, struct edc_app_op *op)
 }
 
 bool edc_app_apply_project_mcp_decision(struct edc_app *app, int64_t session_id, const char *workdir,
-                                        unsigned chosen)
+                                        const char *selected_keys)
 {
     if (!app || !app->runner || !workdir || !workdir[0])
         return false;
@@ -349,7 +383,7 @@ bool edc_app_apply_project_mcp_decision(struct edc_app *app, int64_t session_id,
     op->app = app;
     op->session_id = session_id;
     op->workdir = sdsnew(workdir);
-    op->chosen = chosen;
+    op->selected_keys = sdsnew(selected_keys ? selected_keys : "");
     /* Marshalled onto the runner thread: writing the session and flushing the DB must not race
      * the scheduler. The caller (UI thread) waits, as update_start does. */
     return app_defer_op(app, op);

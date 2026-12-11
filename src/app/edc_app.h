@@ -35,20 +35,22 @@ typedef void (*edc_update_found_observer)(const char *tag, void *ud);
 extern void edc_app_set_update_observer(struct edc_app *app, edc_update_found_observer fn, void *ud);
 
 /* A session was just created in a workdir whose project config should be offered to the user.
- * |workdir| and the tool bits are only valid for the duration of the call; the observer must
- * marshal to its own thread and must not block (same contract as the update observer). */
+ * |findings| is a newline-separated list of "key|display-name" lines (one per discovered MCP
+ * server). All pointers are only valid for the duration of the call; the observer must marshal
+ * to its own thread (copying what it needs) and must not block, like the update observer. */
 typedef void (*edc_project_config_prompt_observer)(int64_t session_id, const char *workdir,
-                                                   unsigned tool_bits, void *ud);
+                                                   const char *findings, void *ud);
 extern void edc_app_set_project_config_prompt_observer(struct edc_app *app,
                                                        edc_project_config_prompt_observer fn, void *ud);
 /* Called from /session new after the session is bound. Must not block. Returns true when an
  * observer was invoked (i.e. there was something to prompt about). */
 extern bool edc_app_offer_project_config(struct edc_app *app, int64_t session_id, const char *workdir);
 
-/* Persist the user's decision on the identified session and (for chosen tools) load their MCP
- * config. Safe to call from any thread; marshalled onto the runner thread internally. */
+/* Persist the user's decision on the identified session and connect the selected MCP servers.
+ * |selected_keys| is a comma-separated list of "tool/name" keys (empty = load none). Safe to
+ * call from any thread; marshalled onto the runner thread internally. */
 extern bool edc_app_apply_project_mcp_decision(struct edc_app *app, int64_t session_id,
-                                               const char *workdir, unsigned chosen);
+                                               const char *workdir, const char *selected_keys);
 
 /* Diagnostic/test seam: read back a session's persisted project-MCP decision by numeric id.
  * Returns false when the session does not exist. Production never calls this. */
