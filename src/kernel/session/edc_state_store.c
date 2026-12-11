@@ -2581,6 +2581,24 @@ void edc_session_rows_free(struct edc_session_row *rows, int n)
     free(rows);
 }
 
+bool edc_state_store_session_message_count(int64_t session_id, size_t *out_count)
+{
+    if (out_count)
+        *out_count = 0;
+    if (!g_db || session_id <= 0 || !out_count)
+        return false;
+
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(g_db, "SELECT count(*) FROM messages WHERE session_id=?", -1, &st, NULL) != SQLITE_OK)
+        return false;
+    sqlite3_bind_int64(st, 1, (sqlite3_int64)session_id);
+    const bool ok = sqlite3_step(st) == SQLITE_ROW;
+    if (ok)
+        *out_count = (size_t)sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    return ok;
+}
+
 bool edc_state_store_list_sessions(struct edc_session_row **out, int *n)
 {
     if (out)
