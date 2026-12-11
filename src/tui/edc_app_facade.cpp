@@ -578,6 +578,34 @@ void AppFacade::SetUpdateObserver(std::function<void(std::string tag)> observer)
         edc_app_set_update_observer(app_, &AppFacade::UpdateFoundTrampoline, this);
 }
 
+void AppFacade::SetProjectConfigPromptObserver(
+    std::function<void(int64_t, std::string, unsigned)> observer)
+{
+    project_config_prompt_observer_ = std::move(observer);
+    if (app_)
+        edc_app_set_project_config_prompt_observer(app_, &AppFacade::ProjectConfigPromptTrampoline, this);
+}
+
+void AppFacade::ProjectConfigPromptTrampoline(int64_t session_id, const char *workdir, unsigned bits, void *ud)
+{
+    AppFacade *self = static_cast<AppFacade *>(ud);
+    if (!self || !self->project_config_prompt_observer_)
+        return;
+    std::string copy = workdir ? workdir : "";
+    std::function<void(int64_t, std::string, unsigned)> observer = self->project_config_prompt_observer_;
+    IUiDispatcher *dispatcher = self->dispatcher_;
+    if (!dispatcher)
+        return;
+    dispatcher->Post([observer, session_id, copy, bits]() { observer(session_id, copy, bits); });
+    dispatcher->RequestFrame();
+}
+
+void AppFacade::ApplyProjectMcpDecision(int64_t session_id, const std::string &workdir, unsigned chosen)
+{
+    if (app_)
+        edc_app_apply_project_mcp_decision(app_, session_id, workdir.c_str(), chosen);
+}
+
 void AppFacade::EmitUpdateFoundForTest(const std::string &tag)
 {
     /* Same static callback the update service invokes on the loop thread. It

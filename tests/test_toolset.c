@@ -824,6 +824,22 @@ static void test_search_preference_is_in_the_schema_description(void)
     edc_toolbox_free(tb);
 }
 
+static void test_tool_owner_setter(void)
+{
+    TEST("a tool's owner workdir can be set, cleared, and set on NULL safely");
+    struct edc_tool *t = edc_tool_new("mcp__proj__x", "desc", NULL, NULL);
+    CHECK(t != NULL, "a tool was created");
+    if (!t)
+        return;
+    CHECK(t->owner == NULL, "a fresh tool has no owner");
+    edc_tool_set_owner(t, "/work/repo");
+    CHECK(t->owner && strcmp(t->owner, "/work/repo") == 0, "owner is stored");
+    edc_tool_set_owner(t, "");
+    CHECK(t->owner == NULL, "an empty owner clears it");
+    edc_tool_set_owner(NULL, "/work/repo"); /* no crash */
+    edc_tool_free(t);
+}
+
 /* 模型的 pattern 是任意字符串。它进了 `sh -c` 的脚本，所以引号必须被真正关住 ——
  * 这条测试钉的就是"注入不成立"。 */
 /* find/grep 用同一个 glob 匹配器：`*` 与 `?`，且 `*` 不跨越 '/'
@@ -1164,6 +1180,7 @@ int main(void)
     test_search_preference_is_in_the_schema_description();
     test_read_file_window();
     test_read_capped();
+    test_tool_owner_setter();
     test_search_glob_matching();
     test_search_walks_a_real_tree();
     test_note_change_adding_a_direct_tool_rewrites_the_field();

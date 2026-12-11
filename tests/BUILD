@@ -218,6 +218,19 @@ cc_test(
 )
 
 cc_test(
+    name = "test_project_config",
+    srcs = [
+        "test_fs_util.h",
+        "test_project_config.c",
+    ],
+    deps = [
+        "//src/common:common",
+    ],
+    linkopts = LINK_OPTS,
+    target_compatible_with = POSIX_ONLY,
+)
+
+cc_test(
     name = "test_upgrade_script",
     srcs = ["test_upgrade_script.c"],
     deps = [
@@ -1756,6 +1769,19 @@ cc_test(
 
 # Registry end-to-end: mcp.json -> toolbox tool registration and tool call via a stdio server.
 cc_test(
+    name = "test_mcp_project_parse",
+    srcs = ["test_mcp_project_parse.c", "test_fs_util.h"],
+    deps = [
+        "//src/toolbox:toolbox",
+        "//src/common:common",
+        "@cjson//:cjson",
+        "@sds//:sds",
+    ],
+    linkopts = LINK_OPTS,
+    target_compatible_with = POSIX_ONLY,
+)
+
+cc_test(
     name = "test_mcp_registry",
     srcs = ["test_mcp_registry.c", "test_ws.h", "test_fs_util.h"],
     deps = [
@@ -2030,6 +2056,22 @@ cc_test(
     ],
     linkopts = LINK_OPTS,
     target_compatible_with = POSIX_ONLY,
+)
+
+cc_test(
+    name = "test_project_config_dialog",
+    srcs = ["test_project_config_dialog.cpp"],
+    deps = [
+        "//src/tui:tui",
+        "@ftxui//:dom",
+        "@ftxui//:screen",
+    ],
+    linkstatic = True,
+    linkopts = TUI_TEST_LINK_OPTS,
+    local_defines = select({
+        "//:debug": ["EDGECLAW_DEBUG"],
+        "//conditions:default": [],
+    }),
 )
 
 cc_test(

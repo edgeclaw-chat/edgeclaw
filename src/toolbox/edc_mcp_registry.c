@@ -1,5 +1,7 @@
 #include "edc_mcp_registry.h"
 #include "edc_mcp_config.h"
+#include "edc_mcp_project_parse.h"
+#include "edc_project_config.h" /* EDC_PROJECT_* bits */
 #include "edc_mcp_client.h"
 #include "edc_mcp_jsonrpc.h"
 #include "edc_mcp_transport.h"
@@ -7,6 +9,7 @@
 #include "edc_tools.h"
 #include "edc_toolset.h"
 #include "edc_config.h"
+#include "edc_file_utils.h" /* edc_path_join */
 #include "edc_sandbox.h"
 #include "edc_scheduler.h"
 #include "edc_session_manager.h"
@@ -46,9 +49,20 @@ struct mcp_tool_priv
     sds remote_name;
 };
 
+/* Project config lifetime: one parsed config per attached workdir, held by the registry so every
+ * project server can reference a cfg entry without owning it. */
+struct project_cfg_holder
+{
+    sds owner;
+    unsigned tool_bit;
+    struct edc_mcp_config *cfg;
+    struct project_cfg_holder *next;
+};
+
 struct mcp_server
 {
     struct edc_mcp_server_cfg *cfg;   /* owned copy from the config */
+    sds owner;                        /* NULL = user-level; canonical workdir = project-level */
     struct edc_mcp_transport *transport;
     struct edc_mcp_client *client;
     enum edc_mcp_client_state state;
@@ -83,7 +97,8 @@ struct edc_mcp_registry
     struct pending_call *calls;
     struct mcp_server *servers;
     int server_count;
-    struct edc_mcp_config *cfg; /* owns all server_cfg entries; freed at teardown */
+    struct edc_mcp_config *cfg; /* owns all USER-level server_cfg entries; freed at teardown */
+    struct project_cfg_holder *project_cfgs; /* project configs, one per attached workdir */
     int reconnect_count;        /* total automatic reconnect attempts (tests / panel) */
     bool closing;
 };
@@ -254,6 +269,8 @@ static void on_tools(void *ctx, struct edc_mcp_client *client, struct edc_mcp_to
         sds full_name = make_tool_name(server_name, d->name);
         struct edc_tool *tool = edc_tool_new(full_name, d->description, NULL, mcp_tool_exec);
         edc_tool_set_snippet(tool, d->description); /* deferred snippet carries the signature */
+        if (s->owner)
+            edc_tool_set_owner(tool, s->owner);
         edc_tool_set_keep_full_output(tool, true);
         edc_tool_set_abort(tool, mcp_tool_abort);
         struct mcp_tool_priv *priv = calloc(1, sizeof(*priv));
@@ -528,6 +545,154 @@ static void server_timer_closed(uv_handle_t *handle)
     free(s);
 }
 
+/* Replace a same-named user-level server with a project one. The project entry wins entirely,
+ * matching pi/opencode: the user-level server is detached and removed before the project server
+ * is installed. Returns true when a user-level server with |name| was removed. */
+static bool drop_user_server(struct edc_mcp_registry *r, const char *name)
+{
+    struct mcp_server **pp = &r->servers;
+    while (*pp)
+    {
+        struct mcp_server *s = *pp;
+        if (!s->owner && s->cfg && strcmp(s->cfg->name, name) == 0)
+        {
+            *pp = s->next;
+            uv_timer_stop(&s->retry_timer);
+            unregister_server_tools(s);
+            if (s->client)
+            {
+                edc_mcp_client_set_disconnect_cb(s->client, NULL, NULL);
+                edc_mcp_client_free(s->client);
+            }
+            if (s->transport) edc_mcp_transport_free(s->transport);
+            sdsfree(s->label);
+            if (s->tool_sig) sdsfree(s->tool_sig);
+            if (!uv_is_closing((uv_handle_t *)&s->retry_timer))
+                uv_close((uv_handle_t *)&s->retry_timer, server_timer_closed);
+            else
+                free(s);
+            r->server_count--;
+            return true;
+        }
+        pp = &s->next;
+    }
+    return false;
+}
+
+int edc_mcp_registry_attach_project(struct edc_mcp_registry *r, const char *workdir, unsigned tool_bits)
+{
+    if (!r || !workdir || !workdir[0] || r->closing)
+        return 0;
+
+    int attached = 0;
+    sds owner = edc_path_norm(workdir);
+    static const unsigned kBits[] = {EDC_PROJECT_EDGECLAW, EDC_PROJECT_PI, EDC_PROJECT_OPENCODE, EDC_PROJECT_CLAUDE};
+    for (size_t b = 0; b < sizeof(kBits) / sizeof(kBits[0]); b++)
+    {
+        if (!(tool_bits & kBits[b]))
+            continue;
+        EdcError *error = NULL;
+        struct edc_mcp_config *cfg = edc_mcp_project_load(owner, kBits[b], &error);
+        if (error)
+        {
+            log_warn("mcp: project config: %s", error->message);
+            edc_error_free(error);
+        }
+        if (!cfg || cfg->count == 0)
+        {
+            if (cfg)
+                edc_mcp_config_free(cfg);
+            continue;
+        }
+        int n = 0;
+        for (int i = 0; i < cfg->count; i++)
+        {
+            struct edc_mcp_server_cfg *sc = &cfg->servers[i];
+            if (!sc->enabled)
+                continue;
+            drop_user_server(r, sc->name); /* project config overrides a user-level server of same name */
+            struct mcp_server *s = calloc(1, sizeof(*s));
+            s->cfg = sc;
+            s->owner = sdsdup(owner);
+            s->registry = r;
+            s->retry_timer.data = s;
+            uv_timer_init(r->loop, &s->retry_timer);
+            const char *tool = edc_project_tool_name(kBits[b]);
+            s->label = sdscatprintf(sdsempty(), "%s (%s, project/%s)", sc->name,
+                                    sc->transport == EDC_MCP_TRANSPORT_HTTP ? "http" : "stdio",
+                                    tool ? tool : "?");
+            s->next = r->servers;
+            r->servers = s;
+            r->server_count++;
+            attached++;
+            n++;
+            start_server(s);
+        }
+        /* Keep the parsed config alive while any of its servers is registered. */
+        struct project_cfg_holder *h = calloc(1, sizeof(*h));
+        h->owner = sdsdup(owner);
+        h->tool_bit = kBits[b];
+        h->cfg = cfg;
+        h->next = r->project_cfgs;
+        r->project_cfgs = h;
+        (void)n;
+    }
+    sdsfree(owner);
+    return attached;
+}
+
+int edc_mcp_registry_detach_project(struct edc_mcp_registry *r, const char *workdir)
+{
+    if (!r || !workdir || !workdir[0])
+        return 0;
+    sds owner = edc_path_norm(workdir);
+    int removed = 0;
+    struct mcp_server **pp = &r->servers;
+    while (*pp)
+    {
+        struct mcp_server *s = *pp;
+        if (s->owner && strcmp(s->owner, owner) == 0)
+        {
+            *pp = s->next;
+            uv_timer_stop(&s->retry_timer);
+            unregister_server_tools(s);
+            if (s->client)
+            {
+                edc_mcp_client_set_disconnect_cb(s->client, NULL, NULL);
+                edc_mcp_client_free(s->client);
+            }
+            if (s->transport) edc_mcp_transport_free(s->transport);
+            sdsfree(s->label);
+            sdsfree(s->owner);
+            if (s->tool_sig) sdsfree(s->tool_sig);
+            if (!uv_is_closing((uv_handle_t *)&s->retry_timer))
+                uv_close((uv_handle_t *)&s->retry_timer, server_timer_closed);
+            else
+                free(s);
+            r->server_count--;
+            removed++;
+        }
+        pp = &s->next;
+    }
+    /* Drop the parsed config for this workdir now that no server references it. */
+    struct project_cfg_holder **hp = &r->project_cfgs;
+    while (*hp)
+    {
+        struct project_cfg_holder *h = *hp;
+        if (strcmp(h->owner, owner) == 0)
+        {
+            *hp = h->next;
+            edc_mcp_config_free(h->cfg);
+            sdsfree(h->owner);
+            free(h);
+        }
+        else
+            hp = &h->next;
+    }
+    sdsfree(owner);
+    return removed;
+}
+
 void edc_mcp_registry_free(struct edc_mcp_registry *r)
 {
     if (!r)
@@ -552,6 +717,7 @@ void edc_mcp_registry_free(struct edc_mcp_registry *r)
         }
         if (s->transport) edc_mcp_transport_free(s->transport);
         sdsfree(s->label);
+        sdsfree(s->owner);
         if (s->tool_sig) sdsfree(s->tool_sig);
         /* The retry timer handle is embedded in s; libuv writes to it in uv__finish_close, so
          * s may only be freed from the timer's close callback (which touches no field). */
@@ -562,6 +728,14 @@ void edc_mcp_registry_free(struct edc_mcp_registry *r)
         s = next;
     }
     if (r->cfg) edc_mcp_config_free(r->cfg);
+    while (r->project_cfgs)
+    {
+        struct project_cfg_holder *h = r->project_cfgs;
+        r->project_cfgs = h->next;
+        edc_mcp_config_free(h->cfg);
+        sdsfree(h->owner);
+        free(h);
+    }
     if (r->cacert) sdsfree(r->cacert);
     free(r);
 }

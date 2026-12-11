@@ -39,6 +39,17 @@
 #include <log.h>
 #include <string.h>
 
+/* Process-singleton hook: the app registers its project-config offer here at startup so
+ * /session new can ask it to prompt, without depending on the app type (which lives a layer up). */
+static edc_commands_project_config_offer g_project_config_offer = NULL;
+static void *g_project_config_offer_ud = NULL;
+
+void edc_commands_set_project_config_offer(edc_commands_project_config_offer fn, void *ud)
+{
+    g_project_config_offer = fn;
+    g_project_config_offer_ud = ud;
+}
+
 void edc_commands_reply(struct edc_reply_to to, const char *text)
 {
     /* Arguments are (channel type, MESSAGE type, content): the channel type is which
@@ -674,6 +685,13 @@ static bool edc_commands_handle_session_new(struct edc_session_manager *sm, stru
     }
     const char *bound = edc_session_get_workdir(sess);
     sdsfree(resolved);
+
+    /* If this workdir carries project agent config, offer to load its MCP servers. The offer is
+     * asynchronous (a dialog); the command does not wait and the decision is persisted on the
+     * session by the callback. Only a new session prompts -- switching/loading reads the stored
+     * decision instead. */
+    if (g_project_config_offer && bound && *bound)
+        g_project_config_offer(sess->session_id, bound, g_project_config_offer_ud);
     /* The old session keeps running in the background (a session is like a
      * terminal tab). Switching only changes active_index; persistence happens per
      * task and at exit. */

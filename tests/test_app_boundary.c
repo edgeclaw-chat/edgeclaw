@@ -40,6 +40,8 @@
 #include "edc_compat.h"
 #include "edc_config.h"
 #include "edc_models.h"
+#include "edc_project_config.h"
+#include "edc_session.h"
 #include "edc_update.h"
 #include "sds.h"
 
@@ -1043,6 +1045,86 @@ static void on_upgrade_done(bool ok, const char *detail, void *ud)
     (void)ud;
 }
 
+/* Capture what the project-config observer was handed. */
+static int64_t g_prompt_session_id = 0;
+static char g_prompt_workdir[512];
+static unsigned g_prompt_bits = 0;
+static int g_prompt_calls = 0;
+
+static void on_project_config_prompt(int64_t session_id, const char *workdir, unsigned bits, void *ud)
+{
+    (void)ud;
+    g_prompt_session_id = session_id;
+    snprintf(g_prompt_workdir, sizeof(g_prompt_workdir), "%s", workdir ? workdir : "");
+    g_prompt_bits = bits;
+    g_prompt_calls++;
+}
+
+static void test_project_config_offer_and_decision_on_a_real_app(void)
+{
+    TEST("project config: offer -> observer -> apply -> persisted decision");
+
+    int64_t sid = edc_app_test_active_session_id(g_app);
+    CHECK(sid != 0, "the app has an active session");
+
+    /* Make a workdir with an EdgeClaw project MCP config and bind nothing -- offer takes the
+     * workdir explicitly. Detection must find the edgeclaw bit. */
+    char workdir[512];
+    snprintf(workdir, sizeof(workdir), "%s/project-cfg", g_home);
+    char cfgdir[600];
+    snprintf(cfgdir, sizeof(cfgdir), "%s/.edgeclaw", workdir);
+    test_mkdir_p(cfgdir);
+    char cfgfile[700];
+    snprintf(cfgfile, sizeof(cfgfile), "%s/mcp.json", cfgdir);
+    FILE *f = fopen(cfgfile, "wb");
+    CHECK(f != NULL, "a project mcp.json was created");
+    if (f)
+    {
+        fputs("{\"mcpServers\":{}}", f);
+        fclose(f);
+    }
+
+    g_prompt_calls = 0;
+    g_prompt_bits = 0;
+    edc_app_set_project_config_prompt_observer(g_app, on_project_config_prompt, g_app);
+    const bool offered = edc_app_offer_project_config(g_app, sid, workdir);
+    CHECK(offered, "offer reports that a prompt was fired");
+    CHECK(g_prompt_calls == 1, "the observer was called exactly once");
+    CHECK(g_prompt_session_id == sid, "the observer got the session id");
+    CHECK(g_prompt_bits == EDC_PROJECT_EDGECLAW, "the observer got the edgeclaw bit");
+    CHECK(strcmp(g_prompt_workdir, workdir) == 0, "the observer got the workdir");
+
+    /* Apply a decision that loads only pi (not the offered edgeclaw) -- chosen is a subset the
+     * user ticked. The persisted JSON must mark exactly that tool true. */
+    const unsigned chosen = EDC_PROJECT_PI;
+    CHECK(edc_app_apply_project_mcp_decision(g_app, sid, workdir, chosen), "the decision was applied");
+    char decision[256] = {0};
+    CHECK(edc_app_test_session_project_mcp_decision(g_app, sid, decision, sizeof decision),
+          "the decision can be read back");
+    CHECK(strcmp(decision, "{\"edgeclaw\":false,\"pi\":true,\"opencode\":false,\"claude\":false}") == 0,
+          "the persisted decision marks exactly the chosen tool true");
+
+    /* Unregister so subsequent tests are unaffected. */
+    edc_app_set_project_config_prompt_observer(g_app, NULL, NULL);
+
+    /* NULL/degenerate guards must be no-ops, not crashes. */
+    edc_app_set_project_config_prompt_observer(NULL, NULL, NULL);
+    CHECK(!edc_app_offer_project_config(NULL, sid, workdir), "offer on NULL app is false");
+    CHECK(!edc_app_offer_project_config(g_app, sid, ""), "offer with empty workdir is false");
+    CHECK(!edc_app_offer_project_config(g_app, sid, NULL), "offer with NULL workdir is false");
+    CHECK(!edc_app_apply_project_mcp_decision(NULL, sid, workdir, 0), "apply on NULL app is false");
+    CHECK(!edc_app_apply_project_mcp_decision(g_app, sid, "", 0), "apply with empty workdir is false");
+    {
+        char buf[64];
+        CHECK(!edc_app_test_session_project_mcp_decision(NULL, sid, buf, sizeof buf),
+              "decision read on NULL app is false");
+        CHECK(edc_app_test_active_session_id(NULL) == 0, "active session id on NULL app is 0");
+    }
+    /* Session decision accessors' degenerate inputs. */
+    CHECK(strcmp(edc_session_get_project_mcp_decision(NULL), "") == 0, "a NULL session has no decision");
+    edc_session_set_project_mcp_decision(NULL, "{\"pi\":true}"); /* no crash */
+}
+
 static void test_update_surface_on_a_real_app()
 {
     TEST("the update surface answers on a real app");
@@ -1428,6 +1510,7 @@ int main(int argc, char **argv)
     test_write_file_and_ensure_parent_dir();
     test_ensure_parent_dir_refuses_what_is_not_a_path();
 
+    test_project_config_offer_and_decision_on_a_real_app();
     test_update_surface_on_a_real_app();
     test_update_start_when_installed();
     test_update_completion_callback();

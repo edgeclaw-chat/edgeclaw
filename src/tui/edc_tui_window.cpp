@@ -474,6 +474,15 @@ TUIWindow::TUIWindow(int sandbox_override, int memo_extract_override, int mcp_ov
      * the banner would only appear at the user's next keystroke. */
     app_->SetUpdateObserver([this](std::string tag) { OnUpdateFound(std::move(tag)); });
 
+    /* The project-config dialog: one checkbox per detected tool + select-all. Its only coupling
+     * to the app is the decision callback; detection and loading stay behind the facade. */
+    project_config_dialog_ = std::make_shared<ui::ProjectConfigDialog>([this](unsigned chosen) {
+        app_->ApplyProjectMcpDecision(pending_project_session_id_, pending_project_workdir_, chosen);
+    });
+    app_->SetProjectConfigPromptObserver([this](int64_t session_id, std::string workdir, unsigned bits) {
+        OnProjectConfigPrompt(session_id, std::move(workdir), bits);
+    });
+
     // The transcript store owns the chat-log file I/O (path, append, replay); it
     // needs the app port for the workspace path and the symlink-safe writes.
 
@@ -1336,6 +1345,9 @@ void TUIWindow::SyncTheme()
      * The update dialog is checked first: it appears while the app is in use, the wizard only on
      * first run, and if both were somehow open the newer question is the update. */
     const auto &pal = style::palette();
+    if (project_config_dialog_ && project_config_dialog_->IsOpen())
+        return edc::ModalOverlay(base | ::ftxui::dim, project_config_dialog_->Render(),
+                                 ui::ProjectConfigDialog::PanelWidth(), pal.window_bg, pal.dialog_bg);
     if (update_dialog_ && update_dialog_->IsOpen())
         return edc::ModalOverlay(base | ::ftxui::dim, update_dialog_->Render(),
                                  ui::UpdateDialog::PanelWidth(), pal.window_bg, pal.dialog_bg);
@@ -1410,6 +1422,9 @@ bool TUIWindow::OnEvent(::ftxui::Event event)
     // The update dialog, like the setup wizard, is a modal: while it is open it owns every
     // event. It comes first because it can appear while the wizard's state is irrelevant, and
     // because Esc on it must abandon the upgrade rather than fall through to the input box.
+    if (project_config_dialog_ && project_config_dialog_->IsOpen())
+        return project_config_dialog_->OnEvent(event);
+
     if (update_dialog_ && update_dialog_->IsOpen())
         return update_dialog_->OnEvent(event);
 
@@ -1986,6 +2001,16 @@ void TUIWindow::OnUpdateFound(std::string tag)
     update_tag_ = std::move(tag);
     if (screen_)
         screen_->RequestAnimationFrame();
+}
+
+void TUIWindow::OnProjectConfigPrompt(int64_t session_id, std::string workdir, unsigned bits)
+{
+    if (!project_config_dialog_ || workdir.empty() || !bits)
+        return;
+    pending_project_session_id_ = session_id;
+    pending_project_workdir_ = workdir;
+    project_config_dialog_->Open(workdir, bits);
+    RequestFrame();
 }
 
 void TUIWindow::RequestFrame()

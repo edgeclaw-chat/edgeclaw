@@ -21,6 +21,14 @@ extern struct edc_mcp_registry *edc_mcp_registry_new(struct uv_loop_s *loop, str
                                                      const char *cacert);
 extern void edc_mcp_registry_free(struct edc_mcp_registry *r);
 
+/* Project-level servers for a session's workdir, installed only after the user opted in.
+ * attach parses <workdir>/.edgeclaw/mcp.json, connects its servers and registers their tools;
+ * detach tears them all down. Both run on the runner thread and return the number of servers
+ * attached/removed. tool_bits selects which project formats to load (only the edgeclaw bit is
+ * wired so far). */
+extern int edc_mcp_registry_attach_project(struct edc_mcp_registry *r, const char *workdir, unsigned tool_bits);
+extern int edc_mcp_registry_detach_project(struct edc_mcp_registry *r, const char *workdir);
+
 /* Manual controls from /mcp. All on the runner thread. */
 extern void edc_mcp_registry_reconnect(struct edc_mcp_registry *r, const char *name);
 extern void edc_mcp_registry_set_enabled(struct edc_mcp_registry *r, const char *name, bool enabled);

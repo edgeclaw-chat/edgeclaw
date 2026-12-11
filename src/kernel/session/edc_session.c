@@ -197,8 +197,26 @@ void edc_session_free(struct edc_session *session)
     sdsfree(session->name);
     sdsfree(session->history_dir);
     sdsfree(session->workdir);
+    sdsfree(session->project_mcp_decision);
     sdsfree(session->last_local_cmd);
     free(session);
+}
+
+const char *edc_session_get_project_mcp_decision(const struct edc_session *session)
+{
+    if (!session || !session->project_mcp_decision)
+        return "";
+    return session->project_mcp_decision;
+}
+
+void edc_session_set_project_mcp_decision(struct edc_session *session, const char *json)
+{
+    if (!session)
+        return;
+    sdsfree(session->project_mcp_decision);
+    session->project_mcp_decision = NULL;
+    if (json && json[0])
+        session->project_mcp_decision = sdsnew(json);
 }
 
 size_t edc_session_get_message_count(struct edc_session *session)

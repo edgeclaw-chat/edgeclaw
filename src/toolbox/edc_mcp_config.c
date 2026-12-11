@@ -271,12 +271,21 @@ struct edc_mcp_config *edc_mcp_config_load(const char *edc_home, EdcError **erro
     if (!edc_home)
         return NULL;
     sds path = edc_path_join(edc_home, "mcp.json", NULL);
+    /* The user-level file may hold credentials in headers/env; 0600 is the right mode. */
+    if (edc_file_exists(path) && !edc_file_restrict_owner(path))
+        log_warn("mcp: cannot restrict mcp.json to its owner");
+    struct edc_mcp_config *cfg = edc_mcp_config_load_path(path, error);
+    sdsfree(path);
+    return cfg;
+}
+
+struct edc_mcp_config *edc_mcp_config_load_path(const char *path, EdcError **error)
+{
+    if (!path || !path[0])
+        return NULL;
     /* A missing file is the normal case (no MCP servers configured), not an error. */
     if (!edc_file_exists(path))
-    {
-        sdsfree(path);
         return NULL;
-    }
     sds content = edc_file_read(path, error);
     if (!content)
     {
@@ -286,17 +295,7 @@ struct edc_mcp_config *edc_mcp_config_load(const char *edc_home, EdcError **erro
             edc_error_free(*error);
             *error = NULL;
         }
-        sdsfree(path);
         return NULL;
-    }
-    sdsfree(path);
-
-    /* The file may hold credentials in headers/env; 0600 is the right mode. */
-    {
-        sds p = edc_path_join(edc_home, "mcp.json", NULL);
-        if (!edc_file_restrict_owner(p))
-            log_warn("mcp: cannot restrict mcp.json to its owner");
-        sdsfree(p);
     }
 
     /* cJSON_GetErrorPtr() points INTO |content|, so it must never be formatted after the
@@ -318,10 +317,22 @@ struct edc_mcp_config *edc_mcp_config_load(const char *edc_home, EdcError **erro
         return NULL;
     }
 
+    struct edc_mcp_config *cfg = edc_mcp_config_parse_object(servers, error);
+    cJSON_Delete(root);
+    return cfg;
+}
+
+struct edc_mcp_config *edc_mcp_config_parse_object(cJSON *servers, EdcError **error)
+{
+    if (!cJSON_IsObject(servers))
+    {
+        edc_error_set(error, EDC_ERR_INVAL, "missing 'mcpServers' object");
+        return NULL;
+    }
+
     struct edc_mcp_config *cfg = calloc(1, sizeof(*cfg));
     if (!cfg)
     {
-        cJSON_Delete(root);
         edc_error_set(error, EDC_ERR_FAILED, "mcp.json: out of memory");
         return NULL;
     }
@@ -329,7 +340,6 @@ struct edc_mcp_config *edc_mcp_config_load(const char *edc_home, EdcError **erro
     cfg->servers = calloc((size_t)(n > 0 ? n : 1), sizeof(*cfg->servers));
     if (!cfg->servers)
     {
-        cJSON_Delete(root);
         free(cfg);
         edc_error_set(error, EDC_ERR_FAILED, "mcp.json: out of memory");
         return NULL;
@@ -346,13 +356,11 @@ struct edc_mcp_config *edc_mcp_config_load(const char *edc_home, EdcError **erro
                 server_cfg_free(&cfg->servers[i]);
             free(cfg->servers);
             free(cfg);
-            cJSON_Delete(root);
-            return NULL;
+                return NULL;
         }
         parsed++;
         cfg->count = parsed;
         entry = entry->next;
     }
-    cJSON_Delete(root);
     return cfg;
 }

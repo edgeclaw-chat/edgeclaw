@@ -84,6 +84,7 @@ static const char *const EDC_SCHEMA_SQL =
     "  memo_next_seq         INTEGER NOT NULL DEFAULT 0,"
     "  memo_next_entry_id    INTEGER NOT NULL DEFAULT 0,"
     "  memo_pruned_before    INTEGER NOT NULL DEFAULT 0,"
+    "  project_mcp_decision  TEXT NOT NULL DEFAULT '',"
     "  updated_at            INTEGER NOT NULL"
     ");"
     "CREATE UNIQUE INDEX IF NOT EXISTS sessions_one_active ON sessions(is_active) WHERE is_active=1;"
@@ -876,11 +877,11 @@ static bool run_stmt(sqlite3 *db, const char *sql, const char *what,
 
 static const char *INSERT_SESSION =
     "INSERT INTO sessions(session_id,name,created_at,last_active,workdir,active_task_id,"
-    "foreground_group_id,next_completion_seq,updated_at) VALUES(?,?,?,?,?,?,?,?,?) "
+    "foreground_group_id,next_completion_seq,project_mcp_decision,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) "
     "ON CONFLICT(session_id) DO UPDATE SET name=excluded.name,created_at=excluded.created_at,"
     "last_active=excluded.last_active,workdir=excluded.workdir,active_task_id=excluded.active_task_id,"
     "foreground_group_id=excluded.foreground_group_id,next_completion_seq=excluded.next_completion_seq,"
-    "updated_at=excluded.updated_at";
+    "project_mcp_decision=excluded.project_mcp_decision,updated_at=excluded.updated_at";
 
 struct session_bind
 {
@@ -909,7 +910,11 @@ static void bind_session(sqlite3_stmt *st, void *ctx)
     else
         sqlite3_bind_null(st, 7);
     bind_num(st, 8, (double)s->next_completion_seq);
-    sqlite3_bind_int64(st, 9, (sqlite3_int64)time(NULL));
+    {
+        const char *decision = s->project_mcp_decision ? s->project_mcp_decision : "";
+        sqlite3_bind_text(st, 9, decision, -1, SQLITE_TRANSIENT);
+    }
+    sqlite3_bind_int64(st, 10, (sqlite3_int64)time(NULL));
 }
 
 static const char *INSERT_GROUP =
@@ -1838,7 +1843,8 @@ bool edc_state_store_load(struct edc_session *session, struct edc_scheduler *sch
         if (sqlite3_prepare_v2(g_db,
                                "SELECT name,created_at,last_active,workdir,active_task_id,"
                                "foreground_group_id,next_completion_seq,memo_next_seq,"
-                               "memo_next_entry_id,memo_pruned_before FROM sessions WHERE session_id=?",
+                               "memo_next_entry_id,memo_pruned_before,project_mcp_decision "
+                               "FROM sessions WHERE session_id=?",
                                -1, &st, NULL) != SQLITE_OK)
             goto done;
         sqlite3_bind_int64(st, 1, (sqlite3_int64)session_id);
@@ -1883,6 +1889,12 @@ bool edc_state_store_load(struct edc_session *session, struct edc_scheduler *sch
                 edc_error_free(werr);
             }
             sdsfree(cwd);
+        }
+
+        {
+            const char *decision = col_str(st, 10);
+            if (decision && *decision)
+                edc_session_set_project_mcp_decision(session, decision);
         }
 
         edc_session_memory_free(session->memo);

@@ -27,7 +27,7 @@ struct edc_scheduler;
 
 /* Schema version. Bump together with any DDL change. Deliberately a single number: there is
  * nothing to be compatible with. */
-#define EDC_DB_VERSION 20
+#define EDC_DB_VERSION 21
 
 /* Open <workspace>/edgeclaw.db for the lifetime of the process. Refuses, logging why, when: the
  * database, its -wal or -shm is a symlink (the workspace is model-writable); the resolved file is

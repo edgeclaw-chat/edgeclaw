@@ -384,6 +384,10 @@ static void test_roundtrip(void)
      * launch dir on load). Bind explicitly so the round-trip compares a real value and no
      * load-time pinning can change it between the two dumps. */
     CHECK(edc_session_set_workdir(s1, g_dir, NULL), "bind s1 workdir");
+    /* v21: a project-MCP decision must survive the round trip too. Use a multi-tool JSON
+     * value (not a single default) so a column that is never written, or always written as
+     * '', cannot pass. */
+    edc_session_set_project_mcp_decision(s1, "{\"edgeclaw\":true,\"pi\":false}");
     struct edc_scheduler *sched1 = edc_scheduler_new(cfg);
     install_sessions(sched1, s1);
     build_fixture(s1, sched1);
@@ -440,6 +444,10 @@ static void test_roundtrip(void)
         CHECK(reloaded_g1 != NULL, "v10: the reduced-budget group was loaded back");
         CHECK(reloaded_g1 && reloaded_g1->fold_corpus_budget == 32768,
               "v10: fold_corpus_budget survives a restart (32768, not the full-cap 0)");
+
+        /* v21: the per-session project-MCP decision comes back byte-for-byte. */
+        CHECK(strcmp(edc_session_get_project_mcp_decision(s2), "{\"edgeclaw\":true,\"pi\":false}") == 0,
+              "v21: project_mcp_decision survives a restart");
     }
 
     CHECK(edc_state_store_flush(s2, sched2), "flush the reloaded session");

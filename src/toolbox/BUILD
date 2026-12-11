@@ -9,6 +9,7 @@ cc_library(
         "edc_mcp_client.c",
         "edc_mcp_config.c",
         "edc_mcp_jsonrpc.c",
+        "edc_mcp_project_parse.c",
         "edc_mcp_registry.c",
         "edc_mcp_transport.c",
         "edc_mcp_transport_http.c",
@@ -31,6 +32,7 @@ cc_library(
     hdrs = [
         "edc_mcp_client.h",
         "edc_mcp_config.h",
+        "edc_mcp_project_parse.h",
         "edc_mcp_jsonrpc.h",
         "edc_mcp_registry.h",
         "edc_mcp_transport.h",

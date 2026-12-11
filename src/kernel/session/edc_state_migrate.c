@@ -792,6 +792,28 @@ static bool verify_v20(sqlite3 *db, char *err, size_t cap)
     return true;
 }
 
+static bool step_v20_to_v21(sqlite3 *db, char *err, size_t cap)
+{
+    /* Each session remembers its own decision about project-level MCP config. A single TEXT
+     * column holds a compact JSON object keyed by tool id; '' means "not decided yet". Idempotent
+     * via has_column so a half-applied step can be repaired on retry. */
+    if (has_column(db, "sessions", "project_mcp_decision"))
+        return true;
+    return run_sql(db,
+                   "ALTER TABLE sessions ADD COLUMN project_mcp_decision TEXT NOT NULL DEFAULT ''",
+                   "add sessions.project_mcp_decision (v21)", err, cap);
+}
+
+static bool verify_v21(sqlite3 *db, char *err, size_t cap)
+{
+    if (!has_column(db, "sessions", "project_mcp_decision"))
+    {
+        set_err(err, cap, "v21 is stamped but sessions lacks project_mcp_decision");
+        return false;
+    }
+    return true;
+}
+
 static const struct edc_migration EDC_MIGRATIONS[] = {
     {7, step_v7_to_v8, verify_v8},
     {8, step_v8_to_v9, verify_v9},
@@ -806,6 +828,7 @@ static const struct edc_migration EDC_MIGRATIONS[] = {
     {17, step_v17_to_v18, verify_v18},
     {18, step_v18_to_v19, verify_v19},
     {19, step_v19_to_v20, verify_v20},
+    {20, step_v20_to_v21, verify_v21},
     {0, NULL, NULL},
 };
 

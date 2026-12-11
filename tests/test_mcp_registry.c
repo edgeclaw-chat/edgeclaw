@@ -427,6 +427,54 @@ int main(void)
 
             /* Runs last: it creates its own session/group fixtures in |sched|. */
             test_backfill_notifies_each_group_once(conf, tb, r, sched, sm);
+
+            /* A project-level config attaches only after an explicit opt-in: a python stdio
+             * server under a workdir's .edgeclaw/mcp.json registers its tool, and detach removes
+             * it again. Uses a distinct server name so the user-level "fake" stays untouched. */
+            printf("\n-- project MCP attach / detach\n");
+            char projdir[600], projcfg[700];
+            snprintf(projdir, sizeof(projdir), "%s/project", home);
+            mkdir(projdir, 0700);
+            char projedcdir[650];
+            snprintf(projedcdir, sizeof(projedcdir), "%s/.edgeclaw", projdir);
+            mkdir(projedcdir, 0700);
+            snprintf(projcfg, sizeof(projcfg), "%s/mcp.json", projedcdir);
+            {
+                FILE *pf = fopen(projcfg, "w");
+                fprintf(pf, "{\"mcpServers\":{\"proj\":{\"command\":\"python3\",\"args\":[\"%s\",\"%s\",\"%s\"]}}}",
+                        script, extra_path, empty_path);
+                fclose(pf);
+            }
+            const int before_count = edc_mcp_registry_server_count(r);
+            int attached = edc_mcp_registry_attach_project(r, projdir, 1u /* EDGECLAW bit */);
+            CHECK(attached == 1, "one project server attached");
+            CHECK(edc_mcp_registry_server_count(r) == before_count + 1, "server count grew by one");
+            for (int i = 0; i < 300 && !edc_toolbox_find(tb, "mcp__proj__hello"); i++)
+            {
+                uv_run(&loop, UV_RUN_NOWAIT);
+                uv_sleep(10);
+            }
+            CHECK(edc_toolbox_find(tb, "mcp__proj__hello") != NULL,
+                  "the project server's tool is registered after opt-in");
+
+            /* Execution-side owner guard: a project tool cannot be called from a non-task
+             * context (no session bound to its workdir). The user-level "fake" tool still can. */
+            seen_call = false;
+            got_error = 0;
+            {
+                struct edc_toolbox_call_ctx *gctx = edc_toolbox_call_ctx_new(tb, 0, NULL, NULL, NULL);
+                cJSON *args = cJSON_CreateObject();
+                edc_toolbox_exec(gctx, "mcp__proj__hello", args, tool_done);
+                cJSON_Delete(args);
+                CHECK(seen_call && got_error == 1, "a project tool is refused outside its workdir");
+            }
+            seen_call = false;
+            got_error = 0;
+            int removed = edc_mcp_registry_detach_project(r, projdir);
+            CHECK(removed == 1, "the project server was detached");
+            CHECK(edc_toolbox_find(tb, "mcp__proj__hello") == NULL,
+                  "the project server's tool is unregistered after detach");
+            CHECK(edc_mcp_registry_server_count(r) == before_count, "server count is back to baseline");
         }
         edc_mcp_registry_free(r);
     }

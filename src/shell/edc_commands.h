@@ -8,6 +8,7 @@
 #include "sds.h"
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 struct edc_actor;
 struct edc_channel_message;
 struct edc_config;
@@ -127,5 +128,11 @@ extern void edc_commands_announce_task(struct edc_reply_to to, const struct edc_
  * longer relays it (and need not hold a function pointer). */
 struct edc_scheduler; /* fwd */
 extern void edc_commands_bind_scheduler(struct edc_scheduler *sched);
+
+/* Process-singleton hook for project-config detection at /session new. The app registers
+ * edc_app_offer_project_config() here at startup; NULL (headless/no observer) means no prompt.
+ * Kept as a callback slot so the command layer does not depend on the app type. */
+typedef bool (*edc_commands_project_config_offer)(int64_t session_id, const char *workdir, void *ud);
+extern void edc_commands_set_project_config_offer(edc_commands_project_config_offer fn, void *ud);
 
 #endif
