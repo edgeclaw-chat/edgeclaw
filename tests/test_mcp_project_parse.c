@@ -116,6 +116,44 @@ int main(void)
     if (cfg)
         edc_mcp_config_free(cfg);
 
+    /* opencode fallback: only the root opencode.json exists (no .opencode/). Uses the
+     * non-JSONC path and the "mcp" section. */
+    {
+        char sub[1200];
+        snprintf(sub, sizeof sub, "%s/fallback", root);
+        test_mkdir_p(sub);
+        char opj[1250];
+        snprintf(opj, sizeof opj, "%s/opencode.json", sub);
+        write_file(opj, "{\"mcp\":{\"web\":{\"type\":\"remote\",\"url\":\"https://w.test/mcp\"}}}");
+        error = NULL;
+        struct edc_mcp_config *fc = edc_mcp_project_load(sub, EDC_PROJECT_OPENCODE, &error);
+        CHECK(fc != NULL && fc->count == 1, "opencode falls back to root opencode.json");
+        if (fc)
+            edc_mcp_config_free(fc);
+    }
+
+    /* JSONC with comment markers inside a string and an escaped quote: those must survive
+     * stripping. A trailing // comment with no newline must not eat the closing brace. */
+    {
+        char oc2[1200], oc2cfg[1250];
+        snprintf(oc2, sizeof oc2, "%s/jsonc2", root);
+        test_mkdir_p(oc2);
+        snprintf(oc2cfg, sizeof oc2cfg, "%s/.opencode", oc2);
+        test_mkdir_p(oc2cfg);
+        snprintf(oc2cfg, sizeof oc2cfg, "%s/.opencode/opencode.jsonc", oc2);
+        write_file(oc2cfg,
+                   "{\"mcp\":{\"s\":{\"command\":[\"python3\"],"
+                   "\"description\":\"see https://x.test/a/*b \\\"quoted\\\"\","
+                   "\"disabled\":false}}}// trailing");
+        struct edc_mcp_config *jc = edc_mcp_project_load(oc2, EDC_PROJECT_OPENCODE, &error);
+        CHECK(jc != NULL && jc->count == 1, "JSONC with comment-like string content still parses");
+        if (jc)
+            edc_mcp_config_free(jc);
+    }
+
+    /* Unknown tool bit -> NULL, no config. */
+    CHECK(edc_mcp_project_load(root, 1u << 7, &error) == NULL, "an unknown tool bit loads nothing");
+
     /* Malformed config: error is set. */
     snprintf(pi_cfg, sizeof pi_cfg, "%s/.pi/mcp.json", root);
     write_file(pi_cfg, "{ not json");

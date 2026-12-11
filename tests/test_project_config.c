@@ -45,6 +45,16 @@ int main(void)
 
     char warn[512];
 
+    /* Degenerate inputs. */
+    CHECK(edc_project_config_detect(NULL, warn, sizeof warn) == 0, "a NULL workdir detects nothing");
+    CHECK(edc_project_config_detect("", warn, sizeof warn) == 0, "an empty workdir detects nothing");
+    CHECK(edc_project_config_detect(root, NULL, 0) == 0, "a NULL warn buffer is tolerated");
+    {
+        char json[128];
+        CHECK(edc_project_decision_json(0, NULL, 0) == NULL, "decision JSON tolerates a NULL buffer");
+        CHECK(edc_project_decision_json(0, json, sizeof json) == json, "decision JSON returns the buffer");
+    }
+
     /* Empty directory: nothing. */
     CHECK(edc_project_config_detect(root, warn, sizeof warn) == 0, "an empty workdir detects nothing");
     CHECK(warn[0] == '\0', "no warning on an empty workdir");

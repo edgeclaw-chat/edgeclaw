@@ -1105,6 +1105,20 @@ static void test_project_config_offer_and_decision_on_a_real_app(void)
 
     /* Unregister so subsequent tests are unaffected. */
     edc_app_set_project_config_prompt_observer(g_app, NULL, NULL);
+
+    /* NULL/degenerate guards must be no-ops, not crashes. */
+    edc_app_set_project_config_prompt_observer(NULL, NULL, NULL);
+    CHECK(!edc_app_offer_project_config(NULL, sid, workdir), "offer on NULL app is false");
+    CHECK(!edc_app_offer_project_config(g_app, sid, ""), "offer with empty workdir is false");
+    CHECK(!edc_app_offer_project_config(g_app, sid, NULL), "offer with NULL workdir is false");
+    CHECK(!edc_app_apply_project_mcp_decision(NULL, sid, workdir, 0), "apply on NULL app is false");
+    CHECK(!edc_app_apply_project_mcp_decision(g_app, sid, "", 0), "apply with empty workdir is false");
+    {
+        char buf[64];
+        CHECK(!edc_app_test_session_project_mcp_decision(NULL, sid, buf, sizeof buf),
+              "decision read on NULL app is false");
+        CHECK(edc_app_test_active_session_id(NULL) == 0, "active session id on NULL app is 0");
+    }
 }
 
 static void test_update_surface_on_a_real_app()
