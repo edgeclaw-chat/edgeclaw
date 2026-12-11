@@ -1048,15 +1048,15 @@ static void on_upgrade_done(bool ok, const char *detail, void *ud)
 /* Capture what the project-config observer was handed. */
 static int64_t g_prompt_session_id = 0;
 static char g_prompt_workdir[512];
-static unsigned g_prompt_bits = 0;
+static char g_prompt_findings[512];
 static int g_prompt_calls = 0;
 
-static void on_project_config_prompt(int64_t session_id, const char *workdir, unsigned bits, void *ud)
+static void on_project_config_prompt(int64_t session_id, const char *workdir, const char *findings, void *ud)
 {
     (void)ud;
     g_prompt_session_id = session_id;
     snprintf(g_prompt_workdir, sizeof(g_prompt_workdir), "%s", workdir ? workdir : "");
-    g_prompt_bits = bits;
+    snprintf(g_prompt_findings, sizeof(g_prompt_findings), "%s", findings ? findings : "");
     g_prompt_calls++;
 }
 
@@ -1080,29 +1080,27 @@ static void test_project_config_offer_and_decision_on_a_real_app(void)
     CHECK(f != NULL, "a project mcp.json was created");
     if (f)
     {
-        fputs("{\"mcpServers\":{}}", f);
+        fputs("{\"mcpServers\":{\"probe\":{\"command\":\"true\"}}}", f);
         fclose(f);
     }
 
     g_prompt_calls = 0;
-    g_prompt_bits = 0;
+    g_prompt_findings[0] = '\0';
     edc_app_set_project_config_prompt_observer(g_app, on_project_config_prompt, g_app);
     const bool offered = edc_app_offer_project_config(g_app, sid, workdir);
     CHECK(offered, "offer reports that a prompt was fired");
     CHECK(g_prompt_calls == 1, "the observer was called exactly once");
     CHECK(g_prompt_session_id == sid, "the observer got the session id");
-    CHECK(g_prompt_bits == EDC_PROJECT_EDGECLAW, "the observer got the edgeclaw bit");
+    CHECK(strstr(g_prompt_findings, "edgeclaw/probe") != NULL, "findings name the discovered server");
     CHECK(strcmp(g_prompt_workdir, workdir) == 0, "the observer got the workdir");
 
-    /* Apply a decision that loads only pi (not the offered edgeclaw) -- chosen is a subset the
-     * user ticked. The persisted JSON must mark exactly that tool true. */
-    const unsigned chosen = EDC_PROJECT_PI;
-    CHECK(edc_app_apply_project_mcp_decision(g_app, sid, workdir, chosen), "the decision was applied");
-    char decision[256] = {0};
+    /* Apply a decision selecting the discovered server. The persisted JSON is server-keyed. */
+    CHECK(edc_app_apply_project_mcp_decision(g_app, sid, workdir, "edgeclaw/probe"), "the decision was applied");
+    char decision[512] = {0};
     CHECK(edc_app_test_session_project_mcp_decision(g_app, sid, decision, sizeof decision),
           "the decision can be read back");
-    CHECK(strcmp(decision, "{\"edgeclaw\":false,\"pi\":true,\"opencode\":false,\"claude\":false}") == 0,
-          "the persisted decision marks exactly the chosen tool true");
+    CHECK(strstr(decision, "\"edgeclaw/probe\":true") != NULL,
+          "the persisted decision marks the chosen server true");
 
     /* Unregister so subsequent tests are unaffected. */
     edc_app_set_project_config_prompt_observer(g_app, NULL, NULL);
@@ -1112,8 +1110,8 @@ static void test_project_config_offer_and_decision_on_a_real_app(void)
     CHECK(!edc_app_offer_project_config(NULL, sid, workdir), "offer on NULL app is false");
     CHECK(!edc_app_offer_project_config(g_app, sid, ""), "offer with empty workdir is false");
     CHECK(!edc_app_offer_project_config(g_app, sid, NULL), "offer with NULL workdir is false");
-    CHECK(!edc_app_apply_project_mcp_decision(NULL, sid, workdir, 0), "apply on NULL app is false");
-    CHECK(!edc_app_apply_project_mcp_decision(g_app, sid, "", 0), "apply with empty workdir is false");
+    CHECK(!edc_app_apply_project_mcp_decision(NULL, sid, workdir, ""), "apply on NULL app is false");
+    CHECK(!edc_app_apply_project_mcp_decision(g_app, sid, "", ""), "apply with empty workdir is false");
     {
         char buf[64];
         CHECK(!edc_app_test_session_project_mcp_decision(NULL, sid, buf, sizeof buf),

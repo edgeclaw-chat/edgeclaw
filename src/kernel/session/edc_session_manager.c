@@ -178,6 +178,22 @@ struct edc_session *edc_session_manager_find(struct edc_session_manager *sm, con
     return NULL;
 }
 
+/* Exact NAME lookup -- unlike find(), this never interprets the argument as an id. Names must be
+ * unique because find/switch/remove all resolve by name; two sessions sharing one would make those
+ * commands ambiguous. Creation and rename both use this to refuse a clash. */
+struct edc_session *edc_session_manager_find_by_name(struct edc_session_manager *sm, const char *name)
+{
+    if (!sm || !name || !*name)
+        return NULL;
+    for (int i = 0; i < sm->session_count; i++)
+    {
+        struct edc_session *s = sm->sessions[i];
+        if (s && s->name && strcmp(s->name, name) == 0)
+            return s;
+    }
+    return NULL;
+}
+
 int edc_session_manager_index_of(struct edc_session_manager *sm, const char *name_or_id)
 {
     if (!sm || !name_or_id)
@@ -275,6 +291,15 @@ struct edc_session *edc_session_manager_create_ex(struct edc_session_manager *sm
         return NULL;
 
     sds sname = (name && strlen(name) > 0) ? sdsnew(name) : edc_sm_gen_session_name(sm);
+
+    /* Names are the handle switch/remove/rename resolve by, so they must be unique. Refuse a
+     * duplicate BEFORE allocating a row or workdir, leaving the manager untouched on failure. */
+    if (edc_session_manager_find_by_name(sm, sname))
+    {
+        log_error("session create: a session named '%s' already exists", sname);
+        sdsfree(sname);
+        return NULL;
+    }
 
     int64_t id = 0;
     bool allocated = false;
@@ -411,6 +436,15 @@ bool edc_session_manager_stop(struct edc_session_manager *sm, const char *name_o
     if (sm->active_index >= sm->session_count)
         sm->active_index = sm->session_count - 1;
 
+    /* The session is being removed for good, not just switched away from. Drop its row from
+     * the state store too: ON DELETE CASCADE takes its groups/tasks/messages with it. Without
+     * this the row survives and edc_session_manager_load() recreates the tab on next start.
+     * Do it BEFORE freeing (we still need the id) and AFTER the save above (so we never write
+     * the removed session back via ensure_session on a later flush). */
+    if (to_stop->session_id > 0 && !edc_state_store_delete_session(to_stop->session_id))
+        log_warn("session remove: could not delete session %s from the state store",
+                 edc_id_str(to_stop->session_id));
+
     log_info("stopped session: id=%s name=%s", edc_id_str(to_stop->session_id), to_stop->name);
     edc_session_free(to_stop);
 
@@ -436,6 +470,15 @@ bool edc_session_manager_rename(struct edc_session_manager *sm, const char *name
         return false;
     }
 
+    /* Renaming onto another session's name would make that name ambiguous for find/switch.
+     * Renaming to the session's own name is a harmless no-op, so allow that one case. */
+    struct edc_session *clash = edc_session_manager_find_by_name(sm, new_name);
+    if (clash && clash != s)
+    {
+        log_error("session rename: a session named '%s' already exists", new_name);
+        return false;
+    }
+
     sdsfree(s->name);
     s->name = sdsnew(new_name);
 
@@ -454,7 +497,13 @@ sds edc_session_manager_list(struct edc_session_manager *sm)
     for (int i = 0; i < sm->session_count; i++)
     {
         struct edc_session *s = sm->sessions[i];
-        size_t msg_count = edc_session_get_message_count(s);
+        /* An unopened session has an empty in-memory tree; its messages live only in the store.
+         * Use the persisted count there so /session list does not report a bogus 0. */
+        size_t msg_count = 0;
+        if (s && s->state_loaded)
+            msg_count = edc_session_get_message_count(s);
+        else if (s && !edc_state_store_session_message_count(s->session_id, &msg_count))
+            msg_count = 0;
         bool active = (i == sm->active_index);
 
         result = sdscatprintf(result, "- `[%s]` **%s**%s\n", edc_id_str(s->session_id),

@@ -27,6 +27,10 @@ extern void edc_mcp_registry_free(struct edc_mcp_registry *r);
  * attached/removed. tool_bits selects which project formats to load (only the edgeclaw bit is
  * wired so far). */
 extern int edc_mcp_registry_attach_project(struct edc_mcp_registry *r, const char *workdir, unsigned tool_bits);
+/* Attach only the named servers. |keys| is a NULL-terminated list of "tool/name" keys (may be
+ * NULL/empty = attach nothing). Returns the number attached. */
+extern int edc_mcp_registry_attach_project_keys(struct edc_mcp_registry *r, const char *workdir,
+                                                const char *const *keys);
 extern int edc_mcp_registry_detach_project(struct edc_mcp_registry *r, const char *workdir);
 
 /* Manual controls from /mcp. All on the runner thread. */

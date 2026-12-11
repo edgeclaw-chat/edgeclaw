@@ -157,6 +157,13 @@ int main(void)
     CHECK(bound_to(dev, real_dir), "dev is bound to the given dir (normal form)");
     CHECK(edc_session_manager_get_active(sm) == dev, "the new session became active");
 
+    /* ── ③b 重名被拒绝：名字是 switch/remove/rename 的句柄，不能重复 ── */
+    TEST("/session new with a taken name: refused, no session added");
+    snprintf(cmd, sizeof(cmd), "/session new dev %s", real_dir);
+    drive(cfg, sm, sched, cmd);
+    CHECK(sm->session_count == base + 1, "duplicate name did not add a session");
+    CHECK(edc_session_manager_find_by_name(sm, "dev") == dev, "the original dev is untouched");
+
     /* ── ④ 单 token 是存在的目录 ────────────────────────────── */
     TEST("single token that is a dir: unnamed but bound");
     snprintf(cmd, sizeof(cmd), "/session new %s", real_dir);

@@ -13,6 +13,8 @@
  */
 
 #include "edc_compat.h"
+#include "sqlite3.h"
+#include <cJSON.h>
 #include "edc_task.h"  /* edc_id_str() */
 #include "edc_config.h"
 #include "edc_session.h"
@@ -186,6 +188,48 @@ static void test_no_reuse_across_restart(void)
     wipe_workspace(ws);
 }
 
+/* ── 3b. A removed session stays removed across a restart ────────────────────
+ *
+ * Regression for: "/session remove X, restart, and X is back in /session list".
+ * stop() used to drop X from the in-memory array only; its sessions row survived, so the
+ * next manager load() rebuilt the tab. The remove must delete the row (CASCADE takes the
+ * groups/tasks), and the survivor list after restart must not contain X. */
+static void test_removed_session_stays_gone_across_restart(void)
+{
+    TEST("a removed session is not resurrected by the next restart");
+    char ws[256];
+    make_workspace(ws, sizeof(ws));
+
+    struct edc_config *cfg = make_config(ws);
+    struct edc_session_manager *sm = edc_session_manager_new(cfg);
+    CHECK(sm != NULL, "manager created");
+
+    struct edc_session *worker = edc_session_manager_create_ex(sm, "worker", NULL);
+    CHECK(worker != NULL, "worker session created");
+    int64_t worker_id = worker ? worker->session_id : 0;
+
+    CHECK(edc_session_manager_stop(sm, "worker"), "worker removed");
+    CHECK(edc_session_manager_find(sm, "worker") == NULL, "worker gone from the manager immediately");
+    CHECK(!edc_state_store_has_session(worker_id), "worker's row is deleted from the store at remove time");
+
+    edc_session_manager_free(sm);
+
+    /* Restart on the same workspace: load() reads the sessions table. */
+    struct edc_session_manager *sm2 = edc_session_manager_new(cfg);
+    CHECK(sm2 != NULL, "restarted manager created");
+    CHECK(edc_session_manager_find(sm2, "worker") == NULL, "worker is NOT in the list after restart");
+    CHECK(edc_session_manager_index_of(sm2, "worker") == -1, "and has no index after restart");
+    CHECK(edc_session_manager_get_active(sm2) != NULL, "a session is still active after restart");
+
+    sds listing = edc_session_manager_list(sm2);
+    CHECK(listing && strstr(listing, "worker") == NULL, "/session list after restart does not show worker");
+    sdsfree(listing);
+
+    edc_session_manager_free(sm2);
+    edc_config_free(cfg);
+    wipe_workspace(ws);
+}
+
 /* ── 4b. The allocation loop: an id whose directory is taken is given back ─────
  *
  * edc_session_manager_create_ex allocates a row, checks that <ws>/<id> is free, and — when
@@ -284,6 +328,153 @@ static void test_orphan_dir_seeding(void)
     wipe_workspace(ws);
 }
 
+/* ── 5. /session list shows counts for never-opened sessions ─────────────────
+ *
+ * Regression for: "session list reports 0 messages for sessions that were not opened".
+ * load() gives every session an in-memory shell with NO task tree (state_loaded == false), so
+ * edc_session_get_message_count() -- which walks that tree -- returns 0 for all but the active
+ * session. The count for an unopened session must come from the store. Seed a persisted message
+ * with raw SQL, bring up a fresh manager (so no session is loaded), and check the listing. */
+static void test_list_counts_unopened_session(void)
+{
+    TEST("/session list reports stored message counts for unopened sessions");
+    char ws[256];
+    make_workspace(ws, sizeof(ws));
+
+    struct edc_config *cfg = make_config(ws);
+    struct edc_session_manager *sm = edc_session_manager_new(cfg);
+    CHECK(sm != NULL, "manager created");
+    struct edc_session *s = edc_session_manager_get_active(sm);
+    CHECK(s != NULL, "default session exists");
+    const int64_t sid = s ? s->session_id : 0;
+    CHECK(edc_session_manager_create_ex(sm, "worker", NULL) != NULL, "worker session created");
+    edc_session_manager_free(sm);
+
+    /* Persist three messages for the default session directly in the store, so the next
+     * manager load sees a populated messages table but an empty in-memory tree. */
+    sqlite3 *db = edc_state_store_handle();
+    CHECK(db != NULL, "state store handle available");
+    if (db)
+    {
+        int64_t task_id = 0;
+        CHECK(edc_state_store_insert_task_new(sid, 0, &task_id), "seed task inserted");
+        CHECK(edc_state_ensure_turn(sid, task_id, task_id, 0), "seed turn inserted");
+        for (int i = 0; i < 3; i++)
+        {
+            char msg[256];
+            snprintf(msg, sizeof(msg), "{\"id\":\"seed-%d\",\"role\":\"user\",\"body\":\"hi\"}", i);
+            struct cJSON *j = cJSON_Parse(msg);
+            CHECK(j != NULL, "seed message parsed");
+            CHECK(edc_msg_append(task_id, 0, i, j, 0), "seed message appended");
+            cJSON_Delete(j);
+        }
+    }
+
+    size_t stored = 0;
+    CHECK(edc_state_store_session_message_count(sid, &stored), "store count query succeeds");
+    CHECK(stored == 3, "store reports the three seeded messages");
+    /* Guard paths: a NULL out, a non-positive id, and an unknown id all fail or report zero
+     * without crashing. The unknown id returns success with an empty count. */
+    CHECK(!edc_state_store_session_message_count(sid, NULL), "store count refuses a NULL out pointer");
+    CHECK(!edc_state_store_session_message_count(0, &stored), "store count refuses a zero id");
+    CHECK(!edc_state_store_session_message_count(-1, &stored), "store count refuses a negative id");
+    stored = 999;
+    CHECK(edc_state_store_session_message_count(0x7fffffff, &stored), "unknown id query succeeds");
+    CHECK(stored == 0, "and reports zero messages");
+
+    /* Fresh manager: load() builds every session as an empty shell (state_loaded is false),
+     * so BOTH counts must come from the store. Seed a message for worker too and check both. */
+    int64_t wid = 0;
+    {
+        struct edc_session_row *rows = NULL;
+        int n = 0;
+        CHECK(edc_state_store_list_sessions(&rows, &n), "listed sessions from store");
+        for (int i = 0; i < n; i++)
+            if (rows[i].name && strcmp(rows[i].name, "worker") == 0)
+                wid = rows[i].session_id;
+        edc_session_rows_free(rows, n);
+    }
+    CHECK(wid > 0, "worker id found from store");
+    if (db && wid > 0)
+    {
+        int64_t wtask = 0;
+        CHECK(edc_state_store_insert_task_new(wid, 0, &wtask), "worker seed task inserted");
+        CHECK(edc_state_ensure_turn(wid, wtask, wtask, 0), "worker seed turn inserted");
+        struct cJSON *j = cJSON_Parse("{\"id\":\"w-0\",\"role\":\"user\",\"body\":\"yo\"}");
+        CHECK(edc_msg_append(wtask, 0, 0, j, 0), "worker message appended");
+        cJSON_Delete(j);
+    }
+
+    struct edc_session_manager *sm2 = edc_session_manager_new(cfg);
+    CHECK(sm2 != NULL, "restarted manager created");
+    struct edc_session *worker = edc_session_manager_find(sm2, "worker");
+    CHECK(worker != NULL && !worker->state_loaded, "worker is present but NOT loaded in memory");
+
+    sds listing = edc_session_manager_list(sm2);
+    CHECK(listing != NULL, "session list produced");
+    /* The worker line and its messages count must be in the same rendered block. */
+    const char *wp = listing ? strstr(listing, "**worker**") : NULL;
+    CHECK(wp != NULL, "worker appears in the listing");
+    CHECK(wp && strstr(wp, "messages: 1") != NULL, "worker's stored message count is not 0");
+    CHECK(listing && strstr(listing, "messages: 3") != NULL, "default session's count still shown");
+
+    sdsfree(listing);
+    edc_session_manager_free(sm2);
+    edc_config_free(cfg);
+    wipe_workspace(ws);
+}
+
+/* ── 6. Session names are unique (create and rename) ────────────────────────
+ *
+ * Regression for: "/session new can create several sessions with the same name". Names are what
+ * find/switch/remove resolve by, so a duplicate makes those commands ambiguous. Both create and
+ * rename must refuse a name another session already uses. */
+static void test_unique_session_names(void)
+{
+    TEST("create/rename refuse a name that is already taken");
+    char ws[256];
+    make_workspace(ws, sizeof(ws));
+
+    struct edc_config *cfg = make_config(ws);
+    struct edc_session_manager *sm = edc_session_manager_new(cfg);
+    CHECK(sm != NULL, "manager created");
+    const int base = sm->session_count;
+
+    struct edc_session *a = edc_session_manager_create_ex(sm, "worker", NULL);
+    CHECK(a != NULL, "first 'worker' created");
+
+    /* Exact-name lookup finds it, and never confuses a numeric id for a name. */
+    CHECK(edc_session_manager_find_by_name(sm, "worker") == a, "find_by_name finds worker");
+    char idbuf[32];
+    snprintf(idbuf, sizeof(idbuf), "%lld", (long long)a->session_id);
+    CHECK(edc_session_manager_find_by_name(sm, idbuf) == NULL, "find_by_name does not treat an id as a name");
+    /* Guard paths: no manager, no name, empty name, unknown name all find nothing. */
+    CHECK(edc_session_manager_find_by_name(NULL, "worker") == NULL, "find_by_name with no manager is safe");
+    CHECK(edc_session_manager_find_by_name(sm, NULL) == NULL, "find_by_name with no name is safe");
+    CHECK(edc_session_manager_find_by_name(sm, "") == NULL, "find_by_name with an empty name is safe");
+    CHECK(edc_session_manager_find_by_name(sm, "nope") == NULL, "find_by_name with an unknown name is safe");
+    CHECK(edc_session_manager_find_by_name(NULL, NULL) == NULL, "find_by_name with both NULL is safe");
+
+    /* A second create with the taken name must fail and leave the manager untouched. */
+    CHECK(edc_session_manager_create_ex(sm, "worker", NULL) == NULL, "second 'worker' refused");
+    CHECK(sm->session_count == base + 1, "no session was added by the refused create");
+    CHECK(edc_session_manager_find_by_name(sm, "worker") == a, "the original worker is unchanged");
+
+    /* A different name still works. */
+    struct edc_session *b = edc_session_manager_create_ex(sm, "other", NULL);
+    CHECK(b != NULL, "a distinct name is accepted");
+    CHECK(sm->session_count == base + 2, "exactly one session added");
+
+    /* Rename onto a taken name refused, onto own name a harmless no-op. */
+    CHECK(!edc_session_manager_rename(sm, "other", "worker"), "rename onto a taken name refused");
+    CHECK(edc_session_manager_find_by_name(sm, "other") == b, "the source kept its old name");
+    CHECK(edc_session_manager_rename(sm, "other", "other"), "rename to own name is a no-op success");
+
+    edc_session_manager_free(sm);
+    edc_config_free(cfg);
+    wipe_workspace(ws);
+}
+
 int main(void)
 {
     log_info("== test_session_id ==");
@@ -291,8 +482,11 @@ int main(void)
     test_ids_advance();
     test_no_reuse_after_remove();
     test_no_reuse_across_restart();
+    test_removed_session_stays_gone_across_restart();
     test_taken_directory_gives_the_id_back();
     test_orphan_dir_seeding();
+    test_list_counts_unopened_session();
+    test_unique_session_names();
 
     log_info("passed=%d failed=%d", test_passed, test_failed);
     return test_failed == 0 ? 0 : 1;

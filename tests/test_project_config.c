@@ -50,9 +50,9 @@ int main(void)
     CHECK(edc_project_config_detect("", warn, sizeof warn) == 0, "an empty workdir detects nothing");
     CHECK(edc_project_config_detect(root, NULL, 0) == 0, "a NULL warn buffer is tolerated");
     {
-        char json[128];
-        CHECK(edc_project_decision_json(0, NULL, 0) == NULL, "decision JSON tolerates a NULL buffer");
-        CHECK(edc_project_decision_json(0, json, sizeof json) == json, "decision JSON returns the buffer");
+        char json[512];
+        CHECK(edc_project_decision_json(NULL, NULL, NULL, 0) == NULL, "decision JSON tolerates a NULL buffer");
+        CHECK(edc_project_decision_json(NULL, NULL, json, sizeof json) == json, "decision JSON returns the buffer");
     }
 
     /* Empty directory: nothing. */
@@ -96,15 +96,32 @@ int main(void)
     CHECK(strcmp(edc_project_tool_name(EDC_PROJECT_CLAUDE), "claude") == 0, "claude key");
     CHECK(edc_project_tool_name(1u << 7) == NULL, "an unknown bit has no name");
 
-    /* Persisted decision JSON: every known tool gets a key, chosen -> true. */
+    /* Persisted decision JSON: server-level keys, chosen -> true (round-trip via parse). */
     {
-        char json[128];
-        edc_project_decision_json(EDC_PROJECT_EDGECLAW | EDC_PROJECT_CLAUDE, json, sizeof json);
-        CHECK(strcmp(json, "{\"edgeclaw\":true,\"pi\":false,\"opencode\":false,\"claude\":true}") == 0,
-              "decision JSON marks exactly the chosen tools true");
-        edc_project_decision_json(0, json, sizeof json);
-        CHECK(strcmp(json, "{\"edgeclaw\":false,\"pi\":false,\"opencode\":false,\"claude\":false}") == 0,
-              "an all-deny decision writes all false");
+        struct edc_project_server items[3];
+        items[0].tool_bit = EDC_PROJECT_EDGECLAW;
+        items[0].key = sdsnew("edgeclaw/everything");
+        items[0].name = sdsnew("everything");
+        items[1].tool_bit = EDC_PROJECT_PI;
+        items[1].key = sdsnew("pi/filesystem");
+        items[1].name = sdsnew("filesystem");
+        items[2].tool_bit = EDC_PROJECT_EDGECLAW;
+        items[2].key = sdsnew("edgeclaw/echo");
+        items[2].name = sdsnew("echo");
+        struct edc_project_server_list list = {items, 3};
+
+        const char *selected[] = {"edgeclaw/everything", NULL};
+        char json[512];
+        edc_project_decision_json(&list, selected, json, sizeof json);
+        CHECK(strstr(json, "\"edgeclaw/everything\":true") != NULL, "selected server is true");
+        CHECK(strstr(json, "\"pi/filesystem\":false") != NULL, "unselected server is false");
+        CHECK(strstr(json, "\"edgeclaw/echo\":false") != NULL, "two servers of one tool are independent");
+
+        bool checked[3] = {true, true, true};
+        CHECK(edc_project_decision_parse(&list, json, checked) == 1, "parse reports one selected server");
+        CHECK(checked[0] && !checked[1] && !checked[2], "parse restores exactly the selected server");
+
+        for (int i = 0; i < 3; i++) { sdsfree(items[i].key); sdsfree(items[i].name); }
     }
 
     /* A group/world-writable config file is skipped and warned about. */

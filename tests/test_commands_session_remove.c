@@ -254,6 +254,45 @@ int main(void)
         CHECK(edc_session_manager_get_active(sm) != NULL, "a session survives (the tab is usable)");
     }
 
+    /* ── duplicate names are refused (create and rename) ──────────────────── */
+    printf("\n── /session new and /session rename with a taken name ──\n");
+    {
+        char newcmd[PATH_MAX + 32];
+        snprintf(newcmd, sizeof(newcmd), "/session new alpha %s", dir);
+        sds r = say(cfg, sm, sched, newcmd);
+        printf("    (new alpha -> %s)\n", r ? r : "(none)");
+        sdsfree(r);
+        struct edc_session *alpha = edc_session_manager_find(sm, "alpha");
+        CHECK(alpha != NULL, "alpha was created");
+
+        /* Reusing an existing name is refused with an explicit reason, no second session. */
+        const int before = sm->session_count;
+        snprintf(newcmd, sizeof(newcmd), "/session new alpha %s", dir);
+        r = say(cfg, sm, sched, newcmd);
+        CHECK(r != NULL && HAS(r, "already exists") && HAS(r, "alpha"),
+              "a duplicate /session new names the taken name");
+        CHECK((int)sm->session_count == before, "no session added by the refused create");
+        sdsfree(r);
+
+        /* Renaming another session onto a taken name is refused the same way. */
+        snprintf(newcmd, sizeof(newcmd), "/session new beta %s", dir);
+        r = say(cfg, sm, sched, newcmd);
+        sdsfree(r);
+        r = say(cfg, sm, sched, "/session rename beta alpha");
+        CHECK(r != NULL && HAS(r, "already exists") && HAS(r, "alpha"),
+              "a rename onto a taken name names it");
+        CHECK(edc_session_manager_find(sm, "beta") != NULL &&
+                  edc_session_manager_find(sm, "alpha") == alpha,
+              "both sessions kept their names");
+        sdsfree(r);
+
+        /* Renaming an unknown session is still reported as not found. */
+        r = say(cfg, sm, sched, "/session rename ghost whatever");
+        CHECK(r != NULL && HAS(r, "Session not found") && HAS(r, "ghost"),
+              "renaming a missing session is reported by name");
+        sdsfree(r);
+    }
+
     /* ── an unknown command is named, not answered generically ────────────── */
     printf("\n── an unknown command ──\n");
     {

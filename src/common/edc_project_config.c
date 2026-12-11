@@ -5,7 +5,9 @@
 #include "edc_path.h"
 #include "sds.h"
 
+#include <cJSON.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -50,21 +52,77 @@ const char *edc_project_tool_name(unsigned bit)
     return NULL;
 }
 
-char *edc_project_decision_json(unsigned chosen, char *buf, size_t cap)
+void edc_project_server_list_free(struct edc_project_server_list *list)
+{
+    if (!list)
+        return;
+    for (int i = 0; i < list->count; i++)
+    {
+        sdsfree(list->items[i].key);
+        sdsfree(list->items[i].name);
+    }
+    free(list->items);
+    list->items = NULL;
+    list->count = 0;
+}
+
+char *edc_project_decision_json(const struct edc_project_server_list *discovered,
+                                const char *const *selected, char *buf, size_t cap)
 {
     if (!buf || cap == 0)
         return buf;
-    size_t at = 0;
-    at += (size_t)snprintf(buf + at, cap - at, "{");
-    bool first = true;
-    for (size_t i = 0; i < sizeof(k_tools) / sizeof(k_tools[0]); i++)
+    cJSON *root = cJSON_CreateObject();
+    if (discovered)
     {
-        at += (size_t)snprintf(buf + at, cap - at, "%s\"%s\":%s", first ? "" : ",", k_tools[i].name,
-                               (chosen & k_tools[i].bit) ? "true" : "false");
-        first = false;
+        for (int i = 0; i < discovered->count; i++)
+        {
+            const char *key = discovered->items[i].key;
+            bool on = false;
+            if (selected)
+                for (const char *const *s = selected; *s; s++)
+                    if (key && strcmp(key, *s) == 0)
+                    {
+                        on = true;
+                        break;
+                    }
+            cJSON_AddBoolToObject(root, key ? key : "", on);
+        }
     }
-    snprintf(buf + at, cap - at, "}");
+    char *rendered = cJSON_PrintUnformatted(root);
+    if (rendered)
+    {
+        snprintf(buf, cap, "%s", rendered);
+        free(rendered);
+    }
+    else
+        buf[0] = '\0';
+    cJSON_Delete(root);
     return buf;
+}
+
+int edc_project_decision_parse(const struct edc_project_server_list *discovered, const char *json, bool *checked)
+{
+    if (!discovered || !checked)
+        return 0;
+    for (int i = 0; i < discovered->count; i++)
+        checked[i] = false;
+    if (!json || !json[0])
+        return 0;
+    cJSON *root = cJSON_Parse(json);
+    if (!root)
+        return 0;
+    int n = 0;
+    for (int i = 0; i < discovered->count; i++)
+    {
+        cJSON *v = cJSON_GetObjectItemCaseSensitive(root, discovered->items[i].key);
+        if (cJSON_IsTrue(v))
+        {
+            checked[i] = true;
+            n++;
+        }
+    }
+    cJSON_Delete(root);
+    return n;
 }
 
 unsigned edc_project_config_detect(const char *workdir, char *warn, size_t warn_cap)

@@ -411,14 +411,13 @@ static void stdio_close(struct edc_mcp_transport *t)
      * which frees the node; they do NOT count toward the base-handle ledger below. */
     while (im->inflight)
         inflight_finish(im, im->inflight);
-    /* Drop queued writes without issuing them. */
-    while (im->write_q)
-    {
-        struct write_node *n = im->write_q;
-        im->write_q = n->next;
-        sdsfree(n->buf);
-        free(n);
-    }
+    /* Do NOT drain write_q here. stdio_close() runs on the caller's thread (edc_app_shutdown
+     * calls the registry free from the main thread), while libuv still owns the embedded
+     * uv_write_t of the head node in stdin_pipe's write queue. Freeing it here made
+     * uv__write_callbacks()/uv__stream_destroy() write into freed memory on the loop thread
+     * (ASan heap-use-after-free). on_write() frees the in-flight node on the loop thread when
+     * libuv completes/UV_ECANCELS it, and cleanup_timer_cb() drains whatever is left (queued
+     * frames that were never issued) on the loop thread after all base handles closed. */
     kill_process_group(im);
     im->pending_closes = 4; /* proc + stdin + stdout + stderr */
     close_handle((uv_handle_t *)&im->proc);

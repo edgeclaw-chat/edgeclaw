@@ -1,127 +1,148 @@
 #include "edc_project_config_dialog.hpp"
 
-#include "edc_project_config.h" /* tool bit constants */
 #include "edc_style.hpp"
 
+#include "ftxui/component/component.hpp"
+#include "ftxui/component/component_options.hpp"
 #include "ftxui/component/event.hpp"
 #include "ftxui/dom/elements.hpp"
 
 #include <algorithm>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace edc::ui
 {
 
-/* Stable display order: the four tool bits lowest-first. */
-static const unsigned kOrder[] = {EDC_PROJECT_EDGECLAW, EDC_PROJECT_PI, EDC_PROJECT_OPENCODE, EDC_PROJECT_CLAUDE};
-
-/* Local display names, so the dialog does not need the common-layer helper symbol at link time
- * (the widget is drawn from the tui archive alone in dialog tests). Must stay in sync with
- * edc_project_tool_name()'s keys. */
-static const char *ToolName(unsigned bit)
+namespace
 {
-    switch (bit)
-    {
-    case EDC_PROJECT_EDGECLAW:
-        return "edgeclaw";
-    case EDC_PROJECT_PI:
-        return "pi";
-    case EDC_PROJECT_OPENCODE:
-        return "opencode";
-    case EDC_PROJECT_CLAUDE:
-        return "claude";
-    default:
-        return "?";
-    }
+
+/* Flat, borderless checkbox styling in the /connect wizard's visual language: a U+2713 tick for
+ * checked, and the focused row painted as an accent background fill (not a font colour), exactly
+ * like SetupDialog::RowElement. */
+::ftxui::Element FlatCheckbox(const ::ftxui::EntryState &s)
+{
+    using namespace ::ftxui;
+    const auto &pal = style::palette();
+    auto row = text(std::string(s.state ? "\xE2\x9C\x93 " : "  ") + s.label);
+    return s.focused ? (row | bold | bgcolor(pal.accent) | color(pal.dialog_bg)) : (row | color(pal.text));
 }
 
-ProjectConfigSelection::ProjectConfigSelection(unsigned found_bits) : found_(found_bits)
+/* Flat button: no border (unlike ButtonOption::Simple's borderLight); the focused one becomes an
+ * accent chip. */
+::ftxui::Element FlatButton(const ::ftxui::EntryState &s)
 {
-    checked_ = 0;
-    cursor_ = 0;
+    using namespace ::ftxui;
+    const auto &pal = style::palette();
+    /* The pair is centred as a group: Load carries the left pad, Cancel is tight behind it.
+     * Padding is a SEPARATE element so the focus highlight covers only the label, not the
+     * leading blank run (otherwise the whole left half of the panel lights up). */
+    const std::string pad = (s.label == "Load") ? "                       " : "  ";
+    auto label = text(" " + s.label + " ");
+    label = s.focused ? (label | bold | bgcolor(pal.accent) | color(pal.dialog_bg))
+                      : (label | color(pal.text));
+    return hbox({text(pad), label});
 }
 
-const unsigned *ProjectConfigSelection::rows(size_t *count) const
-{
-    /* Caller only reads up to found row count; keep the static array and let it filter by bit. */
-    if (count)
-        *count = sizeof(kOrder) / sizeof(kOrder[0]);
-    return kOrder;
-}
-
-bool ProjectConfigSelection::all_checked() const
-{
-    return (checked_ & found_) == found_;
-}
-
-int ProjectConfigSelection::cursor_count() const
-{
-    /* found rows + Select-all + Confirm + Cancel. Rows that were not found are skipped by Move. */
-    size_t found_rows = 0;
-    for (unsigned bit : kOrder)
-        if (found_ & bit)
-            found_rows++;
-    return (int)found_rows + 3;
-}
-
-void ProjectConfigSelection::Move(int delta)
-{
-    int n = cursor_count();
-    if (n <= 0)
-        return;
-    cursor_ = (cursor_ + delta) % n;
-    if (cursor_ < 0)
-        cursor_ += n;
-}
-
-void ProjectConfigSelection::Toggle(unsigned bit)
-{
-    if (!(found_ & bit))
-        return;
-    if (checked_ & bit)
-        checked_ &= ~bit;
-    else
-        checked_ |= bit;
-}
-
-void ProjectConfigSelection::ToggleAll()
-{
-    checked_ = all_checked() ? 0 : found_;
-}
-
-bool ProjectConfigSelection::Activate()
-{
-    /* Map cursor to a found-row index, then to the bit. */
-    size_t found_rows = 0;
-    for (unsigned bit : kOrder)
-        if (found_ & bit)
-        {
-            if (cursor_ == (int)found_rows)
-            {
-                Toggle(bit);
-                return false;
-            }
-            found_rows++;
-        }
-    if (cursor_ == (int)found_rows)
-    {
-        ToggleAll();
-        return false;
-    }
-    /* cursor found_rows+1 = Confirm (returns chosen), +2 = Cancel (returns 0). Both close. */
-    return true;
-}
-
-/* ── Widget ──────────────────────────────────────────────────────────────── */
+} // namespace
 
 ProjectConfigDialog::ProjectConfigDialog(DecideFn on_decide) : on_decide_(std::move(on_decide))
 {
 }
 
-void ProjectConfigDialog::Open(const std::string &workdir, unsigned found_bits)
+void ProjectConfigDialog::RebuildControls()
+{
+    using namespace ::ftxui;
+    checkboxes_.clear();
+    checked_.clear();
+    for (size_t i = 0; i < findings_.size(); i++)
+        checked_.push_back(std::make_shared<bool>(false));
+    select_all_ = false;
+    std::vector<Component> rows;
+
+    /* One native checkbox per discovered server. Its checked state is a Ref<bool> into checked_,
+     * and on_change keeps the Select-all box in sync. */
+    for (size_t i = 0; i < findings_.size(); i++)
+    {
+        CheckboxOption opt;
+        opt.label = findings_[i].display;
+        opt.checked = Ref<bool>(checked_[i].get());
+        opt.transform = FlatCheckbox;
+        opt.on_change = [this]() {
+            select_all_ = std::all_of(checked_.begin(), checked_.end(),
+                                      [](const std::shared_ptr<bool> &v) { return *v; });
+        };
+        checkboxes_.push_back(Checkbox(opt));
+        rows.push_back(checkboxes_.back());
+    }
+
+    CheckboxOption all_opt;
+    all_opt.label = "Select all / Deselect all";
+    all_opt.checked = Ref<bool>(&select_all_);
+    all_opt.transform = FlatCheckbox;
+    all_opt.on_change = [this]() {
+        for (auto &v : checked_)
+            *v = select_all_;
+    };
+    select_all_box_ = Checkbox(all_opt);
+    rows.push_back(select_all_box_);
+
+    ButtonOption load_opt;
+    load_opt.label = "Load";
+    load_opt.transform = FlatButton;
+    load_opt.on_click = [this]() {
+        std::string keys;
+        for (size_t i = 0; i < findings_.size(); i++)
+            if (*checked_[i])
+            {
+                if (!keys.empty())
+                    keys += ",";
+                keys += findings_[i].key;
+            }
+        if (on_decide_)
+            on_decide_(keys);
+        Close();
+    };
+    load_button_ = Button(load_opt);
+
+    ButtonOption cancel_opt;
+    cancel_opt.label = "Cancel";
+    cancel_opt.transform = FlatButton;
+    cancel_opt.on_click = [this]() {
+        if (on_decide_)
+            on_decide_("");
+        Close();
+    };
+    cancel_button_ = Button(cancel_opt);
+
+    /* The buttons sit side by side, centred (the pad is in FlatButton). A selector-backed
+     * Horizontal makes Down land directly on Load (selector 0); Left/Right switch to Cancel. */
+    button_selector_ = 0;
+    rows.push_back(Container::Horizontal({load_button_, cancel_button_}, &button_selector_));
+    container_ = Container::Vertical(std::move(rows));
+}
+
+void ProjectConfigDialog::Open(const std::string &workdir, const std::string &findings)
 {
     workdir_ = workdir;
-    selection_ = ProjectConfigSelection(found_bits);
+    findings_.clear();
+    /* findings = newline-separated "key|display-name". */
+    size_t start = 0;
+    while (start < findings.size())
+    {
+        size_t end = findings.find('\n', start);
+        if (end == std::string::npos)
+            end = findings.size();
+        const std::string line = findings.substr(start, end - start);
+        const size_t bar = line.find('|');
+        if (bar != std::string::npos && bar > 0)
+            findings_.push_back({line.substr(0, bar), line.substr(bar + 1)});
+        start = end + 1;
+    }
+    if (findings_.empty())
+        return; /* nothing to offer */
+    RebuildControls();
     open_ = true;
 }
 
@@ -135,49 +156,15 @@ bool ProjectConfigDialog::OnEvent(::ftxui::Event event)
     if (!open_)
         return false;
     using ::ftxui::Event;
-    if (event == Event::ArrowUp || event == Event::Character('k'))
-    {
-        selection_.Move(-1);
-        return true;
-    }
-    if (event == Event::ArrowDown || event == Event::Character('j'))
-    {
-        selection_.Move(1);
-        return true;
-    }
-    if (event == Event::Return || event == Event::Character(' '))
-    {
-        const int c = selection_.cursor();
-        size_t found_rows = 0;
-        for (unsigned bit : kOrder)
-            if (selection_.found() & bit)
-                found_rows++;
-        const bool confirm = (c == (int)found_rows + 1);
-        const bool cancel = (c == (int)found_rows + 2 || event == Event::Escape);
-        if (cancel)
-        {
-            if (on_decide_)
-                on_decide_(0);
-            Close();
-            return true;
-        }
-        if (confirm)
-        {
-            if (on_decide_)
-                on_decide_(selection_.checked());
-            Close();
-            return true;
-        }
-        selection_.Activate();
-        return true;
-    }
     if (event == Event::Escape)
     {
         if (on_decide_)
-            on_decide_(0);
+            on_decide_("");
         Close();
         return true;
     }
+    if (container_)
+        return container_->OnEvent(event);
     return false;
 }
 
@@ -187,38 +174,14 @@ bool ProjectConfigDialog::OnEvent(::ftxui::Event event)
     const auto &pal = style::palette();
 
     Elements rows;
-    rows.push_back(text("  Project configuration detected in:") | color(pal.text));
-    rows.push_back(text("  " + workdir_) | color(pal.accent));
-    rows.push_back(text("  Select the MCP configs to load for this session:") | color(pal.text_dim));
-    rows.push_back(separator());
+    rows.push_back(hbox({text("  Project MCP") | bold | color(pal.accent), filler()}));
+    rows.push_back(separator() | color(pal.line_dim) | bgcolor(pal.dialog_bg));
+    rows.push_back(text("  Select the MCP servers to load:") | color(pal.text_dim));
+    if (container_)
+        rows.push_back(container_->Render());
 
-    int cursor = selection_.cursor();
-    size_t row_index = 0;
-    for (unsigned bit : kOrder)
-    {
-        if (!(selection_.found() & bit))
-            continue;
-        const bool on = selection_.checked() & bit;
-        const std::string mark = on ? "[x]" : "[ ]";
-        std::string label = "  " + mark + "  " + ToolName(bit);
-        Element e = text(label);
-        rows.push_back((cursor == (int)row_index) ? (e | bold | color(pal.accent)) : (e | color(pal.text)));
-        row_index++;
-    }
-    const int select_all_cursor = (int)row_index;
-    rows.push_back((cursor == select_all_cursor)
-                       ? (text("  [Select all / Deselect all]") | bold | color(pal.accent))
-                       : (text("  [Select all / Deselect all]") | color(pal.text_dim)));
-    rows.push_back(separator());
-
-    auto chip = [&](const char *label, bool active) {
-        Element e = text("  " + std::string(label) + "  ");
-        return active ? (e | bold | bgcolor(pal.accent) | color(pal.dialog_bg)) : (e | color(pal.text));
-    };
-    rows.push_back(hbox({filler(), chip("Load", cursor == (int)row_index + 1), text("   "),
-                         chip("Cancel", cursor == (int)row_index + 2), filler()}));
-
-    return vbox(std::move(rows));
+    return vbox(std::move(rows)) | size(WIDTH, EQUAL, kContentWidth) | borderStyled(BorderStyle::EMPTY) |
+           bgcolor(pal.dialog_bg);
 }
 
 } // namespace edc::ui

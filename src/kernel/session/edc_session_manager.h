@@ -42,6 +42,10 @@ extern struct edc_session *edc_session_manager_session_for_task(struct edc_sessi
 /* task_id -> session_id lookup; rebuilt by load and after any structural change. */
 extern void edc_session_manager_reset_task_index(struct edc_session_manager *sm);
 
+/* Exact-name lookup (never treats the argument as an id). Returns a session only if some session's
+ * name equals `name` byte-for-byte; used to enforce unique names on create/rename. */
+extern struct edc_session *edc_session_manager_find_by_name(struct edc_session_manager *sm, const char *name);
+
 extern struct edc_session *edc_session_manager_create(struct edc_session_manager *sm, const char *name);
 
 extern struct edc_session *edc_session_manager_create_ex(struct edc_session_manager *sm, const char *name,

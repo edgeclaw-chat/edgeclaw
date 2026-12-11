@@ -674,6 +674,18 @@ static bool edc_commands_handle_session_new(struct edc_session_manager *sm, stru
         return true;
     }
 
+    /* A name already in use is a user error, not a generic create failure: name is what
+     * switch/remove/rename resolve by, so duplicates are refused. Report it explicitly. */
+    if (name && edc_session_manager_find_by_name(sm, name))
+    {
+        sds reply = sdscatprintf(sdsempty(), "**Session** — a session named `%s` already exists; choose another name",
+                                 name);
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        sdsfree(resolved);
+        return true;
+    }
+
     struct edc_session *sess = edc_session_manager_create_ex(sm, name, resolved);
     if (!sess)
     {
@@ -828,9 +840,26 @@ static bool edc_commands_handle_session_remove(struct edc_session_manager *sm, s
 static bool edc_commands_handle_session_rename(struct edc_session_manager *sm, struct edc_reply_to to,
                                                const char *old_name, const char *new_name)
 {
-    if (!edc_session_manager_rename(sm, old_name, new_name))
+    struct edc_session *source = edc_session_manager_find(sm, old_name);
+    if (!source)
     {
         sds reply = sdscatprintf(sdsempty(), "Session not found: `%s`", old_name);
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+    struct edc_session *clash = edc_session_manager_find_by_name(sm, new_name);
+    if (clash && clash != source)
+    {
+        sds reply = sdscatprintf(sdsempty(), "**Session** — a session named `%s` already exists; choose another name",
+                                 new_name);
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+    if (!edc_session_manager_rename(sm, old_name, new_name))
+    {
+        sds reply = sdscatprintf(sdsempty(), "**Session** — rename failed for `%s`", old_name);
         edc_commands_reply(to, reply);
         sdsfree(reply);
         return true;

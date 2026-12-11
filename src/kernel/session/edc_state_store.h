@@ -135,6 +135,12 @@ struct edc_session_row
 bool edc_state_store_list_sessions(struct edc_session_row **out, int *n);
 void edc_session_rows_free(struct edc_session_row *rows, int n);
 
+/* Number of persisted messages in a session, straight from the store. The in-memory task tree is
+ * empty until a session is opened (state_loaded), so presentation code listing ALL sessions must
+ * use this to show a real count for the ones that have never been opened this run. Returns 0 when
+ * the store is closed or the id is invalid; the bool says whether the query itself succeeded. */
+bool edc_state_store_session_message_count(int64_t session_id, size_t *out_count);
+
 bool edc_state_store_set_active_session(int64_t session_id);
 
 bool edc_state_store_ensure_session(int64_t session_id, const char *name, uint64_t created_at);
