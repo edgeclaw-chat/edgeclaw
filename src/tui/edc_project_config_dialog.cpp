@@ -36,10 +36,13 @@ namespace
     using namespace ::ftxui;
     const auto &pal = style::palette();
     /* The pair is centred as a group: Load carries the left pad, Cancel is tight behind it.
-     * (Button transform gets no index, so distinguish by label.) */
+     * Padding is a SEPARATE element so the focus highlight covers only the label, not the
+     * leading blank run (otherwise the whole left half of the panel lights up). */
     const std::string pad = (s.label == "Load") ? "                       " : "  ";
-    auto e = text(pad + s.label + " ");
-    return s.focused ? (e | bold | bgcolor(pal.accent) | color(pal.dialog_bg)) : (e | color(pal.text));
+    auto label = text(" " + s.label + " ");
+    label = s.focused ? (label | bold | bgcolor(pal.accent) | color(pal.dialog_bg))
+                      : (label | color(pal.text));
+    return hbox({text(pad), label});
 }
 
 } // namespace
