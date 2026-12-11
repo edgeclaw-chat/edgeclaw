@@ -181,16 +181,30 @@ bool ProjectConfigDialog::OnEvent(::ftxui::Event event)
     return false;
 }
 
+/* One selectable row, styled exactly like the /connect wizard's RowElement: the cursor is a
+ * background fill, the check mark shows the choice. Keeping them identical is the point -- this
+ * dialog must read as the same family of modal as /connect. */
+static ::ftxui::Element ConfigRow(const std::string &label, bool selected, bool ticked)
+{
+    using namespace ::ftxui;
+    const auto &pal = style::palette();
+    auto row = text((ticked ? "\u2713 " : "  ") + label);
+    return selected ? (row | bold | bgcolor(pal.accent) | color(pal.dialog_bg)) : (row | color(pal.text));
+}
+
 ::ftxui::Element ProjectConfigDialog::Draw(const Frame &)
 {
     using namespace ::ftxui;
     const auto &pal = style::palette();
 
     Elements rows;
-    rows.push_back(text("  Project configuration detected in:") | color(pal.text));
+    /* Header mirrors SetupDialog: a bold accented title on the left, a dim hint on the right. */
+    rows.push_back(hbox({text("  Project MCP") | bold | color(pal.accent), filler(),
+                         text("session opt-in ") | color(pal.text_dim)}));
+    rows.push_back(separator() | color(pal.line_dim) | bgcolor(pal.dialog_bg));
+    rows.push_back(text("  Project config detected in:") | color(pal.text));
     rows.push_back(text("  " + workdir_) | color(pal.accent));
-    rows.push_back(text("  Select the MCP configs to load for this session:") | color(pal.text_dim));
-    rows.push_back(separator());
+    rows.push_back(text("  Select the MCP configs to load:") | color(pal.text_dim));
 
     int cursor = selection_.cursor();
     size_t row_index = 0;
@@ -198,27 +212,20 @@ bool ProjectConfigDialog::OnEvent(::ftxui::Event event)
     {
         if (!(selection_.found() & bit))
             continue;
-        const bool on = selection_.checked() & bit;
-        const std::string mark = on ? "[x]" : "[ ]";
-        std::string label = "  " + mark + "  " + ToolName(bit);
-        Element e = text(label);
-        rows.push_back((cursor == (int)row_index) ? (e | bold | color(pal.accent)) : (e | color(pal.text)));
+        rows.push_back(ConfigRow(ToolName(bit), cursor == (int)row_index, selection_.checked() & bit));
         row_index++;
     }
     const int select_all_cursor = (int)row_index;
-    rows.push_back((cursor == select_all_cursor)
-                       ? (text("  [Select all / Deselect all]") | bold | color(pal.accent))
-                       : (text("  [Select all / Deselect all]") | color(pal.text_dim)));
-    rows.push_back(separator());
+    rows.push_back(ConfigRow("Select all / Deselect all", cursor == select_all_cursor, selection_.all_checked()));
+    rows.push_back(separator() | color(pal.line_dim) | bgcolor(pal.dialog_bg));
+    /* Footer: the same key-hint line the wizard shows, plus which action the cursor is on. */
+    const char *hint = (cursor == (int)row_index + 1)   ? "Enter load  |  Up/Down move  |  Esc cancel"
+                       : (cursor == (int)row_index + 2) ? "Enter cancel  |  Up/Down move  |  Esc cancel"
+                                                        : "Enter toggle  |  Up/Down move  |  Esc cancel";
+    rows.push_back(hbox({filler(), text(std::string(hint) + " ") | color(pal.text_dim)}));
 
-    auto chip = [&](const char *label, bool active) {
-        Element e = text("  " + std::string(label) + "  ");
-        return active ? (e | bold | bgcolor(pal.accent) | color(pal.dialog_bg)) : (e | color(pal.text));
-    };
-    rows.push_back(hbox({filler(), chip("Load", cursor == (int)row_index + 1), text("   "),
-                         chip("Cancel", cursor == (int)row_index + 2), filler()}));
-
-    return vbox(std::move(rows));
+    return vbox(std::move(rows)) | size(WIDTH, EQUAL, kContentWidth) | borderStyled(BorderStyle::EMPTY) |
+           bgcolor(pal.dialog_bg);
 }
 
 } // namespace edc::ui

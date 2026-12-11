@@ -113,9 +113,9 @@ int main(void)
             CHECK(frame.find("edgeclaw") != std::string::npos, "render lists edgeclaw");
             CHECK(frame.find("opencode") != std::string::npos, "render lists opencode");
             CHECK(frame.find("Select all") != std::string::npos, "render shows the select-all toggle");
-            CHECK(frame.find("[ ]") != std::string::npos, "render shows unchecked boxes by default");
-            CHECK(frame.find("Load") != std::string::npos && frame.find("Cancel") != std::string::npos,
-                  "render shows the action buttons");
+            CHECK(frame.find("\xE2\x9C\x93") == std::string::npos, "no tick marks when nothing is checked");
+            CHECK(frame.find("load") != std::string::npos && frame.find("cancel") != std::string::npos,
+                  "render shows the /connect-style key hint line");
         }
 
         /* Cursor starts at 0. Space/Return on a row toggles it; arrow keys (both arrows and
@@ -136,7 +136,8 @@ int main(void)
         {
             auto screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(72), ::ftxui::Dimension::Fixed(20));
             ::ftxui::Render(screen, dlg.Render());
-            CHECK(screen.ToString().find("[x]") != std::string::npos, "render shows checked boxes after select-all");
+            CHECK(screen.ToString().find("\xE2\x9C\x93") != std::string::npos,
+                  "render shows /connect-style ticks after select-all");
         }
         dlg.OnEvent(::ftxui::Event::ArrowDown); /* -> 5 = Load */
         CHECK(dlg.OnEvent(::ftxui::Event::Return), "Return on Load is consumed");
