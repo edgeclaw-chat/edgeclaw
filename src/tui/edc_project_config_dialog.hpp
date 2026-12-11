@@ -73,6 +73,7 @@ class ProjectConfigDialog : public Widget
     ::ftxui::Component select_all_box_;
     ::ftxui::Component load_button_;
     ::ftxui::Component cancel_button_;
+    int button_selector_ = 0; /* 0 = Load, 1 = Cancel; the button row's Horizontal selector */
     bool open_ = false;
 };
 

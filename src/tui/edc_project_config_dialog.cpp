@@ -35,7 +35,10 @@ namespace
 {
     using namespace ::ftxui;
     const auto &pal = style::palette();
-    auto e = text("  " + s.label + " ");
+    /* The pair is centred as a group: Load carries the left pad, Cancel is tight behind it.
+     * (Button transform gets no index, so distinguish by label.) */
+    const std::string pad = (s.label == "Load") ? "                       " : "  ";
+    auto e = text(pad + s.label + " ");
     return s.focused ? (e | bold | bgcolor(pal.accent) | color(pal.dialog_bg)) : (e | color(pal.text));
 }
 
@@ -110,10 +113,10 @@ void ProjectConfigDialog::RebuildControls()
     };
     cancel_button_ = Button(cancel_opt);
 
-    /* Buttons are direct children of the vertical container so Up/Down reaches both; wrapping
-     * them in a Horizontal container made Down land in that container and require Left/Right. */
-    rows.push_back(load_button_);
-    rows.push_back(cancel_button_);
+    /* The buttons sit side by side, centred (the pad is in FlatButton). A selector-backed
+     * Horizontal makes Down land directly on Load (selector 0); Left/Right switch to Cancel. */
+    button_selector_ = 0;
+    rows.push_back(Container::Horizontal({load_button_, cancel_button_}, &button_selector_));
     container_ = Container::Vertical(std::move(rows));
 }
 
