@@ -177,9 +177,6 @@ bool ProjectConfigDialog::OnEvent(::ftxui::Event event)
     rows.push_back(text("  Select the MCP servers to load:") | color(pal.text_dim));
     if (container_)
         rows.push_back(container_->Render());
-    rows.push_back(separator() | color(pal.line_dim) | bgcolor(pal.dialog_bg));
-    rows.push_back(hbox({filler(), text(" Enter toggle/activate  |  Up/Down move  |  Esc cancel ") |
-                                       color(pal.text_dim)}));
 
     return vbox(std::move(rows)) | size(WIDTH, EQUAL, kContentWidth) | borderStyled(BorderStyle::EMPTY) |
            bgcolor(pal.dialog_bg);
