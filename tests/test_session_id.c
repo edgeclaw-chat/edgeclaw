@@ -373,6 +373,14 @@ static void test_list_counts_unopened_session(void)
     size_t stored = 0;
     CHECK(edc_state_store_session_message_count(sid, &stored), "store count query succeeds");
     CHECK(stored == 3, "store reports the three seeded messages");
+    /* Guard paths: a NULL out, a non-positive id, and an unknown id all fail or report zero
+     * without crashing. The unknown id returns success with an empty count. */
+    CHECK(!edc_state_store_session_message_count(sid, NULL), "store count refuses a NULL out pointer");
+    CHECK(!edc_state_store_session_message_count(0, &stored), "store count refuses a zero id");
+    CHECK(!edc_state_store_session_message_count(-1, &stored), "store count refuses a negative id");
+    stored = 999;
+    CHECK(edc_state_store_session_message_count(0x7fffffff, &stored), "unknown id query succeeds");
+    CHECK(stored == 0, "and reports zero messages");
 
     /* Fresh manager: load() builds every session as an empty shell (state_loaded is false),
      * so BOTH counts must come from the store. Seed a message for worker too and check both. */
@@ -440,6 +448,12 @@ static void test_unique_session_names(void)
     char idbuf[32];
     snprintf(idbuf, sizeof(idbuf), "%lld", (long long)a->session_id);
     CHECK(edc_session_manager_find_by_name(sm, idbuf) == NULL, "find_by_name does not treat an id as a name");
+    /* Guard paths: no manager, no name, empty name, unknown name all find nothing. */
+    CHECK(edc_session_manager_find_by_name(NULL, "worker") == NULL, "find_by_name with no manager is safe");
+    CHECK(edc_session_manager_find_by_name(sm, NULL) == NULL, "find_by_name with no name is safe");
+    CHECK(edc_session_manager_find_by_name(sm, "") == NULL, "find_by_name with an empty name is safe");
+    CHECK(edc_session_manager_find_by_name(sm, "nope") == NULL, "find_by_name with an unknown name is safe");
+    CHECK(edc_session_manager_find_by_name(NULL, NULL) == NULL, "find_by_name with both NULL is safe");
 
     /* A second create with the taken name must fail and leave the manager untouched. */
     CHECK(edc_session_manager_create_ex(sm, "worker", NULL) == NULL, "second 'worker' refused");
