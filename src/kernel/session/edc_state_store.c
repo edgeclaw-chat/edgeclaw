@@ -345,6 +345,99 @@ static int query_int(sqlite3 *db, const char *sql, int fallback)
     return out;
 }
 
+edc_store_health edc_state_store_probe(const char *db_path, char *err, size_t err_cap)
+{
+    if (err && err_cap)
+        err[0] = '\0';
+    if (!db_path || !db_path[0])
+    {
+        if (err && err_cap)
+            snprintf(err, err_cap, "no database path given");
+        return EDC_STORE_ERROR;
+    }
+
+    struct stat st;
+    if (stat(db_path, &st) != 0)
+    {
+        /* ENOENT means "never created yet" -- a normal first run, not damage. */
+        if (err && err_cap)
+            snprintf(err, err_cap, "no database file at %s", db_path);
+        return EDC_STORE_MISSING;
+    }
+
+    /* READONLY only: the probe must never create, checkpoint, or otherwise mutate the file
+     * it is diagnosing. SQLITE_OPEN_URI is deliberately absent so a path containing '?' is
+     * treated literally. */
+    sqlite3 *db = NULL;
+    int rc = sqlite3_open_v2(db_path, &db, SQLITE_OPEN_READONLY, NULL);
+    if (rc != SQLITE_OK)
+    {
+        const char *msg = db ? sqlite3_errmsg(db) : "out of memory";
+        if (err && err_cap)
+            snprintf(err, err_cap, "cannot open %s read-only: %s", db_path, msg);
+        if (db)
+            sqlite3_close(db);
+        return EDC_STORE_ERROR;
+    }
+
+    sqlite3_stmt *st_check = NULL;
+    const char *sql = "PRAGMA quick_check(1)";
+    rc = sqlite3_prepare_v2(db, sql, -1, &st_check, NULL);
+    if (rc != SQLITE_OK)
+    {
+        const char *msg = sqlite3_errmsg(db);
+        const int code = sqlite3_errcode(db);
+        if (err && err_cap)
+            snprintf(err, err_cap, "quick_check could not run on %s: %s", db_path, msg);
+        sqlite3_finalize(st_check);
+        sqlite3_close(db);
+        if (code == SQLITE_BUSY || code == SQLITE_LOCKED)
+            return EDC_STORE_LOCKED;
+        /* "file is not a database" (SQLITE_NOTADB) is the page-1-wiped signature. */
+        if (code == SQLITE_NOTADB || strstr(msg, "not a database") != NULL)
+            return EDC_STORE_NOT_DB;
+        return EDC_STORE_CORRUPT;
+    }
+
+    const char *verdict = "ok";
+    int step_rc = sqlite3_step(st_check);
+    if (step_rc == SQLITE_ROW)
+    {
+        const unsigned char *text = sqlite3_column_text(st_check, 0);
+        if (text)
+            verdict = (const char *)text;
+    }
+    const int code = sqlite3_errcode(db);
+
+    edc_store_health result;
+    if (step_rc == SQLITE_ROW && strcmp(verdict, "ok") == 0)
+    {
+        result = EDC_STORE_OK;
+    }
+    else if (code == SQLITE_BUSY || code == SQLITE_LOCKED)
+    {
+        result = EDC_STORE_LOCKED;
+        if (err && err_cap)
+            snprintf(err, err_cap, "%s is locked by another process", db_path);
+    }
+    else if (code == SQLITE_NOTADB || strstr(verdict, "not a database") != NULL)
+    {
+        result = EDC_STORE_NOT_DB;
+        if (err && err_cap)
+            snprintf(err, err_cap, "%s is not a database (header/page 1 may be damaged)", db_path);
+    }
+    else
+    {
+        result = EDC_STORE_CORRUPT;
+        if (err && err_cap)
+            snprintf(err, err_cap, "%s failed quick_check: %s", db_path, verdict);
+    }
+
+    sqlite3_finalize(st_check);
+    sqlite3_close(db);
+    return result;
+}
+
 #if defined(__linux__)
 static bool fs_type_is_local(const char *dir, const char **why)
 {

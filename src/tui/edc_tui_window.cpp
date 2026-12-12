@@ -406,6 +406,16 @@ TUIWindow::TUIWindow(int sandbox_override, int memo_extract_override, int mcp_ov
     if (!app_->Ready())
         return;
 
+    /* Recovery mode: pre-fill the input with a short hint so the user can press Enter to have
+     * the agent start salvaging. The full playbook is in <scratch home>/RECOVERY.md, which the
+     * agent can read with its file tools. */
+    if (const char *recovery = std::getenv("EDGECLAW_RECOVERY"))
+    {
+        if (recovery[0])
+            input_->ReplaceAll("Read RECOVERY.md in my home and help me recover the damaged "
+                               "database from the evidence copy. The real files are read-only.");
+    }
+
     EnableBracketedPaste();
     bracketed_paste_on_ = true;
     EnableFocusReporting();

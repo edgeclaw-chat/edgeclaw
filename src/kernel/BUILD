@@ -16,6 +16,7 @@ cc_library(
             "session/edc_session_store.c",
             "session/edc_state_store.c",
             "session/edc_state_migrate.c",
+            "edc_recovery.c",
             "context/edc_context.c",
             "context/edc_token_estimate.c",
             "context/edc_group_fold.c",
@@ -27,6 +28,7 @@ cc_library(
             "context/edc_resources.c",
         ],
     hdrs = [
+            "session/edc_recovery.h",
             "task/edc_task.h",
             "task/edc_task_group.h",
             "task/edc_task_types.h",

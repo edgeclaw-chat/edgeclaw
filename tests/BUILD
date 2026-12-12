@@ -893,6 +893,31 @@ cc_test(
     linkopts = LINK_OPTS,
 )
 
+# Recovery-mode planner: DB damage detection, scratch staging that keeps the real DB
+# byte-for-byte unchanged, agent guidance, and config/key classification.
+cc_test(
+    name = "test_recovery",
+    srcs = ["test_recovery.c", "test_fs_util.h"],
+    deps = [
+        "//src/kernel:kernel",
+        "//src/common:edc_secret_lib",
+        "@sqlite3//:sqlite3",
+    ],
+    linkopts = LINK_OPTS,
+)
+
+# Read-only DB health classification that gates recovery mode: first run (missing),
+# healthy, wiped page 1 (NOT_DB), garbage, and a NULL error buffer.
+cc_test(
+    name = "test_recovery_probe",
+    srcs = ["test_recovery_probe.c", "test_fs_util.h"],
+    deps = [
+        "//src/kernel:kernel",
+        "@sqlite3//:sqlite3",
+    ],
+    linkopts = LINK_OPTS,
+)
+
 cc_test(
     name = "test_state_jobs",
     srcs = ["test_state_jobs.c", "test_ws.h", "test_fs_util.h"],

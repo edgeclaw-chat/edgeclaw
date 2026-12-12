@@ -159,7 +159,12 @@ std::string StatusBarView::CurrentDir() const
     const auto &pal = style::palette();
 
     const std::string dir = CurrentDir();
-    const std::string left = LeftText(dir, hint_);
+    std::string left = LeftText(dir, hint_);
+    /* Recovery mode marker. Read per frame from the app-private env var the launcher sets;
+     * test binaries never set it, so their footer is unchanged. */
+    if (const char *recovery = std::getenv("EDGECLAW_RECOVERY"))
+        if (recovery[0])
+            left = " RECOVERY ·" + left;
 
     // Columns available to the footer: the chat pane, i.e. the terminal minus the
     // sidebar and the two-cell split separator. The width comes from the injected

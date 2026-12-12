@@ -2,11 +2,13 @@
 #include "edc_theme.hpp"
 #include "edc_tui_window.hpp"
 #include "edc_state_store.h"
+#include "edc_recovery.h"
 #include "edc_update_cli.h"
 #include "edc_version.h"
 #include "ftxui/component/loop.hpp"
 #include "ftxui/component/screen_interactive.hpp"
 #include "uv.h"
+#include <cstdlib>
 #include <memory>
 #include <signal.h>
 #include <stdio.h>
@@ -85,6 +87,143 @@ int ParseMcpFlag(int argc, char **argv)
             override = 1;
     }
     return override;
+}
+
+/* Maybe enter recovery mode. Called after the diagnostic flags (--help/--version) have
+ * returned but BEFORE the log and the TUI are constructed, so relocating EDGECLAW_HOME here
+ * sends logs, config, keys, workspace and DB all to the scratch tree.
+ *
+ * DB damage is detected pre-construction. Config/key damage is detected only after a normal
+ * startup fails -- that path is handled in main() below (edc_recovery_classify_config). Here we
+ * handle the DB case; returns true when recovery was entered (EDGECLAW_HOME has been set). */
+static bool MaybeEnterDbRecovery()
+{
+    char *home = edc_recovery_app_home();
+    if (!home || !*home)
+    {
+        free(home);
+        return false;
+    }
+
+    char *reason = NULL;
+    edc_recovery_kind kind = edc_recovery_detect(home, &reason);
+    if (kind != EDC_RECOVERY_DB)
+    {
+        free(reason);
+        free(home);
+        return false;
+    }
+
+    bool ok = false;
+    if (edc_recovery_confirm(kind, reason))
+    {
+        struct edc_recovery_plan plan;
+        char *perr = NULL;
+        if (edc_recovery_prepare(home, kind, reason, &plan, &perr))
+        {
+            /* Write the full playbook into the scratch home so both the user and the agent can
+             * read it. The short hint is passed to the TUI through EDGECLAW_RECOVERY. */
+            char md_path[1024];
+            snprintf(md_path, sizeof(md_path), "%s/RECOVERY.md", plan.scratch_home);
+            char *guidance = edc_recovery_guidance(&plan);
+            FILE *md = fopen(md_path, "wb");
+            if (md)
+            {
+                fputs(guidance, md);
+                fclose(md);
+            }
+            else
+            {
+                fprintf(stderr, "edgeclaw: warning: could not write %s\n", md_path);
+            }
+            free(guidance);
+
+            /* Relocate ONLY the app home; the shell's $HOME is untouched, so git/gh/ssh in tool
+             * subprocesses keep the user's real home. */
+            setenv("EDGECLAW_HOME", plan.scratch_home, 1);
+            setenv("EDGECLAW_RECOVERY", "1", 1);
+            fprintf(stderr,
+                    "\nedgeclaw: recovery mode. Original files are untouched evidence.\n"
+                    "Salvage from the copy in: %s\n"
+                    "A short guide is at: %s\n",
+                    plan.evidence_dir, md_path);
+            ok = true;
+            edc_recovery_plan_free(&plan);
+        }
+        else
+        {
+            fprintf(stderr, "edgeclaw: could not prepare recovery (%s); starting normally.\n",
+                    perr ? perr : "unknown error");
+        }
+        free(perr);
+    }
+    else
+    {
+        fprintf(stderr, "edgeclaw: recovery declined; the damaged database was not modified.\n");
+        /* The user declined: exit rather than let normal startup re-report the same failure. */
+        exit(2);
+    }
+
+    free(reason);
+    free(home);
+    return ok;
+}
+
+/* Called after a normal construction attempt failed and the DB probe found no DB damage.
+ * Decides whether the failure is a recoverable config/key problem, asks y/N, and if accepted
+ * stages a scratch home (fresh default config via EDGECLAW_SETUP, DB history copied in) and
+ * relocates EDGECLAW_HOME. Returns true when the caller should reconstruct the window. */
+static bool MaybeEnterConfigRecovery()
+{
+    char *home = edc_recovery_app_home();
+    if (!home || !*home)
+    {
+        free(home);
+        return false;
+    }
+
+    char *reason = NULL;
+    edc_recovery_kind kind = edc_recovery_classify_config(home, &reason);
+    if (kind != EDC_RECOVERY_CONFIG && kind != EDC_RECOVERY_KEY)
+    {
+        free(reason);
+        free(home);
+        return false;
+    }
+
+    bool ok = false;
+    if (edc_recovery_confirm(kind, reason))
+    {
+        struct edc_recovery_plan plan;
+        char *perr = NULL;
+        if (edc_recovery_prepare(home, kind, reason, &plan, &perr))
+        {
+            char md_path[1024];
+            snprintf(md_path, sizeof(md_path), "%s/RECOVERY.md", plan.scratch_home);
+            char *guidance = edc_recovery_guidance(&plan);
+            FILE *md = fopen(md_path, "wb");
+            if (md) { fputs(guidance, md); fclose(md); }
+            free(guidance);
+
+            setenv("EDGECLAW_HOME", plan.scratch_home, 1);
+            setenv("EDGECLAW_SETUP", "1", 1);
+            setenv("EDGECLAW_RECOVERY", "1", 1);
+            fprintf(stderr,
+                    "\nedgeclaw: recovery mode for configuration. Original files are untouched.\n"
+                    "The setup wizard will open so you can re-connect.\n"
+                    "A short guide is at: %s\n", md_path);
+            ok = true;
+            edc_recovery_plan_free(&plan);
+        }
+        else
+        {
+            fprintf(stderr, "edgeclaw: could not prepare recovery (%s).\n", perr ? perr : "unknown error");
+        }
+        free(perr);
+    }
+    free(reason);
+    free(home);
+    return ok;
 }
 
 // ftxui treats SIGINT/SIGTERM as a *deferred* exit: its handler only records the
@@ -182,6 +321,10 @@ int main(int argc, char **argv)
     const int memo_extract_override = ParseMemoExtractFlag(argc, argv);
     const int mcp_override = ParseMcpFlag(argc, argv);
 
+    /* Recovery decision BEFORE log init: relocating EDGECLAW_HOME here sends the log, config,
+     * key, workspace and DB of the recovery session into the scratch tree. */
+    (void)MaybeEnterDbRecovery();
+
     edc_log_init();
 
     // Settle the colour depth first: ftxui::Color::RGB() quantises to whatever
@@ -204,6 +347,15 @@ int main(int argc, char **argv)
         // only after which are the log and default loop safe to close.
         auto screen = ScreenInteractive::Fullscreen();
         auto window = std::make_shared<edc::TUIWindow>(sandbox_override, memo_extract_override, mcp_override);
+
+        /* If the first construction failed for a recoverable config/key reason and the user
+         * accepted, relocate to a scratch home and try once more. The failed window's destructor
+         * is safe: its app was NULL, so no half-started actor/runner exists. */
+        if (!window->Ready() && getenv("EDGECLAW_HOME") == nullptr)
+        {
+            if (MaybeEnterConfigRecovery())
+                window = std::make_shared<edc::TUIWindow>(sandbox_override, memo_extract_override, mcp_override);
+        }
 
         if (!window->Ready())
         {
