@@ -274,10 +274,11 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
         req->cache_key = sdscatprintf(sdsempty(), "%" PRId64, task->group->group_id);
     if (is_memory_sink)
         /* Paired with EDC_FOLD_MAX_CORPUS_TOKENS to keep a fold's ratio achievable. The only
-         * reason a request ever sends max_tokens. A title needs a handful of tokens, not a fold's
-         * whole budget. */
+         * reason a request ever sends max_tokens. A title needs room for a reasoning model's
+         * hidden thinking before its one-line answer (EDC_GROUP_TITLE_MAX_TOKENS) -- 64 was
+         * swallowed by the thinking trace and every title came back finish_reason=length. */
         req->max_tokens = (task->sink == EDC_SINK_GROUP_TITLE)
-                              ? 64
+                              ? EDC_GROUP_TITLE_MAX_TOKENS
                               : ((task->sink == EDC_SINK_SESSION_MEMORY) ? EDC_SESSION_MEMORY_MAX_TOKENS
                                                                          : EDC_FOLD_SUMMARY_MAX_TOKENS);
     req->history_owned = true;

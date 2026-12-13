@@ -65,6 +65,29 @@ static void test_sanitize(void)
     sdsfree(t);
 }
 
+static void test_build_prompt(void)
+{
+    printf("\n── the title prompt wraps raw input as data ──\n");
+
+    /* The raw input is a command fragment: weak followers must be told to NAME it, not run it,
+     * and the sigil is syntax that must not leak into the title. */
+    sds p = edc_group_title_build_prompt("+现在还有哪些待完成");
+    CHECK(strstr(p, "short title") != NULL, "the prompt asks for a title");
+    CHECK(strstr(p, "DATA") != NULL, "the prompt marks the text as data, not an instruction");
+    CHECK(strstr(p, "现在还有哪些待完成") != NULL, "the request text itself is present");
+    CHECK(!strstr(p, "\"+现在"), "the leading + sigil is stripped");
+    sdsfree(p);
+
+    p = edc_group_title_build_prompt("  !fix the camera rotation");
+    CHECK(strstr(p, "fix the camera rotation") != NULL, "the ! shell sigil is stripped too");
+    CHECK(!strstr(p, "\"!fix"), "the sigil does not leak into the quoted data");
+    sdsfree(p);
+
+    p = edc_group_title_build_prompt(NULL);
+    CHECK(sdslen(p) > 0, "NULL input still yields a well-formed prompt");
+    sdsfree(p);
+}
+
 static void test_group_title_storage(void)
 {
     printf("\n── a group stores exactly one title ──\n");
@@ -105,6 +128,7 @@ static void test_group_title_storage(void)
 int main(void)
 {
     test_sanitize();
+    test_build_prompt();
     test_group_title_storage();
     printf("\ngroup title: %s\n", g_failed == 0 ? "PASS" : "FAIL");
     return g_failed == 0 ? 0 : 1;
