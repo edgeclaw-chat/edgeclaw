@@ -70,7 +70,6 @@ static void test_healthy_is_ok(void)
 static void test_wiped_page1_is_not_db(void)
 {
     printf("\n-- zeroed page 1 -> EDC_STORE_NOT_DB --\n");
-    char cmd[1024];
     /* Fresh healthy DB, then zero exactly the first 4096 bytes (page 1), leaving page 2+
      * intact -- the exact signature from the field failure. */
     char wipepath[600];
@@ -82,11 +81,20 @@ static void test_wiped_page1_is_not_db(void)
                      NULL, NULL, NULL);
         sqlite3_close(db);
     }
-    snprintf(cmd, sizeof(cmd),
-             "dd if=/dev/zero of='%s' bs=4096 count=1 conv=notrunc 2>/dev/null",
-             wipepath);
-    if (system(cmd) != 0)
-        fprintf(stderr, "    (warning: dd failed)\n");
+    /* Wipe page 1 in pure C (no `dd`: unavailable on Windows). */
+    {
+        FILE *w = fopen(wipepath, "r+b");
+        if (w)
+        {
+            unsigned char zeros[4096] = {0};
+            fwrite(zeros, 1, sizeof(zeros), w);
+            fclose(w);
+        }
+        else
+        {
+            fprintf(stderr, "    (warning: could not open db to wipe page 1)\n");
+        }
+    }
 
     char err[256];
     edc_store_health h = edc_state_store_probe(wipepath, err, sizeof(err));
@@ -109,11 +117,16 @@ static void test_garbage_is_not_db(void)
     printf("\n-- random garbage -> NOT_DB or CORRUPT (never OK) --\n");
     char garbage[600];
     snprintf(garbage, sizeof(garbage), "%s/garbage.db", g_dir);
-    char cmd[1024];
-    snprintf(cmd, sizeof(cmd),
-             "printf 'this is not a sqlite database at all' > '%s'", garbage);
-    if (system(cmd) != 0)
-        fprintf(stderr, "    (warning: write failed)\n");
+    FILE *g = fopen(garbage, "wb");
+    if (g)
+    {
+        fputs("this is not a sqlite database at all", g);
+        fclose(g);
+    }
+    else
+    {
+        fprintf(stderr, "    (warning: could not write garbage file)\n");
+    }
     edc_store_health h = edc_state_store_probe(garbage, NULL, 0);
     CHECK(h == EDC_STORE_NOT_DB || h == EDC_STORE_CORRUPT,
           "garbage is classified as damage, not healthy");
@@ -138,10 +151,8 @@ int main(void)
     snprintf(g_dir, sizeof(g_dir), "%s/edc_test_recovery_probe_%" PRId64,
              (base && *base) ? base : "/tmp", (int64_t)getpid());
 
-    char cmd[2048];
-    snprintf(cmd, sizeof(cmd), "rm -rf '%s' && mkdir -p '%s'", g_dir, g_dir);
-    if (system(cmd) != 0)
-        fprintf(stderr, "(warning: could not create %s)\n", g_dir);
+    test_rm_rf(g_dir);
+    test_mkdir_p(g_dir);
 
     test_missing_is_not_recovery();
     test_healthy_is_ok();
@@ -149,9 +160,7 @@ int main(void)
     test_garbage_is_not_db();
     test_probe_accepts_null_err();
 
-    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", g_dir);
-    if (system(cmd) != 0)
-        fprintf(stderr, "(warning: could not clean %s)\n", g_dir);
+    test_rm_rf(g_dir);
 
     printf("\n=== %d passed, %d failed ===\n", g_passed, g_failed);
     return g_failed > 0 ? 1 : 0;
