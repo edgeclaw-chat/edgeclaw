@@ -349,13 +349,14 @@ int TaskWidget::RowWidth() const
                 visible_core = TruncateToWidth(core, core_budget - suffix_cells);
             }
 
-            // Two weights only: the foreground group is yellow, everything else is dim. A
-            // system/fold group (the agent's own housekeeping) was tried with a hue of its own
-            // and it sat in the tree like a foreign object -- the word "System", its place at
-            // the top and its folded-by-default state already say it.
+            // The title carries the row's weight (foreground group yellow, others dim); a
+            // system/fold group was tried with its own hue and sat in the tree like a foreign
+            // object -- "System" and its folded-by-default state already say it. The numeric id
+            // is a COMMAND HANDLE (/group <id>, /task new -g <id>), so it gets the bright accent
+            // instead of the old dim text_dim -- making it the most legible token on the row.
             lines.push_back(hbox({
                                 text(arrow + visible_core) | flex | bold | color(g.fg ? pal.warn : pal.text_dim),
-                                text(visible_suffix) | dim | color(pal.text_dim),
+                                text(visible_suffix) | color(pal.accent),
                                 text(std::string(kRightPad, ' ')),
                             }) |
                             reflect(group_header_boxes_[i]));

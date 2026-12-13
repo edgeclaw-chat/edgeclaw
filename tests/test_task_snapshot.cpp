@@ -12,6 +12,7 @@
 // tasks -> id / state / leader / active / desc / tokens_* / todos.
 #include "edc_task_snapshot.hpp"
 #include "edc_task_widget.hpp"
+#include "edc_style.hpp"
 #include "ftxui/dom/elements.hpp"
 #include "ftxui/screen/screen.hpp"
 #include <iostream>
@@ -241,7 +242,33 @@ void TestParsedSnapshotRenders()
     }
 
     Check(frame.find("Fix camera rotation") != std::string::npos, "the user group's LLM title is drawn");
-    Check(frame.find("[1]") != std::string::npos, "the numeric id remains as a dim suffix");
+
+    // The group id is a command handle (/group <id>, /task new -g <id>), so it must be
+    // legible, not the dimmest thing on the row: pin it to the bright accent and assert it
+    // is not dimmed. A regression to the old `dim | color(text_dim)` fails both checks.
+    /* Find the group-id suffix specifically: a '[' followed by '1' and ']' on the same row.
+     * The session meta row also has a '[' ("work [s7]"), so matching the first '[' would grab
+     * the wrong cell. */
+    size_t id_row = std::string::npos;
+    size_t id_col = std::string::npos;
+    for (int y = 0; y < kH && id_row == std::string::npos; y++)
+        for (int x = 0; x + 2 < kW; x++)
+            if (screen.CellAt(x, y).character == "[" && screen.CellAt(x + 1, y).character == "1" &&
+                screen.CellAt(x + 2, y).character == "]")
+            {
+                id_row = static_cast<size_t>(y);
+                id_col = static_cast<size_t>(x);
+                break;
+            }
+    Check(id_row != std::string::npos, "the id suffix row is located");
+    if (id_row != std::string::npos)
+    {
+        const auto cell = screen.CellAt(static_cast<int>(id_col), static_cast<int>(id_row));
+        Check(cell.foreground_color == edc::style::palette().accent,
+              "the group id is drawn in the bright accent colour");
+        Check(!cell.dim, "the group id is not dimmed");
+    }
+    Check(frame.find("[1]") != std::string::npos, "the numeric id remains as a suffix");
     Check(frame.find("System") != std::string::npos, "the system group's header reads \"System\"");
     Check(frame.find("Group 9") == std::string::npos, "it does not read as an ordinary group");
     Check(frame.find("11") != std::string::npos, "task 11's row is drawn");
