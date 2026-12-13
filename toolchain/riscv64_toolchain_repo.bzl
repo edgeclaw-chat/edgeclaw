@@ -12,13 +12,21 @@ differences are the target triples/constraint and the sysroot include layout:
 
 2. `gcc -E -v` does not invoke the assembler, so this repository rule works even
    when the cross binutils need LD_LIBRARY_PATH (Debian keeps libopcodes/libbfd
-   in a private dir). The compile actions need that path at build time; pass it
-   with `--action_env=LD_LIBRARY_PATH=...` in the riscv64 bazel config.
+   in a private dir). The compile actions need that path at build time; the
+   riscv64 bazel config forwards LD_LIBRARY_PATH from the invoking environment
+   with `--action_env=LD_LIBRARY_PATH` (no hardcoded path in .bazelrc).
 
 The prefix comes from RISCV64_CROSS_COMPILE (e.g. .../bin/riscv64-linux-gnu-),
-falling back to a riscv64-linux-gnu-gcc found on PATH. It is deliberately a
-separate variable from CROSS_COMPILE so enabling RISC-V never changes the
-arm/aarch64 toolchains.
+falling back to a riscv64-linux-gnu-gcc found on PATH. Both this repo rule and
+the compile actions read it from the environment -- nothing here is tied to one
+machine's unpack location. It is deliberately a separate variable from
+CROSS_COMPILE so enabling RISC-V never changes the arm/aarch64 toolchains.
+
+Typical use (adjust paths to where the toolchain is installed on YOUR host):
+
+    export RISCV64_CROSS_COMPILE=/path/to/riscv64-cross/bin/riscv64-linux-gnu-
+    export LD_LIBRARY_PATH=/path/to/riscv64-cross/lib/aarch64-linux-gnu  # only if needed
+    bazel build --config=riscv64 --compilation_mode=opt //src/tui:edgeclaw
 """
 
 load("@bazel_tools//tools/cpp:cc_toolchain_config_lib.bzl", "tool_path")

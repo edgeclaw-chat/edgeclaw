@@ -9,6 +9,19 @@ exports_files(
     visibility = ["//visibility:public"],
 )
 
+# Inputs for //tests:test_riscv_portability, which lints these files for hardcoded
+# machine-specific toolchain paths. Keep this list in sync with the FILES list in
+# tools/check_riscv_portability.py. Both labels are in this package (".bazelrc") and
+# the toolchain subpackage (which exports its bzl files).
+filegroup(
+    name = "riscv_portability_inputs",
+    srcs = [
+        ".bazelrc",
+        "//toolchain:riscv64_toolchain_repo.bzl",
+    ],
+    visibility = ["//visibility:public"],
+)
+
 config_setting(
     name = "debug",
     values = {"compilation_mode": "dbg"},
