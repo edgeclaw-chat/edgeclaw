@@ -206,18 +206,18 @@ static void test_guidance_config_variant(void)
 
 static bool feed_confirm(const char *input)
 {
-    /* Redirect stdin from a temp file so confirm() reads a controlled answer. */
-    FILE *tmp = tmpfile();
+    /* Redirect stdin via freopen (portable; assigning to `stdin` is not an lvalue on MSVC).
+     * The answer file is rewritten per call; no later test needs the original stdin. */
+    char path[700];
+    snprintf(path, sizeof(path), "%s/confirm-input.txt", g_home);
+    FILE *tmp = fopen(path, "wb");
     if (!tmp)
         return false;
     fputs(input, tmp);
-    rewind(tmp);
-    FILE *saved = stdin;
-    stdin = tmp;
-    bool r = edc_recovery_confirm(EDC_RECOVERY_DB, "unit-test reason");
-    stdin = saved;
     fclose(tmp);
-    return r;
+    if (!freopen(path, "r", stdin))
+        return false;
+    return edc_recovery_confirm(EDC_RECOVERY_DB, "unit-test reason");
 }
 
 static void test_confirm_answers(void)
