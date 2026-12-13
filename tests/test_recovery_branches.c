@@ -61,6 +61,17 @@ static void test_confirm_branches(void)
 static void test_null_out_params(void)
 {
     printf("\n-- null out-params across the API --\n");
+    /* Every null-app-home / null-out combo, covering set_reason's early return and the
+     * `if (out_reason)` guards on both sides. */
+    edc_recovery_detect(NULL, NULL);
+    edc_recovery_detect("", NULL);
+    char *r = NULL;
+    edc_recovery_detect(NULL, &r);
+    free(r);
+    r = NULL;
+    edc_recovery_classify_config(NULL, NULL);
+    edc_recovery_classify_config(NULL, &r);
+    free(r);
     /* detect with NULL out_reason on a damaged DB -> still classifies. */
     char ws[600], db[640];
     snprintf(ws, sizeof(ws), "%s/workspace", g_home);
@@ -83,6 +94,11 @@ static void test_null_out_params(void)
     write_file(cfg, "{not json");
     CHECK(edc_recovery_classify_config(g_home, NULL) == EDC_RECOVERY_CONFIG,
           "classify with NULL out_reason still finds CONFIG damage");
+
+    /* prepare with NULL app_home / NULL plan exercises the early guards. */
+    struct edc_recovery_plan tmp;
+    CHECK(!edc_recovery_prepare(NULL, EDC_RECOVERY_DB, "r", &tmp, NULL),
+          "prepare(NULL home) -> false");
 
     /* prepare with NULL reason -> empty string in plan; NULL out_error. */
     struct edc_recovery_plan plan;
