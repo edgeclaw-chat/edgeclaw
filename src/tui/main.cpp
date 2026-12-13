@@ -5,6 +5,7 @@
 #include "edc_recovery.h"
 #include "edc_update_cli.h"
 #include "edc_version.h"
+#include "edc_compat.h" /* setenv() shim on MSVC (recovery-home override) */
 #include "ftxui/component/loop.hpp"
 #include "ftxui/component/screen_interactive.hpp"
 #include "uv.h"

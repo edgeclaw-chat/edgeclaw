@@ -2007,6 +2007,19 @@ static void test_unresolvable_cut_folds_nothing(void)
     CHECK(running->active_turn && running->active_turn->folded_prefix == 0, "在飞 turn 的前缀没动");
     CHECK(group->fold_epoch == epoch_before + 1, "epoch 照 bump (系统提示变了, 旧锚一样过期)");
 
+    /* A completed fold ends the round even when its cut could not land: leaving the
+     * FOLD_HOLD edge live would park the member forever once retries are exhausted. */
+    bool held_after = false;
+    struct edc_task_dep *d;
+    LL_FOREACH(running->deps, d)
+    {
+        if (d->source == fold && d->type == TASK_DEP_FOLD_HOLD && !d->completed && !d->cancelled)
+            held_after = true;
+    }
+    CHECK(!held_after, "bad cut still releases the member's FOLD_HOLD");
+    /* Other maintenance barriers (e.g. the chained L2 curation) may still park it; the
+     * invariant here is only that the FINISHED fold no longer holds it. */
+
     edc_session_free(session);
     edc_scheduler_free(sched);
     edc_config_free(cfg);

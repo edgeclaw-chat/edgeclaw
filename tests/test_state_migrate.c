@@ -1177,6 +1177,51 @@ static void test_v21_step_is_idempotent(void)
     drop_dir();
 }
 
+/* v21 -> v22 adds groups.title ('' = not titled yet). An existing group keeps its row and starts
+ * with an empty title. */
+static void test_real_v21_to_v22(void)
+{
+    printf("\n── the real v21 -> v22 step (group title) ──\n");
+    fresh_dir();
+    char path[600];
+    db_path(path, sizeof path);
+    sqlite3 *db = NULL;
+    CHECK(sqlite3_open(path, &db) == SQLITE_OK, "open a fresh db");
+    bool built = exec_ok(db, "PRAGMA journal_mode=WAL") &&
+                 exec_ok(db, "CREATE TABLE sessions(session_id INTEGER PRIMARY KEY, "
+                             "name TEXT NOT NULL, workdir TEXT NOT NULL DEFAULT '', "
+                             "updated_at INTEGER NOT NULL DEFAULT 0)") &&
+                 exec_ok(db, "INSERT INTO sessions(session_id,name,workdir,updated_at) "
+                             "VALUES(1,'keep-me','/work',1)") &&
+                 exec_ok(db, "CREATE TABLE groups(session_id INTEGER, group_id INTEGER PRIMARY KEY, "
+                             "is_archived INTEGER NOT NULL DEFAULT 0, archived_at INTEGER NOT NULL DEFAULT 0, "
+                             "idle_since INTEGER NOT NULL DEFAULT 0)") &&
+                 exec_ok(db, "INSERT INTO groups(session_id,group_id) VALUES(1,7)") &&
+                 exec_ok(db, "CREATE TABLE tasks(task_id INTEGER PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE memo_entries(entry_id TEXT PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE memo_events(seq INTEGER PRIMARY KEY)") &&
+                 exec_ok(db, "CREATE TABLE chat_bubbles(session_id TEXT, seq INTEGER, kind TEXT, render_pref INTEGER, "
+                             "task_id TEXT, header TEXT, content TEXT, highlight_lang TEXT)") &&
+                 exec_ok(db, "CREATE TABLE jobs(job_id TEXT PRIMARY KEY, kind TEXT NOT NULL, "
+                             "session_id TEXT NOT NULL DEFAULT '', group_id INTEGER NOT NULL DEFAULT 0)") &&
+                 exec_ok(db, "PRAGMA user_version=21");
+    CHECK(built, "fixture v21 database with a group and no title column");
+    CHECK(!column_exists(db, "groups", "title"), "fixture has no title column before migration");
+    sqlite3_close(db);
+
+    CHECK(sqlite3_open(path, &db) == SQLITE_OK, "reopen the fixture");
+    char err[1024] = {0};
+    CHECK(edc_migrate_run(db, path, 21, err, sizeof err), "v21 migrates to current");
+    CHECK(query_int64(db, "PRAGMA user_version") == EDC_DB_VERSION, "user_version is current");
+    CHECK(column_exists(db, "groups", "title"), "title column exists");
+    CHECK(query_int64(db, "SELECT count(*) FROM groups WHERE group_id=7") == 1, "the existing group survives");
+    char v[256];
+    query_text(db, "SELECT title FROM groups WHERE group_id=7", v, sizeof v);
+    CHECK(v[0] == '\0', "existing groups start untitled (empty string)");
+    sqlite3_close(db);
+    drop_dir();
+}
+
 /* Running it twice: the second run must refuse (there is nothing to do), not "succeed"
  * silently and not corrupt anything. That is what makes a retry after a crash safe. */
 static void test_rerun_is_refused(void)
@@ -1226,6 +1271,7 @@ int main(void)
     test_v20_step_is_idempotent();
     test_real_v20_to_v21();
     test_v21_step_is_idempotent();
+    test_real_v21_to_v22();
     test_rerun_is_refused();
 
     printf("\n%d passed, %d failed\n", g_passed, g_failed);

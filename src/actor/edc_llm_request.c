@@ -2,6 +2,7 @@
 #include "edc_actor.h"
 #include "edc_context.h"
 #include "edc_group_fold.h"
+#include "edc_group_title.h"
 #include "edc_llm_actor.h"
 #include "edc_scheduler.h"
 #include "edc_session.h"
@@ -109,8 +110,12 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
             memo_prompt = edc_session_memory_extract_prompt();
         else if (task->memo_kind == EDC_MEMO_KIND_EXTRACT_SUMMARY)
             memo_prompt = edc_session_memory_extract_summary_prompt();
-        cJSON_AddStringToObject(sys, "content",
-                                task->sink == EDC_SINK_SESSION_MEMORY ? memo_prompt : edc_group_fold_system_prompt());
+        const char *sys_prompt = edc_group_fold_system_prompt();
+        if (task->sink == EDC_SINK_SESSION_MEMORY)
+            sys_prompt = memo_prompt;
+        else if (task->sink == EDC_SINK_GROUP_TITLE)
+            sys_prompt = edc_group_title_system_prompt();
+        cJSON_AddStringToObject(sys, "content", sys_prompt);
         cJSON_AddItemToArray(msgs, sys);
     }
     else
@@ -247,8 +252,8 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
     }
 
     cJSON *tools = NULL;
-    /* The new extract's L1 is a one-shot summary, not a tool loop: no tools at all. */
-    if (task->memo_kind == EDC_MEMO_KIND_EXTRACT_SUMMARY)
+    /* The new extract's L1 and a group title are one-shot answers, not tool loops: no tools. */
+    if (task->memo_kind == EDC_MEMO_KIND_EXTRACT_SUMMARY || task->sink == EDC_SINK_GROUP_TITLE)
         tools = NULL;
     else if (task->sink == EDC_SINK_SESSION_MEMORY)
         tools = memory_schemas;
@@ -269,9 +274,12 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
         req->cache_key = sdscatprintf(sdsempty(), "%" PRId64, task->group->group_id);
     if (is_memory_sink)
         /* Paired with EDC_FOLD_MAX_CORPUS_TOKENS to keep a fold's ratio achievable. The only
-         * reason a request ever sends max_tokens. */
-        req->max_tokens = (task->sink == EDC_SINK_SESSION_MEMORY) ? EDC_SESSION_MEMORY_MAX_TOKENS
-                                                                  : EDC_FOLD_SUMMARY_MAX_TOKENS;
+         * reason a request ever sends max_tokens. A title needs a handful of tokens, not a fold's
+         * whole budget. */
+        req->max_tokens = (task->sink == EDC_SINK_GROUP_TITLE)
+                              ? 64
+                              : ((task->sink == EDC_SINK_SESSION_MEMORY) ? EDC_SESSION_MEMORY_MAX_TOKENS
+                                                                         : EDC_FOLD_SUMMARY_MAX_TOKENS);
     req->history_owned = true;
     req->tail_parts = NULL;
     /* Session-memory notice is for normal replies (so a running conversation learns that the
@@ -355,4 +363,13 @@ void edc_llm_request_bind_group_tools(EdcGroupToolsFn fn, void *ctx)
 {
     g_group_tools = fn;
     g_group_tools_ctx = ctx;
+}
+
+void edc_llm_request_unbind(void)
+{
+    g_llm_actor = NULL;
+    g_tool_schemas = NULL;
+    g_memory_schemas = NULL;
+    g_group_tools = NULL;
+    g_group_tools_ctx = NULL;
 }

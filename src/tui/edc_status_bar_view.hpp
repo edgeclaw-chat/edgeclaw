@@ -55,6 +55,11 @@ class StatusBarView : public Widget
     // hint REPLACES the directory). Pure, so the composition is unit-testable.
     static std::string LeftText(const std::string &dir, const std::string &hint);
 
+    // Prefix the left text with the RECOVERY marker when the app-private
+    // EDGECLAW_RECOVERY env var is set (recovery mode). Pure w.r.t. its argument; the
+    // only external input is the env var. Kept separate so the marker is unit-testable.
+    static std::string WithRecovery(const std::string &left);
+
     // The right-hand text for |pane_width| columns with |left| already drawn:
     // "model · ctx · sandbox:on|off", dropping fields from the front outward as the pane
     // narrows (the model first, then ctx), leaving the sandbox state alone. Pure, so the

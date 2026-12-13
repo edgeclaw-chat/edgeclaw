@@ -51,6 +51,7 @@ class TaskTreeModel
     {
         std::string group_id;
         GroupKind kind = GroupKind::User;
+        std::string title; /* LLM-generated short name; "" = fall back to the id */
         int msg_count = 0;
         bool orphaned = false;
         bool fg = false;

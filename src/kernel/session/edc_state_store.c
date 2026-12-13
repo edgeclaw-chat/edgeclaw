@@ -107,6 +107,7 @@ static const char *const EDC_SCHEMA_SQL =
     "  fold_failure_state INTEGER NOT NULL DEFAULT 0,"
     "  fold_held          INTEGER NOT NULL DEFAULT 0,"
     "  extract_summary_budget INTEGER NOT NULL DEFAULT 0,"
+    "  title              TEXT NOT NULL DEFAULT '',"
     "  ord                INTEGER NOT NULL DEFAULT 0,"
     "  PRIMARY KEY (session_id, group_id)"
     ");"
@@ -1013,8 +1014,8 @@ static void bind_session(sqlite3_stmt *st, void *ctx)
 static const char *INSERT_GROUP =
     "INSERT INTO groups(session_id,group_id,is_orphaned,is_archived,archived_at,idle_since,kind,fold_epoch,"
     "memory_created_at,memory_updated_at,memory_covers_to,fold_corpus_budget,"
-    "fold_failure_state,fold_held,extract_summary_budget,ord) "
-    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+    "fold_failure_state,fold_held,extract_summary_budget,title,ord) "
+    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
     "ON CONFLICT(session_id,group_id) DO UPDATE SET is_orphaned=excluded.is_orphaned,"
     "is_archived=excluded.is_archived,archived_at=excluded.archived_at,"
     "idle_since=excluded.idle_since,"
@@ -1023,7 +1024,7 @@ static const char *INSERT_GROUP =
     "memory_updated_at=excluded.memory_updated_at,memory_covers_to=excluded.memory_covers_to,"
     "fold_corpus_budget=excluded.fold_corpus_budget,"
     "fold_failure_state=excluded.fold_failure_state,fold_held=excluded.fold_held,"
-    "extract_summary_budget=excluded.extract_summary_budget,ord=excluded.ord";
+    "extract_summary_budget=excluded.extract_summary_budget,title=excluded.title,ord=excluded.ord";
 
 struct group_bind
 {
@@ -1051,7 +1052,13 @@ static void bind_group(sqlite3_stmt *st, void *ctx)
     sqlite3_bind_int(st, 13, g->fold_failures);
     sqlite3_bind_int(st, 14, g->fold_held ? 1 : 0);
     bind_num(st, 15, (double)g->extract_summary_budget);
-    sqlite3_bind_int(st, 16, b->ord);
+    /* title is NOT NULL: bind_str() would bind SQL NULL for an empty string, so bind an
+     * explicit zero-length text for untitled groups (same rule as sessions.workdir). */
+    if (g->title && *g->title)
+        sqlite3_bind_text(st, 16, g->title, -1, SQLITE_TRANSIENT);
+    else
+        sqlite3_bind_text(st, 16, "", 0, SQLITE_STATIC);
+    sqlite3_bind_int(st, 17, b->ord);
 }
 
 static const char *INSERT_TASK =
@@ -2149,7 +2156,7 @@ bool edc_state_store_load(struct edc_session *session, struct edc_scheduler *sch
         sqlite3_stmt *st = NULL;
         if (sqlite3_prepare_v2(g_db, "SELECT group_id,is_orphaned,is_archived,archived_at,idle_since,kind,memory,fold_epoch,"
                                      "memory_created_at,memory_updated_at,memory_covers_to,"
-                                     "fold_corpus_budget,fold_failure_state,fold_held,extract_summary_budget "
+                                     "fold_corpus_budget,fold_failure_state,fold_held,extract_summary_budget,title "
                                      "FROM groups WHERE session_id=? ORDER BY ord",
                                -1, &st, NULL) != SQLITE_OK)
             goto done;
@@ -2212,6 +2219,11 @@ bool edc_state_store_load(struct edc_session *session, struct edc_scheduler *sch
             group->fold_failures = sqlite3_column_int(st, 12);
             group->fold_held = sqlite3_column_int(st, 13) != 0;
             group->extract_summary_budget = col_i64(st, 14);
+            {
+                const char *title = col_str(st, 15);
+                if (title && *title)
+                    edc_task_group_set_title(group, title);
+            }
 
             {
                 sqlite3_stmt *m = NULL;

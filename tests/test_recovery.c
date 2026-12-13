@@ -10,6 +10,8 @@
 
 #include "edc_recovery.h"
 #include "edc_secret.h"
+#include "edc_compat.h" /* strdup/setenv/unsetenv shims on MSVC */
+#include "edc_file_utils.h" /* edc_path_join */
 #include "test_fs_util.h"
 
 #include "sqlite3.h"
@@ -41,10 +43,19 @@ static void make_db(const char *path, bool wipe_page1)
     }
     if (wipe_page1)
     {
-        char cmd[1200];
-        snprintf(cmd, sizeof(cmd), "dd if=/dev/zero of='%s' bs=4096 count=1 conv=notrunc 2>/dev/null", path);
-        if (system(cmd) != 0)
-            fprintf(stderr, "    (warning: dd failed)\n");
+        /* Zero the first 4096 bytes in place -- the field-failure signature. Done in C rather
+         * than with `dd` so the test runs on Windows/MSVC too (no coreutils there). */
+        FILE *f = fopen(path, "r+b");
+        if (f)
+        {
+            unsigned char zeros[4096] = {0};
+            fwrite(zeros, 1, sizeof(zeros), f);
+            fclose(f);
+        }
+        else
+        {
+            fprintf(stderr, "    (warning: could not open db to wipe page 1)\n");
+        }
     }
 }
 
@@ -83,9 +94,7 @@ static void test_detect_damaged_vs_healthy(void)
     char ws[600], db[640];
     snprintf(ws, sizeof(ws), "%s/workspace", g_home);
     snprintf(db, sizeof(db), "%s/edgeclaw.db", ws);
-    char cmd[1400];
-    snprintf(cmd, sizeof(cmd), "mkdir -p '%s'", ws);
-    (void)system(cmd);
+    test_mkdir_p(ws);
 
     make_db(db, false);
     k = edc_recovery_detect(g_home, &reason);
@@ -125,7 +134,14 @@ static void test_prepare_keeps_real_db_untouched(void)
     CHECK(plan.kind == EDC_RECOVERY_DB, "plan carries the DB kind");
     CHECK(plan.scratch_home && plan.scratch_home[0], "scratch_home is set");
     CHECK(plan.evidence_dir && plan.evidence_dir[0], "evidence_dir is set");
-    CHECK(plan.real_db && strcmp(plan.real_db, db) == 0, "real_db points at the original");
+    /* Use the same path joiner as the product: on Windows the separator is '\\', so a
+     * hand-built "/" path would not compare equal even though it names the same file. */
+    {
+        sds expected = edc_path_join(g_home, "workspace", "edgeclaw.db", NULL);
+        CHECK(plan.real_db && expected && strcmp(plan.real_db, expected) == 0,
+              "real_db points at the original");
+        sdsfree(expected);
+    }
 
     char ev[800];
     snprintf(ev, sizeof(ev), "%s/edgeclaw.db", plan.evidence_dir);
@@ -233,10 +249,8 @@ int main(void)
     snprintf(g_home, sizeof(g_home), "%s/edc_test_recovery_%" PRId64,
              (base && *base) ? base : "/tmp", (int64_t)getpid());
 
-    char cmd[1400];
-    snprintf(cmd, sizeof(cmd), "rm -rf '%s' && mkdir -p '%s'", g_home, g_home);
-    if (system(cmd) != 0)
-        fprintf(stderr, "(warning: could not create %s)\n", g_home);
+    test_rm_rf(g_home);
+    test_mkdir_p(g_home);
 
     test_detect_damaged_vs_healthy();
     test_prepare_keeps_real_db_untouched();
@@ -244,9 +258,7 @@ int main(void)
     test_app_home_env_override();
     test_classify_config();
 
-    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", g_home);
-    if (system(cmd) != 0)
-        fprintf(stderr, "(warning: could not clean %s)\n", g_home);
+    test_rm_rf(g_home);
 
     printf("\n=== %d passed, %d failed ===\n", g_passed, g_failed);
     return g_failed > 0 ? 1 : 0;

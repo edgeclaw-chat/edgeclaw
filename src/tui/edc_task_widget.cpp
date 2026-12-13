@@ -312,20 +312,42 @@ int TaskWidget::RowWidth() const
             const auto &g = tree_->groups()[i];
             const bool expanded = tree_->group_expanded(g.group_id);
 
-            // A user group is "Group <id>" (its id is its leader's task id); a
-            // system group shows "System". "~" marks an orphaned group. Cost is
-            // shown only in the footer, never on a folded group's header.
+            // A user group shows its LLM-generated short title (falling back to
+            // "Group <id>" until one lands); a system group shows "System". The
+            // numeric id stays as a dim suffix so `/group <id>` remains discoverable.
+            // "~" marks an orphaned group. Cost is shown only in the footer, never
+            // on a folded group's header.
             std::string core;
+            std::string id_suffix;
             if (g.kind == GroupKind::System)
+            {
                 core = "System";
+            }
             else
-                core = g.group_id.empty() ? "(group)" : "Group " + g.group_id;
-            if (g.orphaned)
+            {
+                core = !g.title.empty() ? g.title : (g.group_id.empty() ? "(group)" : "Group " + g.group_id);
+                // Only show the id when a real title is present (otherwise it is
+                // already the whole label). Reserve room for it before truncating
+                // the title so the two never collide.
+                if (!g.title.empty() && !g.group_id.empty())
+                    id_suffix = " [" + g.group_id + "]";
+                if (g.orphaned)
+                    id_suffix += " ~";
+            }
+            if (g.kind == GroupKind::System && g.orphaned)
                 core += " ~";
 
             const std::string arrow = expanded ? "▾ " : "▸ ";
             const int core_budget = row_width - kRightPad - StringWidth(arrow) - 1;
-            const std::string visible_core = core_budget > 0 ? TruncateToWidth(core, core_budget) : "";
+            // Fit title and id suffix together; drop the suffix first if tight.
+            const int suffix_cells = StringWidth(id_suffix);
+            std::string visible_core = core_budget > 0 ? TruncateToWidth(core, core_budget) : "";
+            std::string visible_suffix;
+            if (!id_suffix.empty() && core_budget > suffix_cells + 1)
+            {
+                visible_suffix = id_suffix;
+                visible_core = TruncateToWidth(core, core_budget - suffix_cells);
+            }
 
             // Two weights only: the foreground group is yellow, everything else is dim. A
             // system/fold group (the agent's own housekeeping) was tried with a hue of its own
@@ -333,6 +355,7 @@ int TaskWidget::RowWidth() const
             // the top and its folded-by-default state already say it.
             lines.push_back(hbox({
                                 text(arrow + visible_core) | flex | bold | color(g.fg ? pal.warn : pal.text_dim),
+                                text(visible_suffix) | dim | color(pal.text_dim),
                                 text(std::string(kRightPad, ' ')),
                             }) |
                             reflect(group_header_boxes_[i]));

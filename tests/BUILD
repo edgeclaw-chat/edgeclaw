@@ -893,6 +893,29 @@ cc_test(
     linkopts = LINK_OPTS,
 )
 
+# Branch coverage for the recovery planner: null inputs, config/key variants, the
+# config-damage staging branch, guidance variants, and the y/N prompt.
+cc_test(
+    name = "test_recovery_branches",
+    srcs = ["test_recovery_branches.c", "test_fs_util.h"],
+    deps = [
+        "//src/kernel:kernel",
+        "@sqlite3//:sqlite3",
+    ],
+    linkopts = LINK_OPTS,
+)
+
+cc_test(
+    name = "test_recovery_extra",
+    srcs = ["test_recovery_extra.c", "test_fs_util.h"],
+    deps = [
+        "//src/kernel:kernel",
+        "//src/common:edc_secret_lib",
+        "@sqlite3//:sqlite3",
+    ],
+    linkopts = LINK_OPTS,
+)
+
 # Recovery-mode planner: DB damage detection, scratch staging that keeps the real DB
 # byte-for-byte unchanged, agent guidance, and config/key classification.
 cc_test(
@@ -1021,6 +1044,18 @@ cc_test(
         "//src/common:utlist_fix",
         "//src/kernel:kernel",
         "@log.c//:log.c",
+        "@sds//:sds",
+    ],
+    linkopts = LINK_OPTS,
+)
+
+cc_test(
+    name = "test_group_title",
+    srcs = ["test_group_title.c", "test_ws.h"],
+    deps = [
+        "//src/common:common",
+        "//src/common:utlist_fix",
+        "//src/kernel:kernel",
         "@sds//:sds",
     ],
     linkopts = LINK_OPTS,

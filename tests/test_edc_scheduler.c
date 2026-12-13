@@ -1719,6 +1719,44 @@ static void test_pending_dep_drop(void)
     free_config(cfg);
 }
 
+/* The shell layer declines empty input. A scheduler that treats "handler returned false"
+ * as "create a task anyway" burns a model request on an empty message. */
+static bool mock_decline_command(struct edc_scheduler *sched, struct edc_actor *actor,
+                                 const struct edc_sched_input *input)
+{
+    (void)sched;
+    (void)actor;
+    (void)input;
+    return false;
+}
+
+static void test_empty_input_creates_no_task(void)
+{
+    TEST("empty input is a no-op end to end");
+    struct edc_config *cfg = make_config();
+    struct edc_session *sess = make_session(cfg);
+    struct edc_scheduler *sched = edc_scheduler_new(cfg);
+    install_resolver(sched, sess);
+    sched->handle_command = mock_decline_command;
+    sched->send_llm = mock_send_llm;
+    g_llm_calls = 0;
+    g_llm_task = NULL;
+
+    drive_input(sched, "", 77);
+    pump_message(sched);
+
+    CHECK(sess->groups == NULL, "no group/task was created for an empty line");
+    CHECK(g_llm_calls == 0, "no LLM request was sent for an empty line");
+
+    /* Control: the same fall-through still creates a task for real text. */
+    drive_input(sched, "hello", 78);
+    CHECK(sess->groups != NULL, "non-empty text still creates a task");
+
+    edc_scheduler_free(sched);
+    free(sess);
+    free_config(cfg);
+}
+
 int main(void)
 
 {
@@ -1756,6 +1794,7 @@ int main(void)
     test_scheduler_max_iter_cap();
     test_snapshot_carries_no_chat_messages();
     test_cancelled_task_resume_accepts_reply();
+    test_empty_input_creates_no_task();
 
     log_info("");
     log_info("=== 测试结果: %d passed, %d failed ===", test_passed, test_failed);

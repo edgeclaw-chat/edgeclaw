@@ -35,6 +35,14 @@ struct edc_task_group
 
     bool is_orphaned; /* set once the leader exits */
 
+    /* A short LLM-generated display name, derived once from the group's first user turn and
+     * persisted (groups.title). '' means "no title yet" (the sidebar falls back to the id). Only
+     * user groups get one; system/fold groups are never titled. */
+    sds title;
+    /* Consecutive failed title rounds. Auto-titling pauses after EDC_GROUP_TITLE_MAX_FAILURES so a
+     * group the model cannot name cannot spawn a system task forever. In-memory only. */
+    int title_failures;
+
     /* Retirement (a user decision, independent of is_orphaned and of the system kind). An archived
      * group STAYS in session->groups with all its tasks and edges -- only display and placement
      * treat it differently. Both fields are set together by edc_task_group_set_archived. */
@@ -90,6 +98,11 @@ static inline bool edc_task_group_is_archived(const struct edc_task_group *group
 {
     return group && group->is_archived;
 }
+
+/* The group's display title (never NULL: "" until one is generated). set_title copies, and
+ * ignores an empty/whitespace-only value so a failed title round cannot erase a good one. */
+extern const char *edc_task_group_get_title(const struct edc_task_group *group);
+extern bool edc_task_group_set_title(struct edc_task_group *group, const char *title);
 
 static inline bool edc_task_group_accepts_work(const struct edc_task_group *g)
 {

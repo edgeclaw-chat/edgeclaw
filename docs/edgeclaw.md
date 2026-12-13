@@ -173,7 +173,8 @@ one part is a reference and the other only looks like one.
 
 ### Parser & AST
 
-A recursive-descent parser builds an AST (Abstract Syntax Tree). Node hierarchy:
+A bison-generated LALR parser, fed the lexer's token stream, builds an AST (Abstract Syntax
+Tree). Node hierarchy:
 
 ```
 AST_ROOT   — top-level wrapper

@@ -8,6 +8,7 @@
 
 #include "edc_recovery.h"
 #include "edc_state_store.h"
+#include "edc_compat.h" /* S_ISREG shim on MSVC (config/key evidence checks) */
 #include "edc_config.h"
 #include "edc_file_utils.h"
 #include "edc_path.h"

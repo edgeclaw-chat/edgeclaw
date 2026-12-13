@@ -522,6 +522,11 @@ static void send_user_message_impl(struct edc_app *app, const char *session_id, 
     if (!channel)
         return;
 
+    /* Empty input is a no-op by contract (edc_commands_input_kind). Without this guard
+     * the scheduler's fall-through would turn it into a task with an empty LLM request. */
+    if (!content || !*content)
+        return;
+
     struct edc_payload *payload = edc_payload_from_json(payload_json);
     sds final_text = edc_text_passes_run(content, payload);
 

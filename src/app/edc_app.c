@@ -725,6 +725,12 @@ void edc_app_shutdown(struct edc_app *app)
     edc_actor_runner_free(app->runner);
     app->runner = NULL;
 
+    /* No actor can call a provider any more. Drop every process-wide slot before the
+     * objects behind it are freed, so a second app cannot see a dangling binding. */
+    edc_llm_request_unbind();
+    edc_context_set_tool_section_provider(NULL, NULL);
+    edc_commands_set_project_config_offer(NULL, NULL);
+
     if (app->channel_actor)
     {
         edc_channel_actor_free(app->channel_actor);

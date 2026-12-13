@@ -96,6 +96,14 @@ std::string StatusBarView::LeftText(const std::string &dir, const std::string &h
     return " " + dir;
 }
 
+std::string StatusBarView::WithRecovery(const std::string &left)
+{
+    if (const char *recovery = std::getenv("EDGECLAW_RECOVERY"))
+        if (recovery[0])
+            return " RECOVERY ·" + left;
+    return left;
+}
+
 std::string StatusBarView::ContextText(long long used, bool estimated, int window)
 {
     if (used <= 0)
@@ -159,12 +167,9 @@ std::string StatusBarView::CurrentDir() const
     const auto &pal = style::palette();
 
     const std::string dir = CurrentDir();
-    std::string left = LeftText(dir, hint_);
-    /* Recovery mode marker. Read per frame from the app-private env var the launcher sets;
-     * test binaries never set it, so their footer is unchanged. */
-    if (const char *recovery = std::getenv("EDGECLAW_RECOVERY"))
-        if (recovery[0])
-            left = " RECOVERY ·" + left;
+    /* The recovery marker is prefixed per frame from the app-private env var the launcher
+     * sets; the logic lives in WithRecovery() so it is unit-testable. */
+    const std::string left = WithRecovery(LeftText(dir, hint_));
 
     // Columns available to the footer: the chat pane, i.e. the terminal minus the
     // sidebar and the two-cell split separator. The width comes from the injected
