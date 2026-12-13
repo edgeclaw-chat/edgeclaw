@@ -896,6 +896,16 @@ cc_test(
 # Branch coverage for the recovery planner: null inputs, config/key variants, the
 # config-damage staging branch, guidance variants, and the y/N prompt.
 cc_test(
+    name = "test_recovery_branches",
+    srcs = ["test_recovery_branches.c", "test_fs_util.h"],
+    deps = [
+        "//src/kernel:kernel",
+        "@sqlite3//:sqlite3",
+    ],
+    linkopts = LINK_OPTS,
+)
+
+cc_test(
     name = "test_recovery_extra",
     srcs = ["test_recovery_extra.c", "test_fs_util.h"],
     deps = [
