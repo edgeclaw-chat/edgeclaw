@@ -11,6 +11,7 @@
 // tokens_total / tokens_prompt / tokens_completion / tokens_cached / ctx_tokens /
 // tasks -> id / state / leader / active / desc / tokens_* / todos.
 #include "edc_task_snapshot.hpp"
+#include "edc_task_tree_model.hpp"
 #include "edc_task_widget.hpp"
 #include "edc_style.hpp"
 #include "ftxui/dom/elements.hpp"
@@ -183,6 +184,46 @@ void TestMissingFieldsDegrade()
     Check(At(snap.groups, 0).msg_count == 0, "ill-typed group counter -> 0");
 }
 
+/* The header shows "[id] title" even before the LLM title lands: the provisional title comes
+ * from the leader's first input, while |title| stays empty so the scheduler STILL generates a
+ * real one to replace it. Once a title exists it wins. */
+void TestDisplayTitleFallback()
+{
+    std::cout << "display title: leader input until the LLM title lands\n";
+
+    const char *without_title = R"json({"groups":[{
+      "id":"2091","kind":"user",
+      "tasks":[{"id":"2091","leader":true,"state":"COMPLETED","input":"+优化相机预览的旋转问题"},
+               {"id":"2092","state":"COMPLETED","input":"另一条输入"}]
+    }]})json";
+    edc::TaskSnapshot snap;
+    Check(edc::ParseTaskSnapshot(without_title, &snap), "parses a snapshot with no LLM title");
+    Check(At(snap.groups, 0).title.empty(), "the group has no LLM title yet");
+    edc::model::TaskTreeModel model;
+    model.Apply(&snap);
+    Check(model.groups().size() == 1, "one group in the model");
+    Check(At(model.groups(), 0).title.empty(), "the model keeps title empty (LLM must still run)");
+    Check(At(model.groups(), 0).display_title == "优化相机预览的旋转问题",
+          "display title is derived from the leader input, sigil stripped");
+
+    /* A multi-line leader input: only the first non-empty line, truncated. */
+    const char *multiline = R"json({"groups":[{"id":"7","kind":"user","tasks":[
+      {"id":"7","leader":true,"input":"  \n  第一行标题内容\n第二行"}
+    ]}]})json";
+    Check(edc::ParseTaskSnapshot(multiline, &snap), "parses a multiline leader input");
+    model.Apply(&snap);
+    Check(At(model.groups(), 0).display_title == "第一行标题内容",
+          "only the first non-empty line becomes the display title");
+
+    /* Once an LLM title lands, it replaces the input-derived one. */
+    const char *with_title = R"json({"groups":[{"id":"2091","kind":"user","title":"Camera rotation fix",
+      "tasks":[{"id":"2091","leader":true,"input":"+优化相机预览的旋转问题"}]}]})json";
+    Check(edc::ParseTaskSnapshot(with_title, &snap), "parses a snapshot with an LLM title");
+    model.Apply(&snap);
+    Check(At(model.groups(), 0).display_title == "Camera rotation fix",
+          "the LLM title wins over the leader input");
+}
+
 void TestRejectsGarbage()
 {
     std::cout << "garbage is rejected (and never half-applied)\n";
@@ -309,6 +350,7 @@ int main()
 {
     TestParseFullSnapshot();
     TestMissingFieldsDegrade();
+    TestDisplayTitleFallback();
     TestRejectsGarbage();
     TestParsedSnapshotRenders();
 

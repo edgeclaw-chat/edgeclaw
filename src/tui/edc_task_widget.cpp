@@ -312,11 +312,10 @@ int TaskWidget::RowWidth() const
             const auto &g = tree_->groups()[i];
             const bool expanded = tree_->group_expanded(g.group_id);
 
-            // A user group shows its LLM-generated short title (falling back to
-            // "Group <id>" until one lands); a system group shows "System". The numeric id is a
-            // command handle (/group <id>), so it leads the row in the bright accent, LEFT of
-            // the title. "~" marks an orphaned group. Cost is shown only in the footer, never
-            // on a folded group's header.
+            // Every user group takes ONE shape: "[id] title". The id is a command handle
+            // (/group <id>), the title is the LLM name once it lands, and until then a short
+            // name derived from the leader's first user input. A system group shows "System".
+            // "~" marks an orphaned group. Cost is shown only in the footer, never here.
             std::string core;
             std::string id_prefix;
             if (g.kind == GroupKind::System)
@@ -325,10 +324,10 @@ int TaskWidget::RowWidth() const
             }
             else
             {
-                core = !g.title.empty() ? g.title : (g.group_id.empty() ? "(group)" : "Group " + g.group_id);
-                // Only show the leading id when a real title is present (otherwise the id is
-                // already the whole label). A one-cell gap separates it from the title.
-                if (!g.title.empty() && !g.group_id.empty())
+                core = !g.display_title.empty() ? g.display_title
+                                                : (g.group_id.empty() ? "(group)" : "Group " + g.group_id);
+                // Always lead with the id, one-cell gap to the title.
+                if (!g.group_id.empty())
                     id_prefix = "[" + g.group_id + "] ";
                 if (g.orphaned)
                     id_prefix += "~ ";
