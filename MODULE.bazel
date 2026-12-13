@@ -12,6 +12,14 @@ aarch64_toolchain = use_extension("//:extensions.bzl", "aarch64_toolchain")
 use_repo(aarch64_toolchain, "aarch64_toolchain")
 register_toolchains("@aarch64_toolchain//:aarch64_linux_toolchain")
 
+# riscv64: cross toolchain from the host's riscv64-linux-gnu gcc (set
+# RISCV64_CROSS_COMPILE). Intentionally NOT registered via register_toolchains():
+# like the musl toolchains, it is only reachable through --extra_toolchains in
+# --config=riscv64. Registering it would make every ordinary build instantiate
+# the repo rule, which fails on machines without a riscv cross compiler.
+riscv64_toolchain = use_extension("//:extensions.bzl", "riscv64_toolchain")
+use_repo(riscv64_toolchain, "riscv64_toolchain")
+
 aarch64_android_toolchain = use_extension("//:extensions.bzl", "aarch64_android_toolchain")
 use_repo(aarch64_android_toolchain, "aarch64_android_toolchain")
 register_toolchains("@aarch64_android_toolchain//:aarch64_android_toolchain")

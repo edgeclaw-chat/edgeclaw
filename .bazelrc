@@ -216,3 +216,18 @@ build:musl_arm --extra_toolchains=@musl_toolchain_arm//:arm_linux_musl_toolchain
 
 build:musl_amd64 --platforms=//:amd64_linux_musl
 build:musl_amd64 --extra_toolchains=@musl_toolchain_amd64//:amd64_linux_musl_toolchain
+
+# ── riscv64: glibc cross build (not a release target) ──────────────────────────
+# `bazel build --config=riscv64 --compilation_mode=opt //src/tui:edgeclaw`
+# cross-compiles with riscv64-linux-gnu gcc. The toolchain prefix is read by
+# toolchain/riscv64_toolchain_repo.bzl from RISCV64_CROSS_COMPILE; set it in the
+# environment (or pass --repo_env) to the prefix ending in 'riscv64-linux-gnu-'.
+# The LD_LIBRARY_PATH entries are for Debian's private cross-binutils libraries
+# (libopcodes/libbfd), which the assembler/linker need at action time. Adjust the
+# paths if your toolchain lives elsewhere; the repo rule and compile actions
+# both need them.
+build:riscv64 --platforms=//:riscv64_linux
+build:riscv64 --extra_toolchains=@riscv64_toolchain//:riscv64_linux_toolchain
+build:riscv64 --repo_env=RISCV64_CROSS_COMPILE=/home/conley/.local/riscv64-cross/usr/bin/riscv64-linux-gnu-
+build:riscv64 --action_env=LD_LIBRARY_PATH=/home/conley/.local/riscv64-cross/usr/lib/aarch64-linux-gnu
+build:riscv64 --host_action_env=LD_LIBRARY_PATH=/home/conley/.local/riscv64-cross/usr/lib/aarch64-linux-gnu

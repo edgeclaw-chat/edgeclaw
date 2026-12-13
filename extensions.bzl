@@ -14,6 +14,7 @@ load('//thirdparty/tree-sitter-swift:repo.bzl', swift_grammar_repo = "swift_gram
 load('//thirdparty/tree-sitter-typescript:repo.bzl', typescript_repo = "repo")
 load('//toolchain:arm_toolchain_repo.bzl', 'arm_toolchain_repo')
 load('//toolchain:aarch64_toolchain_repo.bzl', 'aarch64_toolchain_repo')
+load('//toolchain:riscv64_toolchain_repo.bzl', 'riscv64_toolchain_repo')
 load('//toolchain:android_toolchain_repo.bzl', 'aarch64_android_toolchain_repo', 'arm_android_toolchain_repo')
 load('//toolchain:musl_toolchain_repo.bzl', 'musl_toolchain_repo')
 
@@ -151,6 +152,13 @@ def _aarch64_toolchain_impl(module_ctx):
 
 aarch64_toolchain = module_extension(
     implementation = _aarch64_toolchain_impl,
+)
+
+def _riscv64_toolchain_impl(module_ctx):
+    riscv64_toolchain_repo(name = "riscv64_toolchain")
+
+riscv64_toolchain = module_extension(
+    implementation = _riscv64_toolchain_impl,
 )
 
 def _aarch64_android_toolchain_impl(module_ctx):
