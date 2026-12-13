@@ -215,6 +215,23 @@ void TestDisplayTitleFallback()
     Check(At(model.groups(), 0).display_title == "第一行标题内容",
           "only the first non-empty line becomes the display title");
 
+    /* Sigil followed by spaces: the spaces after the sigil are skipped too. */
+    const char *sigil_space = R"json({"groups":[{"id":"8","kind":"user","tasks":[
+      {"id":"8","leader":true,"input":"!   spaced out title"}
+    ]}]})json";
+    Check(edc::ParseTaskSnapshot(sigil_space, &snap), "parses a sigil+spaces leader input");
+    model.Apply(&snap);
+    Check(At(model.groups(), 0).display_title == "spaced out title",
+          "whitespace after the sigil is skipped");
+
+    /* All-blank leader input: no provisional title (the id alone carries the row). */
+    const char *blank = R"json({"groups":[{"id":"9","kind":"user","title":"", "tasks":[
+      {"id":"9","leader":true,"input":"  \n\t  \n"}
+    ]}]})json";
+    Check(edc::ParseTaskSnapshot(blank, &snap), "parses an all-blank leader input");
+    model.Apply(&snap);
+    Check(At(model.groups(), 0).display_title.empty(), "blank input yields no display title");
+
     /* Once an LLM title lands, it replaces the input-derived one. */
     const char *with_title = R"json({"groups":[{"id":"2091","kind":"user","title":"Camera rotation fix",
       "tasks":[{"id":"2091","leader":true,"input":"+优化相机预览的旋转问题"}]}]})json";

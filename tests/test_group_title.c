@@ -8,6 +8,8 @@
  */
 
 #include "edc_group_title.h"
+#include "edc_session.h"
+#include "edc_session_manager.h"
 #include "edc_task.h"
 #include "edc_task_group.h"
 #include "test_ws.h"
@@ -125,10 +127,92 @@ static void test_group_title_storage(void)
     edc_task_group_free(g);
 }
 
+/* The auto-title gate: only a user group with a finished, input-bearing turn, no title yet,
+ * not archived/orphaned, and below the retry cap is due. Every rejection branch is pinned here
+ * (and each flips its coverage line). */
+static void test_due(void)
+{
+    printf("\n── the auto-title gate ──\n");
+
+    struct edc_session sess;
+    memset(&sess, 0, sizeof(sess));
+    sess.session_id = edc_test_id("s-due");
+    /* groups=NULL => no system group => no pending system task. */
+
+    struct edc_task *leader = edc_task_new(edc_test_id("100"), sess.session_id, edc_test_id("100"),
+                                           "leader", edc_channel_adapter);
+    struct edc_task_group *g = edc_task_group_new(leader);
+    leader->raw_input = sdsnew("+fix the camera preview");
+
+    CHECK(!edc_group_title_due(NULL, &sess), "NULL group is not due");
+    CHECK(!edc_group_title_due(g, NULL), "NULL session is not due");
+    CHECK(!edc_group_title_due(g, &sess), "a group with no finished turn is not due");
+    leader->life = EDC_LIFE_COMPLETED;
+    CHECK(edc_group_title_due(g, &sess), "a finished leader with input is due");
+
+    g->kind = EDC_GROUP_KIND_SYSTEM;
+    CHECK(!edc_group_title_due(g, &sess), "a system group is never due");
+    g->kind = EDC_GROUP_KIND_USER;
+
+    CHECK(edc_task_group_set_title(g, "Some title"), "set a title");
+    CHECK(!edc_group_title_due(g, &sess), "a group that already has a title is not due");
+    /* Clear it directly (set_title refuses empty) to continue testing the remaining gates. */
+    sdsfree(g->title);
+    g->title = sdsempty();
+
+    g->is_orphaned = true;
+    CHECK(!edc_group_title_due(g, &sess), "an orphaned group is not due");
+    g->is_orphaned = false;
+    edc_task_group_set_archived(g, true);
+    CHECK(!edc_group_title_due(g, &sess), "an archived group is not due");
+    edc_task_group_set_archived(g, false);
+
+    g->title_failures = EDC_GROUP_TITLE_MAX_FAILURES;
+    CHECK(!edc_group_title_due(g, &sess), "a group past the retry cap is not due");
+    g->title_failures = 0;
+
+    /* A memory-sink member does not count as a finished user turn. */
+    leader->life = EDC_LIFE_ALIVE;
+    leader->sink = EDC_SINK_GROUP_TITLE;
+    CHECK(!edc_group_title_due(g, &sess), "a memory-sink member does not make the group due");
+    leader->sink = EDC_SINK_CHANNEL;
+    leader->life = EDC_LIFE_COMPLETED;
+    sdsfree(leader->raw_input);
+    leader->raw_input = sdsempty();
+    CHECK(!edc_group_title_due(g, &sess), "a finished turn with no input is not due");
+
+    edc_task_group_free(g);
+}
+
+/* Cheap early-return paths of the scan/delivery entry points. */
+static void test_entry_guards(void)
+{
+    printf("\n── the scan/delivery guards ──\n");
+
+    struct edc_session_manager empty;
+    memset(&empty, 0, sizeof(empty));
+    CHECK(!edc_group_title_try(NULL, &empty, NULL), "try with NULL scheduler is false");
+    CHECK(!edc_group_title_try((struct edc_scheduler *)1, NULL, NULL), "try with NULL manager is false");
+
+    struct edc_session *out = (struct edc_session *)1;
+    CHECK(!edc_group_title_try(NULL, NULL, &out), "try clears the out-session on the guard path");
+    CHECK(out == NULL, "out-session was reset");
+
+    struct edc_task t;
+    memset(&t, 0, sizeof(t));
+    CHECK(!edc_group_title_deliver(NULL, "title"), "deliver with NULL task is false");
+    CHECK(!edc_group_title_deliver(&t, "title"), "deliver with a non-title sink is false");
+    t.sink = EDC_SINK_GROUP_TITLE;
+    CHECK(!edc_group_title_deliver(&t, "title"), "deliver with no sink group is false");
+    edc_group_title_note_failure(NULL); /* no crash */
+}
+
 int main(void)
 {
     test_sanitize();
+    test_entry_guards();
     test_build_prompt();
+    test_due();
     test_group_title_storage();
     printf("\ngroup title: %s\n", g_failed == 0 ? "PASS" : "FAIL");
     return g_failed == 0 ? 0 : 1;
