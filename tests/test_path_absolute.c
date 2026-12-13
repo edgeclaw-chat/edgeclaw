@@ -92,6 +92,74 @@ static void test_absolute_workdir_is_not_anchored(void)
     free(real);
 }
 
+/* A home can legitimately resolve to the filesystem root (containers run as root with
+ * HOME=/, minimal shells leave HOME unset). edc_path_join("/", ".edgeclaw") used to
+ * produce "//.edgeclaw"; edc_dir_create_with_parents then read the doubled slash as a
+ * Windows UNC share and skipped the first two components, so BOTH the first-run config
+ * write and recovery's scratch mkdir failed with ENOENT. Pin the join and the mkdir. */
+static void test_root_home_join_no_double_separator(void)
+{
+    log_info("  TEST: joining onto the filesystem root does not double the separator");
+
+    sds joined = edc_path_join("/", ".edgeclaw", "config.json", NULL);
+    CHECK(joined && strcmp(joined, "/.edgeclaw/config.json") == 0,
+          "root + .edgeclaw + config.json -> single separators");
+    sdsfree(joined);
+
+    /* A segment that already ends in a separator must not gain another one. */
+    sds trailing = edc_path_join("/tmp/", "child", NULL);
+    CHECK(trailing && strcmp(trailing, "/tmp/child") == 0, "trailing separator not stacked");
+    sdsfree(trailing);
+}
+
+#ifndef _WIN32
+static void test_posix_double_slash_mkdir(void)
+{
+    log_info("  TEST: edc_dir_create_with_parents handles a leading // on POSIX");
+
+    /* Mirror the real failure exactly: home resolved to "/", so the joined path was
+     * "//.edgeclaw/.recovery/<ts>/evidence" -- a leading "//" whose first two
+     * components (.edgeclaw and .recovery) did NOT exist yet. The old UNC branch
+     * swallowed those two as a "server/share" and tried to mkdir their child in one
+     * shot, which failed with ENOENT.
+     *
+     * Reproduce without writing to "/": build "//tmp/<fresh>/a/b/c" where <fresh> is a
+     * directory that does NOT exist. "tmp" is the skipped "server" and <fresh> the
+     * skipped "share"; the old code then mkdir's ".../<fresh>/a" with <fresh> missing
+     * and fails, while the fixed code creates every level from "/" down. */
+    char tmpl[] = "/tmp/edc_ds_XXXXXX";
+    char *fresh = mkdtemp(tmpl);
+    CHECK(fresh != NULL, "unique temp name created");
+    if (!fresh)
+        return;
+    rmdir(fresh); /* the whole point: the skipped "share" must be absent */
+
+    sds doubled = sdscatprintf(sdsempty(), "/%s/a/b/c", fresh);
+    EdcError *err = NULL;
+    bool ok = edc_dir_create_with_parents(doubled, 0700, &err);
+    CHECK(ok, "mkdir with a // root and missing leading dirs succeeds");
+    if (!ok && err)
+        log_error("    mkdir error: %s", err->message);
+    if (err)
+        edc_error_free(err);
+
+    /* The single-slash spelling of the same leaf must exist after the call. */
+    sds normal = edc_path_join(fresh, "a", "b", "c", NULL);
+    CHECK(edc_file_is_dir(normal), "all levels exist at the single-slash path");
+
+    /* Clean up from the leaf upwards. */
+    for (int i = 0; i < 4 && normal; i++)
+    {
+        rmdir(normal);
+        sds parent = edc_path_dirname(normal);
+        sdsfree(normal);
+        normal = parent;
+    }
+    sdsfree(normal);
+    sdsfree(doubled);
+}
+#endif
+
 static void test_path_is_within(void)
 {
     log_info("  TEST: edc_path_is_within");
@@ -225,6 +293,10 @@ int main(void)
 
     test_absolute_predicate();
     test_absolute_workdir_is_not_anchored();
+    test_root_home_join_no_double_separator();
+#ifndef _WIN32
+    test_posix_double_slash_mkdir();
+#endif
     test_path_is_within();
     test_nested_dir_and_write_containment();
     test_guarded_append_under_root();
