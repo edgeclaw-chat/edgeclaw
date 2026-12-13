@@ -62,7 +62,7 @@ const char *kFull = R"json({
       ]
     },
     {
-      "id": "1", "kind": "user", "member_count": 2, "msg_count": 7,
+      "id": "1", "kind": "user", "title": "Fix camera rotation", "member_count": 2, "msg_count": 7,
       "orphaned": true, "fg": true, "tokens_total": 100,
       "tokens_prompt": 70, "tokens_completion": 30, "tokens_cached": 21, "ctx_tokens": 4096,
       "ctx_estimated": false,
@@ -119,6 +119,7 @@ void TestParseFullSnapshot()
 
     const edc::TaskGroup &user = At(snap.groups, 1);
     Check(user.kind == edc::GroupKind::User, "user group kind");
+    Check(user.title == "Fix camera rotation", "the LLM-generated title round-trips");
     Check(user.fg && user.orphaned, "fg / orphaned flags");
     Check(user.tokens_prompt == 70 && user.tokens_completion == 30 && user.tokens_cached == 21 && user.ctx_tokens == 4096,
           "the user group's usage roll-up");
@@ -239,7 +240,8 @@ void TestParsedSnapshotRenders()
         frame += "\n";
     }
 
-    Check(frame.find("Group 1") != std::string::npos, "the user group's header is drawn");
+    Check(frame.find("Fix camera rotation") != std::string::npos, "the user group's LLM title is drawn");
+    Check(frame.find("[1]") != std::string::npos, "the numeric id remains as a dim suffix");
     Check(frame.find("System") != std::string::npos, "the system group's header reads \"System\"");
     Check(frame.find("Group 9") == std::string::npos, "it does not read as an ordinary group");
     Check(frame.find("11") != std::string::npos, "task 11's row is drawn");

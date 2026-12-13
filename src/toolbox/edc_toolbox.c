@@ -325,7 +325,9 @@ static uint32_t edc_tool_scope_for_task(const struct edc_task *task)
     case EDC_SINK_SESSION_MEMORY:
         return EDC_TOOL_SCOPE_MEMORY;
     case EDC_SINK_GROUP_MEMORY:
-        /* A fold's one-shot summary declares no tools at all; a stray call must not run. */
+    case EDC_SINK_GROUP_TITLE:
+        /* A fold's one-shot summary / a group title declares no tools at all; a stray call must
+         * not run. */
         return 0;
     default:
         return EDC_TOOL_SCOPE_NORMAL;

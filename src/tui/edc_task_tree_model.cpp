@@ -75,6 +75,7 @@ void TaskTreeModel::Apply(const TaskSnapshot *snap)
         GroupInfo group;
         group.group_id = g.group_id;
         group.kind = g.kind;
+        group.title = g.title;
         group.msg_count = g.msg_count;
         group.orphaned = g.orphaned;
         group.fg = g.fg;

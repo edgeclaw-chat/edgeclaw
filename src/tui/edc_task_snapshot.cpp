@@ -89,6 +89,7 @@ TaskGroup ParseGroup(const cJSON *item)
      * an older producer) degrades to User: the display layer treats an unknown
      * kind as "draw it as usual" and never hides anything. */
     group.kind = JsonStr(Field(item, "kind")) == "system" ? GroupKind::System : GroupKind::User;
+    group.title = JsonStr(Field(item, "title"));
     group.member_count = JsonInt(Field(item, "member_count"));
     group.msg_count = JsonInt(Field(item, "msg_count"));
     group.orphaned = JsonBool(Field(item, "orphaned"));

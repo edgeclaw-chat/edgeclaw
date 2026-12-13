@@ -62,6 +62,9 @@ struct TaskGroup
 {
     std::string group_id;
     GroupKind kind = GroupKind::User;
+    /* LLM-generated short display title ("" until one lands). The sidebar shows this instead of
+     * the numeric id; an older producer that omits it degrades to the id. */
+    std::string title;
     int member_count = 0;
     int msg_count = 0; /* committed messages (no system prompt) + in-flight turns */
     bool orphaned = false;

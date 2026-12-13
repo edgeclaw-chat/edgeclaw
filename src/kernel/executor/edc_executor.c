@@ -217,7 +217,7 @@ static struct edc_advance_result exec_done(struct edc_executor *ex, struct edc_t
         /* A fold / extract-summary task has no tools, so a tool call in its response means the
          * provider misbehaved: refuse the summary, keep the memory, let the next trigger retry.
          * A CURATION task is deliberately tool-driven and falls through to the loop below. */
-        if (task->sink == EDC_SINK_GROUP_MEMORY ||
+        if (task->sink == EDC_SINK_GROUP_MEMORY || task->sink == EDC_SINK_GROUP_TITLE ||
             task->memo_kind == EDC_MEMO_KIND_EXTRACT_SUMMARY)
         {
             task->current_request_id = NULL;
