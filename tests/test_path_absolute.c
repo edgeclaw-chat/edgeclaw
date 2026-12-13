@@ -22,6 +22,18 @@
 static int test_passed = 0;
 static int test_failed = 0;
 
+/* edc_path_join emits the native separator: '\' on Windows, '/' on POSIX. Build the expected
+ * strings with the same separator so the assertion checks "no stacked separators", not a
+ * hardcoded POSIX spelling (which never holds on Windows). */
+#ifdef _WIN32
+#define kSep "\\"
+#else
+#define kSep "/"
+#endif
+/* Both inputs start with a separator, so the joined path keeps a leading separator on
+ * every platform ('/' on POSIX, converted to '\' on Windows). */
+#define kRoot kSep
+
 #define CHECK(cond, msg)                                                                                               \
     do                                                                                                                 \
     {                                                                                                                  \
@@ -102,13 +114,16 @@ static void test_root_home_join_no_double_separator(void)
     log_info("  TEST: joining onto the filesystem root does not double the separator");
 
     sds joined = edc_path_join("/", ".edgeclaw", "config.json", NULL);
-    CHECK(joined && strcmp(joined, "/.edgeclaw/config.json") == 0,
-          "root + .edgeclaw + config.json -> single separators");
+    sds expected = sdscatprintf(sdsempty(), "%s.edgeclaw%sconfig.json", kRoot, kSep);
+    CHECK(joined && strcmp(joined, expected) == 0, "root + .edgeclaw + config.json -> single separators");
+    sdsfree(expected);
     sdsfree(joined);
 
     /* A segment that already ends in a separator must not gain another one. */
     sds trailing = edc_path_join("/tmp/", "child", NULL);
-    CHECK(trailing && strcmp(trailing, "/tmp/child") == 0, "trailing separator not stacked");
+    sds expected_trailing = sdscatprintf(sdsempty(), "%stmp%schild", kRoot, kSep);
+    CHECK(trailing && strcmp(trailing, expected_trailing) == 0, "trailing separator not stacked");
+    sdsfree(expected_trailing);
     sdsfree(trailing);
 }
 
