@@ -1515,6 +1515,8 @@ void edc_task_send_signal(struct edc_task *task, edc_task_signal sig)
 
     task->cancelled_request = 1;
 
+    /* State first, then tell dependents: a cascade records what became of its source.
+     * SIGKILL is a host-level force stop -- same local cancellation, no cascade by design. */
     if (sig == TASK_SIGTERM)
     {
         edc_task_mark_cancelled(task);
@@ -1526,9 +1528,8 @@ void edc_task_send_signal(struct edc_task *task, edc_task_signal sig)
         edc_task_tool_calls_clear(task);
         edc_task_mark_cancelled(task);
     }
-
-    edc_task_tool_calls_clear(task);
-    edc_task_mark_cancelled(task);
+    /* Our own deps stay: cancel is stop, not reclaim. Detaching them would let resume
+     * run as if the input it was owed never existed. */
 }
 
 static void edc_task_tool_call_record_free(struct edc_tool_call_record *rec)

@@ -356,3 +356,12 @@ void edc_llm_request_bind_group_tools(EdcGroupToolsFn fn, void *ctx)
     g_group_tools = fn;
     g_group_tools_ctx = ctx;
 }
+
+void edc_llm_request_unbind(void)
+{
+    g_llm_actor = NULL;
+    g_tool_schemas = NULL;
+    g_memory_schemas = NULL;
+    g_group_tools = NULL;
+    g_group_tools_ctx = NULL;
+}

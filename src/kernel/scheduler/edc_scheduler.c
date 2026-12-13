@@ -1084,6 +1084,11 @@ static void sched_handle_input(struct edc_scheduler *sched, struct edc_actor_msg
     if (!input)
         return;
 
+    /* An empty line is not a task. The shell layer rejects it by returning false, and the
+     * fall-through below must not turn that rejection into an empty LLM request. */
+    if (!input->content || !*input->content)
+        return;
+
     /* A fired scheduled job pins the group it was created in (place_group_id > 0).
      * Ordinary input (0) keeps the old behaviour exactly: the resolved session's
      * foreground group, and an unknown explicit session label is still dropped. */
