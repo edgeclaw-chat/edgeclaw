@@ -143,6 +143,46 @@ static void test_probe_accepts_null_err(void)
     CHECK(h == EDC_STORE_MISSING, "probe works with a NULL err buffer");
 }
 
+static void test_probe_error_and_corrupt(void)
+{
+    printf("\n-- null/empty path and non-header corruption --\n");
+    char err[256];
+    CHECK(edc_state_store_probe(NULL, err, sizeof(err)) == EDC_STORE_ERROR,
+          "NULL path -> ERROR");
+    CHECK(err[0] != '\0', "NULL path sets a reason");
+    CHECK(edc_state_store_probe("", err, sizeof(err)) == EDC_STORE_ERROR,
+          "empty path -> ERROR");
+
+    /* A directory cannot be opened as a DB -> ERROR (open failure branch). */
+    CHECK(edc_state_store_probe(g_dir, err, sizeof(err)) == EDC_STORE_ERROR,
+          "a directory path -> ERROR (open fails)");
+
+    /* Corruption BELOW page 1: keep the SQLite magic, overwrite page 2+ with garbage.
+     * quick_check runs but reports damage -> CORRUPT (not NOT_DB). */
+    char p[600];
+    snprintf(p, sizeof(p), "%s/corrupt-body.db", g_dir);
+    sqlite3 *db = NULL;
+    if (sqlite3_open(p, &db) == SQLITE_OK)
+    {
+        sqlite3_exec(db, "PRAGMA journal_mode=DELETE;"
+                         "CREATE TABLE t(a,b,c,d);"
+                         "INSERT INTO t VALUES(1,2,3,4);", NULL, NULL, NULL);
+        sqlite3_close(db);
+    }
+    FILE *f = fopen(p, "r+b");
+    if (f)
+    {
+        fseek(f, 4096, SEEK_SET);
+        for (int i = 0; i < 8192; i++)
+            fputc((i * 37 + 11) & 0xff, f);
+        fclose(f);
+    }
+    edc_store_health h = edc_state_store_probe(p, err, sizeof(err));
+    CHECK(h == EDC_STORE_CORRUPT || h == EDC_STORE_NOT_DB,
+          "corruption below page 1 -> CORRUPT or NOT_DB (never OK)");
+    CHECK(h != EDC_STORE_OK, "a damaged body never probes OK");
+}
+
 int main(void)
 {
     const char *base = getenv("TEST_TMPDIR");
@@ -159,6 +199,7 @@ int main(void)
     test_wiped_page1_is_not_db();
     test_garbage_is_not_db();
     test_probe_accepts_null_err();
+    test_probe_error_and_corrupt();
 
     test_rm_rf(g_dir);
 

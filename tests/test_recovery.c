@@ -11,6 +11,7 @@
 #include "edc_recovery.h"
 #include "edc_secret.h"
 #include "edc_compat.h" /* strdup/setenv/unsetenv shims on MSVC */
+#include "edc_file_utils.h" /* edc_path_join */
 #include "test_fs_util.h"
 
 #include "sqlite3.h"
@@ -133,7 +134,14 @@ static void test_prepare_keeps_real_db_untouched(void)
     CHECK(plan.kind == EDC_RECOVERY_DB, "plan carries the DB kind");
     CHECK(plan.scratch_home && plan.scratch_home[0], "scratch_home is set");
     CHECK(plan.evidence_dir && plan.evidence_dir[0], "evidence_dir is set");
-    CHECK(plan.real_db && strcmp(plan.real_db, db) == 0, "real_db points at the original");
+    /* Use the same path joiner as the product: on Windows the separator is '\\', so a
+     * hand-built "/" path would not compare equal even though it names the same file. */
+    {
+        sds expected = edc_path_join(g_home, "workspace", "edgeclaw.db", NULL);
+        CHECK(plan.real_db && expected && strcmp(plan.real_db, expected) == 0,
+              "real_db points at the original");
+        sdsfree(expected);
+    }
 
     char ev[800];
     snprintf(ev, sizeof(ev), "%s/edgeclaw.db", plan.evidence_dir);
