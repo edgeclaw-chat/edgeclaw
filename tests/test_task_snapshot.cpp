@@ -244,9 +244,9 @@ void TestParsedSnapshotRenders()
     Check(frame.find("Fix camera rotation") != std::string::npos, "the user group's LLM title is drawn");
 
     // The group id is a command handle (/group <id>, /task new -g <id>), so it must be
-    // legible, not the dimmest thing on the row: pin it to the bright accent and assert it
-    // is not dimmed. A regression to the old `dim | color(text_dim)` fails both checks.
-    /* Find the group-id suffix specifically: a '[' followed by '1' and ']' on the same row.
+    // legible AND up front: pin it to the bright accent, not dimmed, and place it to the
+    // LEFT of the LLM title. A regression to the old right-hand dim suffix fails these.
+    /* Find the group-id prefix specifically: a '[' followed by '1' and ']' on the same row.
      * The session meta row also has a '[' ("work [s7]"), so matching the first '[' would grab
      * the wrong cell. */
     size_t id_row = std::string::npos;
@@ -260,15 +260,27 @@ void TestParsedSnapshotRenders()
                 id_col = static_cast<size_t>(x);
                 break;
             }
-    Check(id_row != std::string::npos, "the id suffix row is located");
+    Check(id_row != std::string::npos, "the id prefix row is located");
     if (id_row != std::string::npos)
     {
         const auto cell = screen.CellAt(static_cast<int>(id_col), static_cast<int>(id_row));
         Check(cell.foreground_color == edc::style::palette().accent,
               "the group id is drawn in the bright accent colour");
         Check(!cell.dim, "the group id is not dimmed");
+
+        // First cell of the title ("Fix camera rotation") on the same row.
+        size_t title_col = std::string::npos;
+        for (int x = 0; x < kW; x++)
+            if (screen.CellAt(x, static_cast<int>(id_row)).character == "F")
+            {
+                title_col = static_cast<size_t>(x);
+                break;
+            }
+        Check(title_col != std::string::npos, "the title start column is located");
+        Check(title_col != std::string::npos && id_col < title_col,
+              "the group id sits to the LEFT of the title");
     }
-    Check(frame.find("[1]") != std::string::npos, "the numeric id remains as a suffix");
+    Check(frame.find("[1]") != std::string::npos, "the numeric id is shown");
     Check(frame.find("System") != std::string::npos, "the system group's header reads \"System\"");
     Check(frame.find("Group 9") == std::string::npos, "it does not read as an ordinary group");
     Check(frame.find("11") != std::string::npos, "task 11's row is drawn");

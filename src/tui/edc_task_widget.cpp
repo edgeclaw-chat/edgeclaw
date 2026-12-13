@@ -313,12 +313,12 @@ int TaskWidget::RowWidth() const
             const bool expanded = tree_->group_expanded(g.group_id);
 
             // A user group shows its LLM-generated short title (falling back to
-            // "Group <id>" until one lands); a system group shows "System". The
-            // numeric id stays as a dim suffix so `/group <id>` remains discoverable.
-            // "~" marks an orphaned group. Cost is shown only in the footer, never
+            // "Group <id>" until one lands); a system group shows "System". The numeric id is a
+            // command handle (/group <id>), so it leads the row in the bright accent, LEFT of
+            // the title. "~" marks an orphaned group. Cost is shown only in the footer, never
             // on a folded group's header.
             std::string core;
-            std::string id_suffix;
+            std::string id_prefix;
             if (g.kind == GroupKind::System)
             {
                 core = "System";
@@ -326,37 +326,38 @@ int TaskWidget::RowWidth() const
             else
             {
                 core = !g.title.empty() ? g.title : (g.group_id.empty() ? "(group)" : "Group " + g.group_id);
-                // Only show the id when a real title is present (otherwise it is
-                // already the whole label). Reserve room for it before truncating
-                // the title so the two never collide.
+                // Only show the leading id when a real title is present (otherwise the id is
+                // already the whole label). A one-cell gap separates it from the title.
                 if (!g.title.empty() && !g.group_id.empty())
-                    id_suffix = " [" + g.group_id + "]";
+                    id_prefix = "[" + g.group_id + "] ";
                 if (g.orphaned)
-                    id_suffix += " ~";
+                    id_prefix += "~ ";
             }
             if (g.kind == GroupKind::System && g.orphaned)
                 core += " ~";
 
             const std::string arrow = expanded ? "▾ " : "▸ ";
             const int core_budget = row_width - kRightPad - StringWidth(arrow) - 1;
-            // Fit title and id suffix together; drop the suffix first if tight.
-            const int suffix_cells = StringWidth(id_suffix);
+            // Fit id prefix and title together; drop the prefix first if tight so the title
+            // keeps its room.
+            const int prefix_cells = StringWidth(id_prefix);
             std::string visible_core = core_budget > 0 ? TruncateToWidth(core, core_budget) : "";
-            std::string visible_suffix;
-            if (!id_suffix.empty() && core_budget > suffix_cells + 1)
+            std::string visible_prefix;
+            if (!id_prefix.empty() && core_budget > prefix_cells + 1)
             {
-                visible_suffix = id_suffix;
-                visible_core = TruncateToWidth(core, core_budget - suffix_cells);
+                visible_prefix = id_prefix;
+                visible_core = TruncateToWidth(core, core_budget - prefix_cells);
             }
 
             // The title carries the row's weight (foreground group yellow, others dim); a
             // system/fold group was tried with its own hue and sat in the tree like a foreign
-            // object -- "System" and its folded-by-default state already say it. The numeric id
-            // is a COMMAND HANDLE (/group <id>, /task new -g <id>), so it gets the bright accent
-            // instead of the old dim text_dim -- making it the most legible token on the row.
+            // object -- "System" and its folded-by-default state already say it. The id leads
+            // in the bright accent so the handle users copy into commands is the most legible
+            // token on the row.
             lines.push_back(hbox({
-                                text(arrow + visible_core) | flex | bold | color(g.fg ? pal.warn : pal.text_dim),
-                                text(visible_suffix) | color(pal.accent),
+                                text(arrow) | color(g.fg ? pal.warn : pal.text_dim),
+                                text(visible_prefix) | color(pal.accent),
+                                text(visible_core) | flex | bold | color(g.fg ? pal.warn : pal.text_dim),
                                 text(std::string(kRightPad, ' ')),
                             }) |
                             reflect(group_header_boxes_[i]));
