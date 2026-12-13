@@ -243,9 +243,9 @@ void TestParsedSnapshotRenders()
 
     Check(frame.find("Fix camera rotation") != std::string::npos, "the user group's LLM title is drawn");
 
-    // The group id is a command handle (/group <id>, /task new -g <id>), so it must be
-    // legible AND up front: pin it to the bright accent, not dimmed, and place it to the
-    // LEFT of the LLM title. A regression to the old right-hand dim suffix fails these.
+    // The group id is a command handle (/group <id>, /task new -g <id>) that leads the row, but
+    // it is NOT singled out: it wears the SAME colour as the title (foreground group yellow,
+    // others dim), not a bright accent. Assert id == title colour, and that it is not accent.
     /* Find the group-id prefix specifically: a '[' followed by '1' and ']' on the same row.
      * The session meta row also has a '[' ("work [s7]"), so matching the first '[' would grab
      * the wrong cell. */
@@ -263,10 +263,9 @@ void TestParsedSnapshotRenders()
     Check(id_row != std::string::npos, "the id prefix row is located");
     if (id_row != std::string::npos)
     {
-        const auto cell = screen.CellAt(static_cast<int>(id_col), static_cast<int>(id_row));
-        Check(cell.foreground_color == edc::style::palette().accent,
-              "the group id is drawn in the bright accent colour");
-        Check(!cell.dim, "the group id is not dimmed");
+        const auto id_cell = screen.CellAt(static_cast<int>(id_col), static_cast<int>(id_row));
+        Check(id_cell.foreground_color != edc::style::palette().accent,
+              "the group id is NOT singled out in the bright accent colour");
 
         // First cell of the title ("Fix camera rotation") on the same row.
         size_t title_col = std::string::npos;
@@ -277,8 +276,14 @@ void TestParsedSnapshotRenders()
                 break;
             }
         Check(title_col != std::string::npos, "the title start column is located");
-        Check(title_col != std::string::npos && id_col < title_col,
-              "the group id sits to the LEFT of the title");
+        if (title_col != std::string::npos)
+        {
+            const auto title_cell = screen.CellAt(static_cast<int>(title_col), static_cast<int>(id_row));
+            Check(id_cell.foreground_color == title_cell.foreground_color,
+                  "the group id wears the SAME colour as the title");
+            Check(id_cell.dim == title_cell.dim, "the id is not dimmed relative to the title");
+            Check(id_col < title_col, "the group id sits to the LEFT of the title");
+        }
     }
     Check(frame.find("[1]") != std::string::npos, "the numeric id is shown");
     Check(frame.find("System") != std::string::npos, "the system group's header reads \"System\"");

@@ -351,13 +351,14 @@ int TaskWidget::RowWidth() const
 
             // The title carries the row's weight (foreground group yellow, others dim); a
             // system/fold group was tried with its own hue and sat in the tree like a foreign
-            // object -- "System" and its folded-by-default state already say it. The id leads
-            // in the bright accent so the handle users copy into commands is the most legible
-            // token on the row.
+            // object -- "System" and its folded-by-default state already say it. The id is a
+            // command handle but is NOT singled out: it wears the same colour as the title, so
+            // the row reads as one line rather than an id plus a highlighted label.
+            const ::ftxui::Color title_color = g.fg ? pal.warn : pal.text_dim;
             lines.push_back(hbox({
-                                text(arrow) | color(g.fg ? pal.warn : pal.text_dim),
-                                text(visible_prefix) | color(pal.accent),
-                                text(visible_core) | flex | bold | color(g.fg ? pal.warn : pal.text_dim),
+                                text(arrow) | color(title_color),
+                                text(visible_prefix) | color(title_color),
+                                text(visible_core) | flex | bold | color(title_color),
                                 text(std::string(kRightPad, ' ')),
                             }) |
                             reflect(group_header_boxes_[i]));
