@@ -773,6 +773,9 @@ bool edc_group_fold_deliver_memory(struct edc_task *task, const char *content)
                   edc_id_str(task ? task->task_id : 0), group ? "yes" : "none",
                   (content && *content) ? "non-empty" : "empty");
         edc_group_fold_note_failure(group);
+        /* The round is over even though it failed: never leave its FOLD_HOLD edges hanging.
+         * A retry (if one is still allowed) re-attaches fresh holds to the live members. */
+        edc_group_fold_release_holds(task);
         return false;
     }
 
@@ -799,6 +802,7 @@ bool edc_group_fold_deliver_memory(struct edc_task *task, const char *content)
         edc_group_fold_note_failure(group);
         fold_save_memory_body(group, body);
         sdsfree(body);
+        edc_group_fold_release_holds(task);
         return true;
     }
 
@@ -833,6 +837,7 @@ bool edc_group_fold_deliver_memory(struct edc_task *task, const char *content)
         edc_group_fold_note_failure(group);
         fold_save_memory_body(group, body);
         sdsfree(body);
+        edc_group_fold_release_holds(task);
         return true;
     }
 

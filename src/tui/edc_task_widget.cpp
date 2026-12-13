@@ -312,27 +312,52 @@ int TaskWidget::RowWidth() const
             const auto &g = tree_->groups()[i];
             const bool expanded = tree_->group_expanded(g.group_id);
 
-            // A user group is "Group <id>" (its id is its leader's task id); a
-            // system group shows "System". "~" marks an orphaned group. Cost is
-            // shown only in the footer, never on a folded group's header.
+            // Every user group takes ONE shape: "[id] title". The id is a command handle
+            // (/group <id>), the title is the LLM name once it lands, and until then a short
+            // name derived from the leader's first user input. A system group shows "System".
+            // "~" marks an orphaned group. Cost is shown only in the footer, never here.
             std::string core;
+            std::string id_prefix;
             if (g.kind == GroupKind::System)
+            {
                 core = "System";
+            }
             else
-                core = g.group_id.empty() ? "(group)" : "Group " + g.group_id;
-            if (g.orphaned)
+            {
+                core = !g.display_title.empty() ? g.display_title
+                                                : (g.group_id.empty() ? "(group)" : "Group " + g.group_id);
+                // Always lead with the id, one-cell gap to the title.
+                if (!g.group_id.empty())
+                    id_prefix = "[" + g.group_id + "] ";
+                if (g.orphaned)
+                    id_prefix += "~ ";
+            }
+            if (g.kind == GroupKind::System && g.orphaned)
                 core += " ~";
 
             const std::string arrow = expanded ? "▾ " : "▸ ";
             const int core_budget = row_width - kRightPad - StringWidth(arrow) - 1;
-            const std::string visible_core = core_budget > 0 ? TruncateToWidth(core, core_budget) : "";
+            // Fit id prefix and title together; drop the prefix first if tight so the title
+            // keeps its room.
+            const int prefix_cells = StringWidth(id_prefix);
+            std::string visible_core = core_budget > 0 ? TruncateToWidth(core, core_budget) : "";
+            std::string visible_prefix;
+            if (!id_prefix.empty() && core_budget > prefix_cells + 1)
+            {
+                visible_prefix = id_prefix;
+                visible_core = TruncateToWidth(core, core_budget - prefix_cells);
+            }
 
-            // Two weights only: the foreground group is yellow, everything else is dim. A
-            // system/fold group (the agent's own housekeeping) was tried with a hue of its own
-            // and it sat in the tree like a foreign object -- the word "System", its place at
-            // the top and its folded-by-default state already say it.
+            // The title carries the row's weight (foreground group yellow, others dim); a
+            // system/fold group was tried with its own hue and sat in the tree like a foreign
+            // object -- "System" and its folded-by-default state already say it. The id is a
+            // command handle but is NOT singled out: arrow, id and title share one colour AND
+            // one (bold) weight, so the row reads as a single line, not an id plus a label.
+            const ::ftxui::Color title_color = g.fg ? pal.warn : pal.text_dim;
             lines.push_back(hbox({
-                                text(arrow + visible_core) | flex | bold | color(g.fg ? pal.warn : pal.text_dim),
+                                text(arrow) | bold | color(title_color),
+                                text(visible_prefix) | bold | color(title_color),
+                                text(visible_core) | flex | bold | color(title_color),
                                 text(std::string(kRightPad, ' ')),
                             }) |
                             reflect(group_header_boxes_[i]));

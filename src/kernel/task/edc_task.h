@@ -62,6 +62,9 @@ typedef enum
     EDC_SINK_CHANNEL,        /* the transcript */
     EDC_SINK_GROUP_MEMORY,   /* the group's L1 fold */
     EDC_SINK_SESSION_MEMORY, /* the session's L2 memory (curation) */
+    /* A one-shot maintenance task that names a group from its first user turn. Its output lands
+     * on edc_task_group.title (state store + snapshot), never in the transcript. */
+    EDC_SINK_GROUP_TITLE,
 } edc_sink;
 
 extern const char *edc_task_sink_name(edc_sink sink);

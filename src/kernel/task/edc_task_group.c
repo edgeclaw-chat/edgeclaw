@@ -25,6 +25,7 @@ struct edc_task_group *edc_task_group_new(struct edc_task *leader)
     leader->group_next = NULL;
     group->member_count = 1;
     group->is_orphaned = false;
+    group->title = sdsempty();
     group->is_archived = false;
     group->archived_at = 0;
     group->kind = EDC_GROUP_KIND_USER;
@@ -78,12 +79,41 @@ void edc_task_group_free(struct edc_task_group *group)
     }
 
     history_clear(group);
+    if (group->title)
+        sdsfree(group->title);
     if (group->tools_decl)
         cJSON_Delete(group->tools_decl);
     if (group->tool_deltas)
         cJSON_Delete(group->tool_deltas);
     edc_fold_files_free(group->fold_files);
     free(group);
+}
+
+const char *edc_task_group_get_title(const struct edc_task_group *group)
+{
+    return (group && group->title) ? group->title : "";
+}
+
+bool edc_task_group_set_title(struct edc_task_group *group, const char *title)
+{
+    if (!group || !title)
+        return false;
+    /* A model round that returned nothing usable must not erase an existing title. */
+    bool any_printable = false;
+    for (const char *p = title; *p; p++)
+    {
+        if (*p != ' ' && *p != '\t' && *p != '\n' && *p != '\r')
+        {
+            any_printable = true;
+            break;
+        }
+    }
+    if (!any_printable)
+        return false;
+    if (group->title)
+        sdsfree(group->title);
+    group->title = sdsnew(title);
+    return true;
 }
 
 const char *edc_task_group_kind_name(edc_group_kind kind)

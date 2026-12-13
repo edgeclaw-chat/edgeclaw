@@ -294,3 +294,6 @@ iTerm2
 
 # Local agent configuration (Claude Code session data, todos, local skills)
 .claude/
+
+# Local EdgeClaw project-level config (e.g. project MCP servers for opt-in testing)
+.edgeclaw/

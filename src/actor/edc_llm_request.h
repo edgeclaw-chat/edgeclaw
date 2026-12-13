@@ -21,6 +21,11 @@ struct edc_task;
 extern void edc_llm_request_bind_scheduler(struct edc_scheduler *sched, edc_actor_t *llm_actor,
                                            cJSON *tool_schemas, cJSON *memory_schemas);
 
+/* Teardown: drop the process-wide bindings while their owners are still alive. Without this,
+ * a second edc_app in the same process can see dangling pointers in the gap between free and
+ * rebind, and two concurrent apps silently share one provider set. */
+extern void edc_llm_request_unbind(void);
+
 /* The per-group declaration set: a normal reply must send the same `tools` bytes every turn
  * or the provider's cached prefix is lost. Returns an array owned by the group, NOT by the
  * request; NULL = fall back to the process-wide set. The resolver lives in the assembly root

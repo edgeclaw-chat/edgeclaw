@@ -17,6 +17,7 @@
 #include "edc_context.h"
 #include "edc_llm_actor.h"
 #include "edc_group_fold.h"
+#include "edc_group_title.h"
 #include "edc_llm_request.h"
 #include "edc_scheduler.h"
 #include "edc_session.h"
@@ -973,6 +974,29 @@ static void test_summary_request_is_capped(void)
         CHECK(g_req->max_tokens == 32768,
               "就是 32768 (旧值 0.8 x reserve = 13107 会让长语料必然截断 —— 见 edc_group_fold.h 的 a)");
         CHECK(g_req->tools == NULL, "摘要调用依旧不带工具定义 (对照, 不许退步)");
+    }
+    if (g_req)
+    {
+        edc_llm_actor_req_free(g_req);
+        g_req = NULL;
+    }
+
+    /* 标题任务 (sink = GROUP_TITLE): 推理模型的思考会吃掉 max_tokens, 必须留够预算,
+     * 否则 finish_reason=length 且正文为空, 每个标题都失败 (旧值 64 就是这个 bug)。 */
+    struct edc_task *title = edc_scheduler_spawn_system_task_as(h.sched, h.sess, "title group",
+                                                                EDC_SINK_GROUP_TITLE);
+    CHECK(title != NULL && title->sink == EDC_SINK_GROUP_TITLE, "拿到一个标题任务");
+    edc_scheduler_attach_input(h.sched, title, "name this request");
+    g_req_msgs = 0;
+    edc_llm_request_send(h.sched, title, NULL, NULL, h.llm_actor, NULL);
+    pump(&h);
+    CHECK(g_req_msgs == 1 && g_req != NULL, "标题请求发出去了");
+    if (g_req)
+    {
+        CHECK(g_req->max_tokens == EDC_GROUP_TITLE_MAX_TOKENS,
+              "标题请求带 max_tokens = 标题预算 (足够容纳推理, 不再是 64)");
+        CHECK(g_req->max_tokens >= 512, "标题预算至少 512 —— 64 会被推理痕迹吃光导致全部失败");
+        CHECK(g_req->tools == NULL, "标题调用不带工具定义");
     }
 
     harness_down(&h);

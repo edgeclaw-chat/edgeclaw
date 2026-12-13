@@ -101,6 +101,8 @@ const char *edc_task_sink_name(edc_sink sink)
         return "GROUP_MEMORY";
     case EDC_SINK_SESSION_MEMORY:
         return "SESSION_MEMORY";
+    case EDC_SINK_GROUP_TITLE:
+        return "GROUP_TITLE";
     }
     return "CHANNEL";
 }
@@ -113,6 +115,8 @@ edc_sink edc_task_classify_sink(const char *name)
         return EDC_SINK_GROUP_MEMORY;
     if (strcmp(name, "SESSION_MEMORY") == 0)
         return EDC_SINK_SESSION_MEMORY;
+    if (strcmp(name, "GROUP_TITLE") == 0)
+        return EDC_SINK_GROUP_TITLE;
     return EDC_SINK_CHANNEL;
 }
 
@@ -1515,6 +1519,8 @@ void edc_task_send_signal(struct edc_task *task, edc_task_signal sig)
 
     task->cancelled_request = 1;
 
+    /* State first, then tell dependents: a cascade records what became of its source.
+     * SIGKILL is a host-level force stop -- same local cancellation, no cascade by design. */
     if (sig == TASK_SIGTERM)
     {
         edc_task_mark_cancelled(task);
@@ -1526,9 +1532,8 @@ void edc_task_send_signal(struct edc_task *task, edc_task_signal sig)
         edc_task_tool_calls_clear(task);
         edc_task_mark_cancelled(task);
     }
-
-    edc_task_tool_calls_clear(task);
-    edc_task_mark_cancelled(task);
+    /* Our own deps stay: cancel is stop, not reclaim. Detaching them would let resume
+     * run as if the input it was owed never existed. */
 }
 
 static void edc_task_tool_call_record_free(struct edc_tool_call_record *rec)
@@ -1745,7 +1750,8 @@ void edc_task_set_completion_seq(struct edc_task *task, uint32_t seq)
 
 bool edc_task_is_memory_sink(const struct edc_task *task)
 {
-    return task && (task->sink == EDC_SINK_GROUP_MEMORY || task->sink == EDC_SINK_SESSION_MEMORY);
+    return task && (task->sink == EDC_SINK_GROUP_MEMORY || task->sink == EDC_SINK_SESSION_MEMORY ||
+                    task->sink == EDC_SINK_GROUP_TITLE);
 }
 
 bool edc_task_is_foldable(struct edc_task *task)

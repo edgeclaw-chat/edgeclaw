@@ -1050,6 +1050,18 @@ cc_test(
 )
 
 cc_test(
+    name = "test_group_title",
+    srcs = ["test_group_title.c", "test_ws.h"],
+    deps = [
+        "//src/common:common",
+        "//src/common:utlist_fix",
+        "//src/kernel:kernel",
+        "@sds//:sds",
+    ],
+    linkopts = LINK_OPTS,
+)
+
+cc_test(
     name = "test_fold_files",
     srcs = ["test_fold_files.c"],
     deps = [

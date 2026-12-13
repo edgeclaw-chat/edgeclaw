@@ -1073,9 +1073,19 @@ bool edc_dir_create_with_parents(const char *path, int mode, EdcError **error)
      * drive ("C:") or a UNC share ("\\server\share") on Windows. Everything below is
      * created one level at a time -- splitting on '/' only handed a whole Windows path
      * to mkdir() as a single segment, which fails as soon as more than the last level
-     * is missing (it only ever worked because EEXIST was tolerated). */
+     * is missing (it only ever worked because EEXIST was tolerated).
+     *
+     * A leading double separator means a UNC share on WINDOWS only. On POSIX "//x" is
+     * just "/x" (a leading "//" may be implementation-defined, but it is never a
+     * server/share pair): treating it as UNC made this function silently SKIP the first
+     * two components -- e.g. "//.edgeclaw/.recovery/123/evidence" kept
+     * "//.edgeclaw/.recovery/" as an already-existing "root" and then tried to mkdir
+     * its child, which failed with ENOENT because ".edgeclaw/.recovery" had never been
+     * created. That is the recovery-mode mkdir failure seen when a home resolves to "/".
+     * Fold repeated leading separators into the single POSIX root instead. */
     if (edc_path_is_absolute(path))
     {
+#ifdef _WIN32
         if (edc_path_is_sep(p[0]) && edc_path_is_sep(p[1]))
         {
             const char *q = p + 2;
@@ -1102,6 +1112,11 @@ bool edc_dir_create_with_parents(const char *path, int mode, EdcError **error)
                 p++;
             partial = sdscatlen(partial, path, (size_t)(p - path));
         }
+#else
+        partial = sdscatlen(partial, p, 1); /* "/" is the whole POSIX root */
+        while (edc_path_is_sep(*p))
+            p++;
+#endif
     }
 
     while (*p)
@@ -1211,25 +1226,30 @@ bool edc_dir_foreach(const char *path, edc_dir_entry_cb cb, void *userdata, EdcE
 sds edc_path_join(const char *first, ...)
 {
 #ifdef _WIN32
-    const char *sep = "\\";
-    const char *alt_sep = "/";
+    const char sep = '\\';
 #else
-    const char *sep = "/";
+    const char sep = '/';
 #endif
     va_list args;
     va_start(args, first);
 
     sds result = sdsempty();
-    bool need_sep = false;
 
     for (const char *seg = first; seg; seg = va_arg(args, const char *))
     {
         if (*seg == '\0')
             continue;
-        if (need_sep)
-            result = sdscat(result, sep);
+        size_t len = sdslen(result);
+        /* Add one separator between segments, but never stack them: a doubled
+         * separator is a different animal on the two platforms -- a UNC prefix on
+         * Windows, an implementation-defined path on POSIX. Joining "/" + ".edgeclaw"
+         * must give "/.edgeclaw", not "//.edgeclaw": the doubled form broke recovery's
+         * mkdir (edc_dir_create_with_parents read it as a UNC root) when a home
+         * resolved to the filesystem root. A Windows drive root "C:\" keeps its own
+         * trailing separator, so append the next segment directly there. */
+        if (len > 0 && !edc_path_is_sep(result[len - 1]))
+            result = sdscatlen(result, &sep, 1);
         result = sdscat(result, seg);
-        need_sep = true;
     }
 
     va_end(args);
