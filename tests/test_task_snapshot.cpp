@@ -282,6 +282,8 @@ void TestParsedSnapshotRenders()
             Check(id_cell.foreground_color == title_cell.foreground_color,
                   "the group id wears the SAME colour as the title");
             Check(id_cell.dim == title_cell.dim, "the id is not dimmed relative to the title");
+            Check(id_cell.bold == title_cell.bold && id_cell.bold,
+                  "the group id has the SAME bold weight as the title");
             Check(id_col < title_col, "the group id sits to the LEFT of the title");
         }
     }
