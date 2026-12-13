@@ -12,6 +12,7 @@
 #include "edc_status_bar_view.hpp"
 #include "ftxui/screen/string.hpp"
 
+#include <cstdlib>
 #include <iostream>
 #include <string>
 
@@ -115,6 +116,26 @@ void TestLeftText()
           "the hint replaces the dir (same corner)");
 }
 
+void TestWithRecovery()
+{
+    std::cout << "recovery marker prefixes the left text only when enabled\n";
+    const std::string base = " /home/user/project";
+#ifdef _WIN32
+    _putenv_s("EDGECLAW_RECOVERY", "1");
+#else
+    setenv("EDGECLAW_RECOVERY", "1", 1);
+#endif
+    Check(edc::ui::StatusBarView::WithRecovery(base) == " RECOVERY ·" + base,
+          "recovery marker present when env is set");
+#ifdef _WIN32
+    _putenv_s("EDGECLAW_RECOVERY", "");
+#else
+    unsetenv("EDGECLAW_RECOVERY");
+#endif
+    Check(edc::ui::StatusBarView::WithRecovery(base) == base,
+          "no marker when env is absent");
+}
+
 } // namespace
 
 int main()
@@ -127,6 +148,7 @@ int main()
     TestEmptyModelNeverShowsAModelField();
     TestContextText();
     TestLeftText();
+    TestWithRecovery();
 
     if (g_failures == 0)
     {

@@ -36,6 +36,34 @@ struct edc_scheduler;
  * Idempotent: a second call on an open store returns true. */
 bool edc_state_store_open(struct edc_config *cfg);
 
+/* Read-only health probe, meant to be called BEFORE edc_state_store_open() so a damaged
+ * database can be routed to recovery mode without ever opening the real file for writing.
+ * Opens db_path with SQLITE_OPEN_READONLY (never CREATE), runs PRAGMA quick_check, and closes.
+ * It never creates a file: a missing database is reported as EDC_STORE_MISSING.
+ *
+ * The classification is deliberately about RECOVERABILITY, not the exact SQLite error:
+ *   EDC_STORE_OK       file opens and quick_check == "ok" (healthy, no recovery needed)
+ *   EDC_STORE_MISSING  no file at db_path (first run; a fresh DB will be created normally)
+ *   EDC_STORE_NOT_DB   header/magic gone -- "file is not a database" (page 1 wiped)
+ *   EDC_STORE_CORRUPT  file is a DB but quick_check found corruption
+ *   EDC_STORE_LOCKED   another process holds the lock (NOT a recovery case)
+ *   EDC_STORE_ERROR    I/O, unknown, or could not be classified
+ *
+ * On any non-OK/MISSING result, a short human-readable reason is written to err (if given).
+ * This function is safe to call while the store is closed; it uses its own short-lived
+ * connection and does not touch the process-wide g_db. */
+typedef enum
+{
+    EDC_STORE_OK = 0,
+    EDC_STORE_MISSING,
+    EDC_STORE_NOT_DB,
+    EDC_STORE_CORRUPT,
+    EDC_STORE_LOCKED,
+    EDC_STORE_ERROR
+} edc_store_health;
+
+edc_store_health edc_state_store_probe(const char *db_path, char *err, size_t err_cap);
+
 void edc_state_store_close(void);
 
 bool edc_state_store_is_open(void);

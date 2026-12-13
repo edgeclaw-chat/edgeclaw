@@ -3,6 +3,7 @@
 #include "edc_app.h"
 #include "edc_chat_bubble_page.hpp"
 
+#include <cstdlib>
 #include <utility>
 
 namespace edc::port
@@ -12,7 +13,12 @@ AppFacade::AppFacade(int sandbox_override, int memo_extract_override, int mcp_ov
                      IUiDispatcher *dispatcher, IChannelSink *sink)
     : dispatcher_(dispatcher), sink_(sink)
 {
-    app_ = edc_app_new(false, sandbox_override, memo_extract_override, mcp_override);
+    /* EDGECLAW_SETUP=1 is set by the recovery launcher for config/key failures: it asks
+     * edc_app_new to (re)materialize a default config in the (scratch) home. The default
+     * config is onboarded=false, which opens the setup wizard so the user can re-connect. */
+    const char *setup_env = std::getenv("EDGECLAW_SETUP");
+    bool setup = setup_env && setup_env[0] == '1';
+    app_ = edc_app_new(setup, sandbox_override, memo_extract_override, mcp_override);
     // Register the C callback only when the app started; an app that failed to
     // start leaves Ready() false and every method below is a safe no-op.
     if (app_)

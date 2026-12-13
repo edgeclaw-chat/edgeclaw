@@ -386,6 +386,15 @@ const char *edc_sandbox_default_tmpdir(void)
 
 sds edc_config_resolve_bc_home(void)
 {
+    /* EDGECLAW_HOME, when set, is the COMPLETE app home (config.json, .key_hash, workspace,
+     * docs, colors, log all live directly under it). It lets a recovery session relocate the
+     * app's own state without touching the shell's $HOME -- so child processes (git, gh, ssh)
+     * keep seeing the user's real home and credentials. The env var is app-private; only this
+     * resolver and its callers consult it. */
+    const char *override = getenv("EDGECLAW_HOME");
+    if (override && override[0])
+        return sdsnew(override);
+
     sds home = edc_homedir();
     if (sdslen(home) == 0)
     {
