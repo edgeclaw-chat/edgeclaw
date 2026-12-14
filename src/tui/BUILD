@@ -20,6 +20,10 @@ LINK_OPTS = select({
     "//:valgrind": ["-lstdc++"],
     # `--config=asan`: same reason -- ASAN needs a dynamic runtime.
     "//:sanitize": ["-lstdc++"],
+    # On RV32 (ILP32) a 64-bit __sync_add_and_fetch is lowered to a libatomic
+    # call (__sync_add_and_fetch_8) instead of an inline instruction. Link it in,
+    # statically like everything else here; RV64/x86_64/aarch64 need no such lib.
+    "//:is_riscv32_linux_musl": ["-static", "-Wl,--no-gc-sections", "-lstdc++", "-latomic"],
     "//conditions:default": ["-static", "-Wl,--no-gc-sections", "-lstdc++"],
 })
 
