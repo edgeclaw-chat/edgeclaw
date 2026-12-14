@@ -53,6 +53,8 @@ use_repo(
     "musl_toolchain_aarch64",
     "musl_toolchain_arm",
     "musl_toolchain_amd64",
+    "musl_toolchain_riscv64",
+    "musl_toolchain_riscv32",
 )
 
 # Hermetic Python toolchain: rules_python downloads its own Python 3.8, so no system

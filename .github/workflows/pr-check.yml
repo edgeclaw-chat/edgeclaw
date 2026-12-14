@@ -13,6 +13,10 @@ concurrency:
   group: pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+# Same pinned musl-cross toolchain source as release.yml; kept in sync with it.
+env:
+  MUSL_CROSS_TAG: '20261001'
+
 jobs:
   build:
     strategy:
@@ -48,6 +52,26 @@ jobs:
             platform: //:amd64_windows
             bazel_target: //src/tui:edgeclaw
             package_target: //:edgeclaw
+          # RISC-V release targets: compiled here on PRs so a break is caught before
+          # it reaches a tag. Same pinned toolchains and flags as release.yml.
+          - target: edgeclaw_riscv64_linux_musl
+            runner: ubuntu-latest
+            bazel_flags: --config=musl_riscv64
+            musl_arch: riscv64
+            musl_triple: riscv64-linux-musl
+            musl_host_triple: riscv64-unknown-linux-musl
+            musl_sha256: 054acc4b5baa886363ce5acaa6a015fd90d2f715b2e4324813fd4d49d717362f
+            bazel_target: //src/tui:edgeclaw
+            package_target: //:edgeclaw
+          - target: edgeclaw_riscv32_linux_musl
+            runner: ubuntu-latest
+            bazel_flags: --config=musl_riscv32
+            musl_arch: riscv32
+            musl_triple: riscv32-linux-musl
+            musl_host_triple: riscv32-unknown-linux-musl
+            musl_sha256: 0a3af6ddcab9b5c72c73b9c355c318553966513bd5e19e1388b182b24bcb6afe
+            bazel_target: //src/tui:edgeclaw
+            package_target: //:edgeclaw
 
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
@@ -59,6 +83,39 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ${{ matrix.apt_package }}
+
+      # The RISC-V (musl) legs need the pinned musl-cross tarball, same flow as release.yml.
+      - name: Cache musl toolchain
+        if: matrix.musl_triple != ''
+        uses: actions/cache@v4
+        with:
+          path: /opt/${{ matrix.musl_host_triple }}
+          key: musl-${{ matrix.musl_host_triple }}-${{ matrix.musl_sha256 }}
+
+      - name: Install musl toolchain
+        if: matrix.musl_triple != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          TRIPLE='${{ matrix.musl_triple }}'
+          HOST_TRIPLE='${{ matrix.musl_host_triple }}'
+          SHA='${{ matrix.musl_sha256 }}'
+          PREFIX="/opt/${HOST_TRIPLE}"
+
+          if [[ ! -x "$PREFIX/bin/${HOST_TRIPLE}-gcc" ]]; then
+            URL="https://github.com/musl-cross/musl-cross/releases/download/${MUSL_CROSS_TAG}/${HOST_TRIPLE}.tar.xz"
+            echo "downloading $URL"
+            curl -fsSL --retry 3 --retry-delay 5 -o /tmp/musl.tar.xz "$URL"
+            echo "${SHA}  /tmp/musl.tar.xz" | sha256sum -c - || {
+              echo "::error::$HOST_TRIPLE.tar.xz does not match the pinned sha256"
+              exit 1
+            }
+            sudo mkdir -p /opt
+            sudo tar xJf /tmp/musl.tar.xz -C /opt
+            rm -f /tmp/musl.tar.xz
+          fi
+          echo "MUSL_CROSS_COMPILE_$(echo '${{ matrix.musl_arch }}' | tr '[:lower:]' '[:upper:]')=${PREFIX}/bin/${HOST_TRIPLE}-" >> "$GITHUB_ENV"
+          "${PREFIX}/bin/${HOST_TRIPLE}-gcc" -dumpmachine
 
       - name: Setup Android NDK
         if: contains(matrix.platform, 'android')
@@ -82,7 +139,15 @@ jobs:
         env:
           CROSS_COMPILE: ${{ matrix.cross_compile && format('/usr/bin/{0}-', matrix.cross_compile) || '' }}
         run: |
-          bazel build --compilation_mode=opt --verbose_failures --platforms=${{ matrix.platform }} ${{ matrix.bazel_target }} ${{ matrix.package_target }}
+          # musl legs use --config=musl_<arch> (which sets --platforms and
+          # --extra_toolchains); passing an extra --platforms would override it and
+          # silently build glibc. Plain legs use their explicit --platforms.
+          if [ -n '${{ matrix.bazel_flags }}' ]; then
+            PLATFORM_FLAGS='${{ matrix.bazel_flags }}'
+          else
+            PLATFORM_FLAGS='--platforms=${{ matrix.platform }}'
+          fi
+          bazel build --compilation_mode=opt --verbose_failures $PLATFORM_FLAGS ${{ matrix.bazel_target }} ${{ matrix.package_target }}
 
       # The archive is built with -static and this asserts that the artifact users download
       # actually needs nothing at run time -- the Windows leg checks its import table, and
@@ -111,7 +176,7 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
 
-  # The build matrix above proves the code COMPILES on ten targets. It was, until this job
+  # The build matrix above proves the code COMPILES on seven targets. It was, until this job
   # existed, the only thing CI did -- which meant no test had ever run in CI and a tag
   # could ship with a broken suite. These two jobs are the gate: `test` for behaviour,
   # `asan` for the failure paths ordinary tests never reach.

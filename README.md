@@ -63,8 +63,9 @@ brief in three bullets, and the second turns those bullets into a two-sentence a
   tool calling. Built-in provider/model entries simplify configuration; they do not mean
   every listed provider and model has been verified. Native APIs with a different protocol
   need a compatible endpoint or gateway.
-- A supported machine: Linux x86_64, aarch64 or armv7; macOS Apple Silicon; or Windows
-  x86_64. See the [release archive table](#manual-download) for the exact build names.
+- A supported machine: Linux x86_64, aarch64, armv7, riscv64 or riscv32 (the RISC-V
+  builds are musl static); macOS Apple Silicon; or Windows x86_64. See the
+  [release archive table](#manual-download) for the exact build names.
 - A terminal and **local filesystem** for the state workspace. One EdgeClaw process can
   open a state workspace at a time; NFS, SMB, FUSE and virtiofs are refused. See
   [persisted-state limits](docs/limitations.md#persisted-state) for details.
@@ -255,12 +256,15 @@ tar -xzf "edgeclaw_amd64_linux_${TAG}.tar.gz" && cd edgeclaw_amd64_linux && ./ed
 | Linux x86_64 | `edgeclaw_amd64_linux_<tag>.tar.gz` | `edgeclaw` |
 | Linux aarch64 | `edgeclaw_aarch64_linux_<tag>.tar.gz` | `edgeclaw` |
 | Linux armv7 | `edgeclaw_arm_linux_<tag>.tar.gz` | `edgeclaw` |
+| Linux riscv64 | `edgeclaw_riscv64_linux_musl_<tag>.tar.gz` | `edgeclaw` |
+| Linux riscv32 | `edgeclaw_riscv32_linux_musl_<tag>.tar.gz` | `edgeclaw` |
 | macOS aarch64 | `edgeclaw_aarch64_macos_<tag>.tar.gz` | `edgeclaw` |
 | Windows x86_64 | `edgeclaw_amd64_windows_<tag>.tar.gz` | `edgeclaw.exe` |
 
-The three Linux targets are also published built against musl libc as
-`edgeclaw_<arch>_linux_musl_<tag>.tar.gz` — the same program, just a different libc
-linked in.
+The x86_64, aarch64 and armv7 Linux targets are also published built against musl
+libc as `edgeclaw_<arch>_linux_musl_<tag>.tar.gz` — the same program, just a different
+libc linked in. The two RISC-V targets are published **only** as musl static builds
+(`..._linux_musl_<tag>.tar.gz`); no glibc archive is produced for them.
 
 Use the archive for your platform and verify it against the release's
 `sha256sums.txt`. macOS Intel and Windows arm64 are not in the current release matrix.

@@ -186,6 +186,8 @@ def _musl_toolchain_impl(module_ctx):
     musl_toolchain_repo(name = "musl_toolchain_aarch64", arch = "aarch64")
     musl_toolchain_repo(name = "musl_toolchain_arm", arch = "arm")
     musl_toolchain_repo(name = "musl_toolchain_amd64", arch = "amd64")
+    musl_toolchain_repo(name = "musl_toolchain_riscv64", arch = "riscv64")
+    musl_toolchain_repo(name = "musl_toolchain_riscv32", arch = "riscv32")
 
 musl_toolchain = module_extension(
     implementation = _musl_toolchain_impl,

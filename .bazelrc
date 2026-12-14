@@ -217,6 +217,17 @@ build:musl_arm --extra_toolchains=@musl_toolchain_arm//:arm_linux_musl_toolchain
 build:musl_amd64 --platforms=//:amd64_linux_musl
 build:musl_amd64 --extra_toolchains=@musl_toolchain_amd64//:amd64_linux_musl_toolchain
 
+# RISC-V release targets. Unlike the glibc `riscv64` config below (an opt-in dev
+# cross build), these use the musl toolchains from musl-cross so both RV64 and
+# RV32 produce fully static release binaries on the same footing as the other
+# Linux targets. The toolchain is found under /opt or via
+# MUSL_CROSS_COMPILE_RISCV64/RISCV32; see release.yml for the pinned download.
+build:musl_riscv64 --platforms=//:riscv64_linux_musl
+build:musl_riscv64 --extra_toolchains=@musl_toolchain_riscv64//:riscv64_linux_musl_toolchain
+
+build:musl_riscv32 --platforms=//:riscv32_linux_musl
+build:musl_riscv32 --extra_toolchains=@musl_toolchain_riscv32//:riscv32_linux_musl_toolchain
+
 # ── riscv64: glibc cross build (not a release target) ──────────────────────────
 # `bazel build --config=riscv64 --compilation_mode=opt //src/tui:edgeclaw`
 # cross-compiles with riscv64-linux-gnu gcc. This config carries NO machine-specific

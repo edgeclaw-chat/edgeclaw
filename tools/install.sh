@@ -196,13 +196,21 @@ detect_target() {
         x86_64|amd64)           arch=amd64 ;;
         aarch64|arm64)          arch=aarch64 ;;
         armv7*|armv6*|armhf|arm) arch=arm ;;
+        # RISC-V releases are musl static builds; there is no glibc variant.
+        riscv64)                arch=riscv64 ;;
+        riscv32)                arch=riscv32 ;;
         *) die "unsupported CPU architecture: ${machine}" ;;
     esac
 
     case "$os" in
         Linux)
-            target="edgeclaw_${arch}_linux"
-            if [ "$PREFER_MUSL" = 1 ]; then
+            # RISC-V is published only as a musl static build; there is no glibc
+            # variant, so it always carries the _musl suffix even without --musl.
+            case "$arch" in
+                riscv*) target="edgeclaw_${arch}_linux_musl" ;;
+                *)      target="edgeclaw_${arch}_linux" ;;
+            esac
+            if [ "$PREFER_MUSL" = 1 ] && [ "$arch" != riscv64 ] && [ "$arch" != riscv32 ]; then
                 target="${target}_musl"
             fi
             ;;

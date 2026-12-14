@@ -149,6 +149,26 @@ platform(
     ],
 )
 
+# RISC-V release binaries, statically linked against musl for the same reason the
+# other *_linux_musl targets exist: no runtime library dependency on the target.
+platform(
+    name = "riscv64_linux_musl",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:riscv64",
+        ":libc_musl",
+    ],
+)
+
+platform(
+    name = "riscv32_linux_musl",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:riscv32",
+        ":libc_musl",
+    ],
+)
+
 platform(
     name = "aarch64_linux",
     constraint_values = [
@@ -287,10 +307,24 @@ config_setting(
     values = {"platforms": "//:amd64_linux_musl"},
 )
 
+config_setting(
+    name = "is_riscv64_linux_musl",
+    constraint_values = [],
+    values = {"platforms": "//:riscv64_linux_musl"},
+)
+
+config_setting(
+    name = "is_riscv32_linux_musl",
+    constraint_values = [],
+    values = {"platforms": "//:riscv32_linux_musl"},
+)
+
 FILE_NAME = select({
         ":is_aarch64_linux_musl": "edgeclaw_aarch64_linux_musl",
         ":is_arm_linux_musl": "edgeclaw_arm_linux_musl",
         ":is_amd64_linux_musl": "edgeclaw_amd64_linux_musl",
+        ":is_riscv64_linux_musl": "edgeclaw_riscv64_linux_musl",
+        ":is_riscv32_linux_musl": "edgeclaw_riscv32_linux_musl",
         ":is_arm_linux": "edgeclaw_arm_linux",
         ":is_aarch64_linux": "edgeclaw_aarch64_linux",
         ":is_riscv64_linux": "edgeclaw_riscv64_linux",
@@ -307,6 +341,8 @@ DAGENT_FILE_NAME = select({
         ":is_aarch64_linux_musl": "device_agent_aarch64_linux_musl",
         ":is_arm_linux_musl": "device_agent_arm_linux_musl",
         ":is_amd64_linux_musl": "device_agent_amd64_linux_musl",
+        ":is_riscv64_linux_musl": "device_agent_riscv64_linux_musl",
+        ":is_riscv32_linux_musl": "device_agent_riscv32_linux_musl",
         ":is_arm_linux": "device_agent_arm_linux",
         ":is_aarch64_linux": "device_agent_aarch64_linux",
         ":is_riscv64_linux": "device_agent_riscv64_linux",

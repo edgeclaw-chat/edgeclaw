@@ -143,6 +143,9 @@ expect_target edgeclaw_aarch64_linux     Linux           aarch64 "linux/aarch64 
 expect_target edgeclaw_arm_linux         Linux           armv7l  "linux/armv7 -> glibc build"
 expect_target edgeclaw_amd64_linux_musl  Linux           x86_64  "linux/amd64 + --musl" --musl
 expect_target edgeclaw_arm_linux_musl    Linux           armv7l  "linux/armv7 + --musl" --musl
+expect_target edgeclaw_riscv64_linux_musl Linux          riscv64 "linux/riscv64 -> musl static build"
+expect_target edgeclaw_riscv32_linux_musl Linux          riscv32 "linux/riscv32 -> musl static build"
+expect_target edgeclaw_riscv64_linux_musl Linux          riscv64 "linux/riscv64 + --musl (same target)" --musl
 expect_target edgeclaw_aarch64_macos     Darwin          arm64   "macos/arm64"
 expect_target edgeclaw_amd64_windows     MINGW64_NT-10.0 x86_64  "windows/amd64"
 
@@ -158,7 +161,7 @@ expect_fail() {
 
 expect_fail "macos/x86_64 (no build)"  Darwin x86_64
 expect_fail "macos + --musl"           Darwin arm64 --musl
-expect_fail "unsupported arch"         Linux  riscv64
+expect_fail "unsupported arch"         Linux  mips64
 expect_fail "unsupported OS"           FreeBSD x86_64
 
 # --------------------------------------------------------------- resolving which tag
