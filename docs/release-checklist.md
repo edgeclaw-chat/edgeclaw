@@ -31,8 +31,8 @@ the one to look at; the cancelled ones are not failures.
       (`Test`, `AddressSanitizer + UBSan`). `release` will not start until its `gate` job
       agrees that the tagged commit is on `master`, and until `build` succeeds.
 
-- [ ] The `dev → master` PR is green: the ten-platform `build` matrix, `test`, `asan`, the
-      licence check and the archive check.
+- [ ] The `dev → master` PR is green: the seven-target pr-check `build` matrix (including
+      both RISC-V musl targets), `test`, `asan`, the licence check and the archive check.
 - [ ] `bazel build //tests:all` passes. It is a separate check from `bazel test` because
       `manual`-tagged targets compile only under `build`; two of them once sat broken for
       months.
@@ -165,12 +165,13 @@ This is not just a label: GitHub's `releases/latest` resolves only to the newest
 `releases/latest/download/<name>` cannot work — not now, and not once a stable tag exists.
 That is why the README's quick start pins an explicit tag and builds the filename from it.
 
-- [ ] The `release` job ran and produced one archive per matrix entry — the five
-      `edgeclaw_*` targets (`amd64_linux`, `arm_linux`, `aarch64_linux`,
-      `aarch64_macos`, `amd64_windows`) and the three `*_linux_musl` variants — each
-      attached under exactly one name, `<target>_vX.Y.Z.tar.gz`. There is no version-less
-      alias any more; a second name per target means "Collect artifact" still carries the
-      line that was removed.
+- [ ] The `release` job ran and produced one archive per matrix entry — ten targets:
+      the five glibc/native `edgeclaw_*` targets (`amd64_linux`, `arm_linux`,
+      `aarch64_linux`, `aarch64_macos`, `amd64_windows`) and five `*_linux_musl`
+      variants (`aarch64`, `arm`, `amd64`, `riscv64`, `riscv32`) — each attached under
+      exactly one name, `<target>_vX.Y.Z.tar.gz`. There is no version-less alias any
+      more; a second name per target means "Collect artifact" still carries the line
+      that was removed.
 - [ ] Download one archive from the release page — not from `bazel-bin` — and confirm it
       starts and prints the version you tagged.
 - [ ] Release notes say what changed for a *user*; the checklist above is for you, not them.

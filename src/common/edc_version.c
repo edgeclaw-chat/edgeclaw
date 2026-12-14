@@ -52,6 +52,10 @@ const char *edc_platform(void)
     return "linux/aarch64";
 #elif defined(__arm__)
     return "linux/arm";
+#elif defined(__riscv) && __riscv_xlen == 64
+    return "linux/riscv64";
+#elif defined(__riscv) && __riscv_xlen == 32
+    return "linux/riscv32";
 #elif defined(__x86_64__)
     return "linux/amd64";
 #else

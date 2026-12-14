@@ -44,6 +44,12 @@ const char *edc_update_target(void)
     return "edgeclaw_aarch64_linux";
 #elif defined(__arm__)
     return "edgeclaw_arm_linux";
+#elif defined(__riscv) && __riscv_xlen == 64
+    /* RISC-V releases are statically linked against musl, matching the other
+     * cross-compiled Linux targets; no glibc archive is published for these CPUs. */
+    return "edgeclaw_riscv64_linux_musl";
+#elif defined(__riscv) && __riscv_xlen == 32
+    return "edgeclaw_riscv32_linux_musl";
 #else
     return "edgeclaw_amd64_linux";
 #endif

@@ -74,6 +74,22 @@ _MUSL_ARCHES = {
         "cpu": "x86_64",
         "cpu_constraint": "@platforms//cpu:x86_64",
     },
+    "riscv64": {
+        # musl-cross publishes these as GitHub release assets (see release.yml), which is
+        # the only source a runner can reach; musl.cc is not routable from Actions.
+        # The GNU-style triple is canonical; the `unknown`-spelled one is the asset name
+        # and is tried as an alternate for locally unpacked copies under /opt.
+        "triple": "riscv64-linux-musl",
+        "alt_triples": ["riscv64-unknown-linux-musl"],
+        "cpu": "riscv64",
+        "cpu_constraint": "@platforms//cpu:riscv64",
+    },
+    "riscv32": {
+        "triple": "riscv32-linux-musl",
+        "alt_triples": ["riscv32-unknown-linux-musl"],
+        "cpu": "riscv32",
+        "cpu_constraint": "@platforms//cpu:riscv32",
+    },
 }
 
 # tool_path() entries the config emits, and therefore the tools that must exist.
@@ -498,5 +514,7 @@ musl_toolchain_repo = repository_rule(
         "MUSL_CROSS_COMPILE_AARCH64",
         "MUSL_CROSS_COMPILE_ARM",
         "MUSL_CROSS_COMPILE_AMD64",
+        "MUSL_CROSS_COMPILE_RISCV64",
+        "MUSL_CROSS_COMPILE_RISCV32",
     ],
 )

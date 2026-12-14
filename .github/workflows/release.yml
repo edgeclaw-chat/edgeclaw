@@ -6,7 +6,7 @@ on:
       - 'v*'
 
 # Triggers on the tag only. A push to `master` used to run this file too, which built the
-# eight-target matrix and then re-ran `bazel test //tests:all` -- the same suite tests.yml
+# ten-target matrix and then re-ran `bazel test //tests:all` -- the same suite tests.yml
 # runs, with a different disk-cache prefix so the two shared nothing -- for a commit that had
 # already passed PR Check before it was merged. Master's correctness is established before
 # the merge, not by running the suite a third time after it.
@@ -103,6 +103,29 @@ jobs:
             musl_host_triple: x86_64-unknown-linux-musl
             musl_sha256: faeaf3c7c377cb4351490988d9a1c8fed7d403a5b8066e5103af5d4dd96450fe
             bazel_flags: --config=musl_amd64
+            bazel_target: //src/tui:edgeclaw
+            package_target: //:edgeclaw
+            binary_target: //src/tui:edgeclaw
+          # RISC-V: both xlen variants are built from musl-cross toolchains, same
+          # pinned-download flow as the other musl targets above. Checksums are of
+          # the 20261001 release assets; bump with MUSL_CROSS_TAG if upstream rebuilds.
+          - target: edgeclaw_riscv64_linux_musl
+            runner: ubuntu-latest
+            musl_arch: riscv64
+            musl_triple: riscv64-linux-musl
+            musl_host_triple: riscv64-unknown-linux-musl
+            musl_sha256: 054acc4b5baa886363ce5acaa6a015fd90d2f715b2e4324813fd4d49d717362f
+            bazel_flags: --config=musl_riscv64
+            bazel_target: //src/tui:edgeclaw
+            package_target: //:edgeclaw
+            binary_target: //src/tui:edgeclaw
+          - target: edgeclaw_riscv32_linux_musl
+            runner: ubuntu-latest
+            musl_arch: riscv32
+            musl_triple: riscv32-linux-musl
+            musl_host_triple: riscv32-unknown-linux-musl
+            musl_sha256: 0a3af6ddcab9b5c72c73b9c355c318553966513bd5e19e1388b182b24bcb6afe
+            bazel_flags: --config=musl_riscv32
             bazel_target: //src/tui:edgeclaw
             package_target: //:edgeclaw
             binary_target: //src/tui:edgeclaw

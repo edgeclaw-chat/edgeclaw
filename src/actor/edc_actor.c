@@ -11,7 +11,12 @@ static __inline uint64_t edc_atomic_inc_u64(volatile uint64_t *p)
     return (uint64_t)_InterlockedIncrement64((volatile __int64 *)p);
 }
 #else
-#define edc_atomic_inc_u64(p) __sync_add_and_fetch((p), 1)
+/* __atomic_* is the modern GCC builtin. On 32-bit targets (RV32) a 64-bit
+ * operation cannot be a single instruction and is lowered to a libatomic call
+ * (__atomic_add_fetch_8); the legacy __sync_add_and_fetch lowers instead to
+ * __sync_add_and_fetch_8, which libatomic does not export. src/tui/BUILD links
+ * -latomic for the RV32 target to supply the __atomic_* helper. */
+#define edc_atomic_inc_u64(p) __atomic_add_fetch((p), 1, __ATOMIC_SEQ_CST)
 #endif
 
 static void *generate_request_id(void)
