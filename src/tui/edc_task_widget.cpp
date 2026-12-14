@@ -312,50 +312,52 @@ int TaskWidget::RowWidth() const
             const auto &g = tree_->groups()[i];
             const bool expanded = tree_->group_expanded(g.group_id);
 
-            // A user group shows its LLM-generated short title (falling back to
-            // "Group <id>" until one lands); a system group shows "System". The
-            // numeric id stays as a dim suffix so `/group <id>` remains discoverable.
-            // "~" marks an orphaned group. Cost is shown only in the footer, never
-            // on a folded group's header.
+            // Every user group takes ONE shape: "[id] title". The id is a command handle
+            // (/group <id>), the title is the LLM name once it lands, and until then a short
+            // name derived from the leader's first user input. A system group shows "System".
+            // "~" marks an orphaned group. Cost is shown only in the footer, never here.
             std::string core;
-            std::string id_suffix;
+            std::string id_prefix;
             if (g.kind == GroupKind::System)
             {
                 core = "System";
             }
             else
             {
-                core = !g.title.empty() ? g.title : (g.group_id.empty() ? "(group)" : "Group " + g.group_id);
-                // Only show the id when a real title is present (otherwise it is
-                // already the whole label). Reserve room for it before truncating
-                // the title so the two never collide.
-                if (!g.title.empty() && !g.group_id.empty())
-                    id_suffix = " [" + g.group_id + "]";
+                core = !g.display_title.empty() ? g.display_title
+                                                : (g.group_id.empty() ? "(group)" : "Group " + g.group_id);
+                // Always lead with the id, one-cell gap to the title.
+                if (!g.group_id.empty())
+                    id_prefix = "[" + g.group_id + "] ";
                 if (g.orphaned)
-                    id_suffix += " ~";
+                    id_prefix += "~ ";
             }
             if (g.kind == GroupKind::System && g.orphaned)
                 core += " ~";
 
             const std::string arrow = expanded ? "▾ " : "▸ ";
             const int core_budget = row_width - kRightPad - StringWidth(arrow) - 1;
-            // Fit title and id suffix together; drop the suffix first if tight.
-            const int suffix_cells = StringWidth(id_suffix);
+            // Fit id prefix and title together; drop the prefix first if tight so the title
+            // keeps its room.
+            const int prefix_cells = StringWidth(id_prefix);
             std::string visible_core = core_budget > 0 ? TruncateToWidth(core, core_budget) : "";
-            std::string visible_suffix;
-            if (!id_suffix.empty() && core_budget > suffix_cells + 1)
+            std::string visible_prefix;
+            if (!id_prefix.empty() && core_budget > prefix_cells + 1)
             {
-                visible_suffix = id_suffix;
-                visible_core = TruncateToWidth(core, core_budget - suffix_cells);
+                visible_prefix = id_prefix;
+                visible_core = TruncateToWidth(core, core_budget - prefix_cells);
             }
 
-            // Two weights only: the foreground group is yellow, everything else is dim. A
-            // system/fold group (the agent's own housekeeping) was tried with a hue of its own
-            // and it sat in the tree like a foreign object -- the word "System", its place at
-            // the top and its folded-by-default state already say it.
+            // The title carries the row's weight (foreground group yellow, others dim); a
+            // system/fold group was tried with its own hue and sat in the tree like a foreign
+            // object -- "System" and its folded-by-default state already say it. The id is a
+            // command handle but is NOT singled out: arrow, id and title share one colour AND
+            // one (bold) weight, so the row reads as a single line, not an id plus a label.
+            const ::ftxui::Color title_color = g.fg ? pal.warn : pal.text_dim;
             lines.push_back(hbox({
-                                text(arrow + visible_core) | flex | bold | color(g.fg ? pal.warn : pal.text_dim),
-                                text(visible_suffix) | dim | color(pal.text_dim),
+                                text(arrow) | bold | color(title_color),
+                                text(visible_prefix) | bold | color(title_color),
+                                text(visible_core) | flex | bold | color(title_color),
                                 text(std::string(kRightPad, ' ')),
                             }) |
                             reflect(group_header_boxes_[i]));

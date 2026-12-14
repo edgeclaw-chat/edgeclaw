@@ -1,6 +1,7 @@
 #include "edc_task_tree_model.hpp"
 #include "edc_style.hpp"
 #include "edc_text_util.hpp"
+#include "edc_token_style.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -15,6 +16,49 @@ namespace
 // per-row fit is decided at render time by TruncateToWidth(); this cap only stops a
 // pathological description from being copied/stored in full.
 constexpr size_t kMaxDescCodepoints = 200;
+
+/* Provisional header title from the leader's first input, used ONLY until the LLM title lands.
+ * Take the first non-empty line, strip leading whitespace and shell-like sigils (`+ ! > @`),
+ * and cap it to the same length as an LLM title. It is display-only: the group's |title| stays
+ * empty so the scheduler still generates (and later replaces it with) a real title. */
+constexpr size_t kMaxFallbackTitleCodepoints = 48;
+
+std::string DeriveTitleFromInput(const std::string &input, const std::string &payload)
+{
+    std::string text = edc::FoldPastedText(input, payload);
+    // First non-empty line only: a multi-line paste must not spill across the tree row.
+    size_t begin = std::string::npos;
+    size_t i = 0;
+    while (i < text.size())
+    {
+        const size_t end = text.find('\n', i);
+        const std::string line = text.substr(i, end == std::string::npos ? std::string::npos : end - i);
+        size_t a = 0;
+        while (a < line.size() && (line[a] == ' ' || line[a] == '\t' || line[a] == '\r'))
+            a++;
+        if (a < line.size())
+        {
+            begin = i + a;
+            break;
+        }
+        if (end == std::string::npos)
+            break;
+        i = end + 1;
+    }
+    if (begin == std::string::npos)
+        return "";
+    size_t stop = text.find('\n', begin);
+    if (stop == std::string::npos)
+        stop = text.size();
+    while (begin < stop && (text[begin] == '+' || text[begin] == '!' || text[begin] == '>' ||
+                            text[begin] == '@'))
+    {
+        begin++;
+        while (begin < stop && (text[begin] == ' ' || text[begin] == '\t'))
+            begin++;
+    }
+    return edc::TruncateUtf8(text.substr(begin, stop - begin), kMaxFallbackTitleCodepoints);
+}
 
 bool StateIsProcessing(const std::string &state)
 {
@@ -85,6 +129,7 @@ void TaskTreeModel::Apply(const TaskSnapshot *snap)
         group.tokens_cached = g.tokens_cached;
         group.ctx_tokens = g.ctx_tokens;
         group.ctx_estimated = g.ctx_estimated;
+        group.display_title = group.title; /* LLM title wins when present */
 
         for (const edc::TaskInfo &t : g.tasks)
         {
@@ -116,6 +161,11 @@ void TaskTreeModel::Apply(const TaskSnapshot *snap)
             }
             if (task.is_active)
                 task.unread = false; /* the chat pane is showing it right now: read */
+            /* A provisional header title comes from the leader's first input, but ONLY while
+             * no LLM title has landed -- |title| stays empty so the scheduler still generates. */
+            if (group.display_title.empty() && t.is_leader && !t.input.empty())
+                group.display_title = DeriveTitleFromInput(t.input, t.payload);
+
             if (task.is_active)
                 active_group_id = group.group_id;
             group.tasks.push_back(std::move(task));

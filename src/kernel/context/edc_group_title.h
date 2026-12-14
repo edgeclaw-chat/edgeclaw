@@ -21,8 +21,22 @@ struct edc_task_group;
 /* Consecutive failed auto-title rounds after which this group stops being retried. */
 #define EDC_GROUP_TITLE_MAX_FAILURES 3
 
+/* Output budget for the title request. Reasoning models spend part of max_tokens on hidden
+ * thinking before emitting the answer; 64 (the original value) was swallowed whole by the
+ * reasoning trace, so finish_reason=length arrived with an empty answer and every title failed.
+ * A title is a handful of tokens; 1024 leaves ample room for thinking without the cost of a
+ * fold-summary budget. */
+#define EDC_GROUP_TITLE_MAX_TOKENS 1024
+
 /* The system prompt given to the title task: one line, plain text, no tools. */
 extern const char *edc_group_title_system_prompt(void);
+
+/* Build the one-shot user message for a title task from the leader's raw first input. The raw
+ * input is a command fragment (it may start with the `+` new-group sigil and reads like an order),
+ * so wrap it as quoted data under an explicit "name this request" instruction: sending it verbatim
+ * as the user turn made weak instruction-followers try to CARRY OUT the request (tool calls) rather
+ * than name it. Returns an sds the caller owns. */
+extern sds edc_group_title_build_prompt(const char *raw_input);
 
 /* Sanitize a raw model answer into a display title. Trims whitespace and control characters,
  * flattens newlines to spaces, strips surrounding quotes and a leading markdown heading marker,
