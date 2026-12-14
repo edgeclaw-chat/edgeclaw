@@ -525,6 +525,69 @@
 #define SYS_mq_getsetattr 0
 #endif
 
+/* Syscalls glibc names but 32-bit musl omits from bits/syscall.h. On RV32 musl
+ * the kernel still has these numbers, but the libc header exposes only the
+ * ILP32/time64 spellings (e.g. __NR_fcntl64, __NR_utimensat_time64) and emits
+ * no SYS_xxx alias for the plain name. Follow the same "absent => 0 => skipped"
+ * convention as the fallbacks above: the filter construction drops 0 entries,
+ * and the kernel rejects bad seccomp numbers, so a wrong nonzero guess here
+ * would be worse than leaving the syscall to the filter's default-allow path.
+ * The #ifndef makes this a no-op on every arch where the alias does exist. */
+#ifndef SYS_lseek
+#define SYS_lseek 0
+#endif
+#ifndef SYS_sendfile
+#define SYS_sendfile 0
+#endif
+#ifndef SYS_statfs
+#define SYS_statfs 0
+#endif
+#ifndef SYS_fstatfs
+#define SYS_fstatfs 0
+#endif
+#ifndef SYS_utimensat
+#define SYS_utimensat 0
+#endif
+#ifndef SYS_truncate
+#define SYS_truncate 0
+#endif
+#ifndef SYS_ftruncate
+#define SYS_ftruncate 0
+#endif
+#ifndef SYS_wait4
+#define SYS_wait4 0
+#endif
+#ifndef SYS_rt_sigtimedwait
+#define SYS_rt_sigtimedwait 0
+#endif
+#ifndef SYS_sched_rr_get_interval
+#define SYS_sched_rr_get_interval 0
+#endif
+#ifndef SYS_clock_adjtime
+#define SYS_clock_adjtime 0
+#endif
+#ifndef SYS_fcntl
+#define SYS_fcntl 0
+#endif
+#ifndef SYS_ppoll
+#define SYS_ppoll 0
+#endif
+#ifndef SYS_pselect6
+#define SYS_pselect6 0
+#endif
+#ifndef SYS_io_getevents
+#define SYS_io_getevents 0
+#endif
+#ifndef SYS_recvmmsg
+#define SYS_recvmmsg 0
+#endif
+#ifndef SYS_adjtimex
+#define SYS_adjtimex 0
+#endif
+#ifndef SYS_setrlimit
+#define SYS_setrlimit 0
+#endif
+
 /* ---- NR_xxx definitions (arch-correct, from <sys/syscall.h>) ---- */
 /*
  * All syscall numbers are derived from the system header.

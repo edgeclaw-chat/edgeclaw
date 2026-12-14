@@ -26,11 +26,13 @@ jobs:
           - target: edgeclaw_amd64_linux
             runner: ubuntu-latest
             platform: //:amd64_linux
+            platform_flags: --platforms=//:amd64_linux
             bazel_target: //src/tui:edgeclaw
             package_target: //:edgeclaw
           - target: edgeclaw_arm_linux
             runner: ubuntu-latest
             platform: //:arm_linux
+            platform_flags: --platforms=//:arm_linux
             cross_compile: arm-linux-gnueabi
             apt_package: gcc-arm-linux-gnueabi g++-arm-linux-gnueabi
             bazel_target: //src/tui:edgeclaw
@@ -38,6 +40,7 @@ jobs:
           - target: edgeclaw_aarch64_linux
             runner: ubuntu-latest
             platform: //:aarch64_linux
+            platform_flags: --platforms=//:aarch64_linux
             cross_compile: aarch64-linux-gnu
             apt_package: gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
             bazel_target: //src/tui:edgeclaw
@@ -45,18 +48,22 @@ jobs:
           - target: edgeclaw_aarch64_macos
             runner: macos-15
             platform: //:aarch64_macos
+            platform_flags: --platforms=//:aarch64_macos
             bazel_target: //src/tui:edgeclaw
             package_target: //:edgeclaw
           - target: edgeclaw_amd64_windows
             runner: windows-latest
             platform: //:amd64_windows
+            platform_flags: --platforms=//:amd64_windows
             bazel_target: //src/tui:edgeclaw
             package_target: //:edgeclaw
           # RISC-V release targets: compiled here on PRs so a break is caught before
           # it reaches a tag. Same pinned toolchains and flags as release.yml.
           - target: edgeclaw_riscv64_linux_musl
             runner: ubuntu-latest
-            bazel_flags: --config=musl_riscv64
+            # --config sets --platforms AND --extra_toolchains; a bare --platforms
+            # here would override the config and silently build glibc instead.
+            platform_flags: --config=musl_riscv64
             musl_arch: riscv64
             musl_triple: riscv64-linux-musl
             musl_host_triple: riscv64-unknown-linux-musl
@@ -65,7 +72,7 @@ jobs:
             package_target: //:edgeclaw
           - target: edgeclaw_riscv32_linux_musl
             runner: ubuntu-latest
-            bazel_flags: --config=musl_riscv32
+            platform_flags: --config=musl_riscv32
             musl_arch: riscv32
             musl_triple: riscv32-linux-musl
             musl_host_triple: riscv32-unknown-linux-musl
@@ -138,16 +145,10 @@ jobs:
       - name: Build
         env:
           CROSS_COMPILE: ${{ matrix.cross_compile && format('/usr/bin/{0}-', matrix.cross_compile) || '' }}
-        run: |
-          # musl legs use --config=musl_<arch> (which sets --platforms and
-          # --extra_toolchains); passing an extra --platforms would override it and
-          # silently build glibc. Plain legs use their explicit --platforms.
-          if [ -n '${{ matrix.bazel_flags }}' ]; then
-            PLATFORM_FLAGS='${{ matrix.bazel_flags }}'
-          else
-            PLATFORM_FLAGS='--platforms=${{ matrix.platform }}'
-          fi
-          bazel build --compilation_mode=opt --verbose_failures $PLATFORM_FLAGS ${{ matrix.bazel_target }} ${{ matrix.package_target }}
+        # One plain command, no shell `if`: the default shell here is pwsh on the
+        # Windows leg. Each matrix entry carries its own platform flags -- a bare
+        # `--platforms` would override --config=musl_<arch> and build glibc.
+        run: bazel build --compilation_mode=opt --verbose_failures ${{ matrix.platform_flags }} ${{ matrix.bazel_target }} ${{ matrix.package_target }}
 
       # The archive is built with -static and this asserts that the artifact users download
       # actually needs nothing at run time -- the Windows leg checks its import table, and
