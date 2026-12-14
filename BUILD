@@ -9,6 +9,19 @@ exports_files(
     visibility = ["//visibility:public"],
 )
 
+# Inputs for //tests:test_riscv_portability, which lints these files for hardcoded
+# machine-specific toolchain paths. Keep this list in sync with the FILES list in
+# tools/check_riscv_portability.py. Both labels are in this package (".bazelrc") and
+# the toolchain subpackage (which exports its bzl files).
+filegroup(
+    name = "riscv_portability_inputs",
+    srcs = [
+        ".bazelrc",
+        "//toolchain:riscv64_toolchain_repo.bzl",
+    ],
+    visibility = ["//visibility:public"],
+)
+
 config_setting(
     name = "debug",
     values = {"compilation_mode": "dbg"},
@@ -144,6 +157,17 @@ platform(
     ],
 )
 
+# riscv64 cross build. @platforms//cpu:riscv64 exists in the platforms module,
+# so no custom constraint is needed. The toolchain is selected by the matching
+# cc_toolchain registered from @riscv64_toolchain.
+platform(
+    name = "riscv64_linux",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:riscv64",
+    ],
+)
+
 platform(
     name = "aarch64_android",
     constraint_values = [
@@ -194,6 +218,12 @@ config_setting(
     name = "is_aarch64_linux",
     constraint_values = [],
     values = {"platforms": "//:aarch64_linux"},
+)
+
+config_setting(
+    name = "is_riscv64_linux",
+    constraint_values = [],
+    values = {"platforms": "//:riscv64_linux"},
 )
 
 # The musl platforms need their own entries in FILE_NAME / DAGENT_FILE_NAME below.
@@ -263,6 +293,7 @@ FILE_NAME = select({
         ":is_amd64_linux_musl": "edgeclaw_amd64_linux_musl",
         ":is_arm_linux": "edgeclaw_arm_linux",
         ":is_aarch64_linux": "edgeclaw_aarch64_linux",
+        ":is_riscv64_linux": "edgeclaw_riscv64_linux",
         ":is_amd64_linux": "edgeclaw_amd64_linux",
         ":is_aarch64_macos": "edgeclaw_aarch64_macos",
         ":is_amd64_windows": "edgeclaw_amd64_windows",
@@ -278,6 +309,7 @@ DAGENT_FILE_NAME = select({
         ":is_amd64_linux_musl": "device_agent_amd64_linux_musl",
         ":is_arm_linux": "device_agent_arm_linux",
         ":is_aarch64_linux": "device_agent_aarch64_linux",
+        ":is_riscv64_linux": "device_agent_riscv64_linux",
         ":is_amd64_linux": "device_agent_amd64_linux",
         ":is_aarch64_macos": "device_agent_aarch64_macos",
         ":is_aarch64_android": "device_agent_aarch64_android",

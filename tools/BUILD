@@ -87,6 +87,16 @@ py_binary(
     visibility = ["//visibility:public"],
 )
 
+# Static portability lint for the riscv64 cross-build config: rejects a machine-specific
+# absolute path (e.g. /home/<user>/...) in .bazelrc / the toolchain repo rule. The config
+# must take toolchain paths from the environment so it works on any host. See
+# //tests:test_riscv_portability.
+py_binary(
+    name = "check_riscv_portability",
+    srcs = ["check_riscv_portability.py"],
+    visibility = ["//visibility:public"],
+)
+
 # Developer-only frame-timing kit (tools/perf/). Kept out of the default build on
 # purpose: ftxui-frame-probe.patch edits third-party code, and tools/perf/probe.sh
 # is what puts it in and takes it back out. See tools/perf/README.md.

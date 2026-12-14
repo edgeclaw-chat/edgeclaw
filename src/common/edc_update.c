@@ -44,6 +44,13 @@ const char *edc_update_target(void)
     return "edgeclaw_aarch64_linux";
 #elif defined(__arm__)
     return "edgeclaw_arm_linux";
+#elif defined(__riscv) && __riscv_xlen == 64
+    /* No riscv64 release archive is published. Return the (nonexistent) target name
+     * so the HEAD probe 404s and the updater reports "up to date" instead of
+     * downloading an amd64 binary that cannot execute here. */
+    return "edgeclaw_riscv64_linux";
+#elif defined(__riscv) && __riscv_xlen == 32
+    return "edgeclaw_riscv32_linux";
 #else
     return "edgeclaw_amd64_linux";
 #endif

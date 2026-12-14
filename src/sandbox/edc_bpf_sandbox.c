@@ -24,6 +24,10 @@
 #define ARCH_NR AUDIT_ARCH_AARCH64
 #elif defined(__arm__)
 #define ARCH_NR AUDIT_ARCH_ARM
+#elif defined(__riscv) && __riscv_xlen == 64
+#define ARCH_NR AUDIT_ARCH_RISCV64
+#elif defined(__riscv) && __riscv_xlen == 32
+#define ARCH_NR AUDIT_ARCH_RISCV32
 #else
 #warning "edc_bpf_sandbox: unsupported architecture, BPF sandbox disabled"
 #endif
@@ -89,6 +93,12 @@
 #endif
 #ifndef SYS_fork
 #define SYS_fork 0
+#endif
+/* RISC-V has no separate renameat syscall: glibc implements rename/renameat via
+ * renameat2(flags=0), which is filtered separately below. Treat plain renameat
+ * as absent here so the filter skips it rather than failing to compile. */
+#ifndef SYS_renameat
+#define SYS_renameat 0
 #endif
 #ifndef SYS_vfork
 #define SYS_vfork 0

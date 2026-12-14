@@ -295,6 +295,19 @@ sh_test(
     data = ["//tools:check_portability"],
     target_compatible_with = POSIX_ONLY,
 )
+
+# The riscv64 cross-build config must not hardcode one machine's toolchain paths.
+# The checker reads .bazelrc, the toolchain bzl and the arch-specific source files,
+# so it needs the repo tree (minus VCS/build outputs) as data.
+sh_test(
+    name = "test_riscv_portability",
+    srcs = ["test_riscv_portability.sh"],
+    data = [
+        "//:riscv_portability_inputs",
+        "//tools:check_riscv_portability",
+    ],
+    target_compatible_with = POSIX_ONLY,
+)
 cc_test(
     name = "test_semver",
     srcs = ["test_semver.c"],

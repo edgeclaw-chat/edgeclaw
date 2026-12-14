@@ -216,3 +216,26 @@ build:musl_arm --extra_toolchains=@musl_toolchain_arm//:arm_linux_musl_toolchain
 
 build:musl_amd64 --platforms=//:amd64_linux_musl
 build:musl_amd64 --extra_toolchains=@musl_toolchain_amd64//:amd64_linux_musl_toolchain
+
+# ── riscv64: glibc cross build (not a release target) ──────────────────────────
+# `bazel build --config=riscv64 --compilation_mode=opt //src/tui:edgeclaw`
+# cross-compiles with riscv64-linux-gnu gcc. This config carries NO machine-specific
+# paths: everything toolchain-related comes from the invoking environment, so it
+# works unchanged on a system where the cross compiler lives elsewhere. Before the
+# build, set in the environment:
+#
+#   RISCV64_CROSS_COMPILE  prefix ending in 'riscv64-linux-gnu-' (the repo rule
+#                          falls back to riscv64-linux-gnu-gcc on PATH if unset)
+#   LD_LIBRARY_PATH        directory holding Debian's private cross-binutils
+#                          libraries (libopcodes/libbfd), which the assembler and
+#                          linker need at action time. Not needed when the cross
+#                          binutils are in the normal loader path.
+#
+# The --*_env flags below pass those variables through from the client environment
+# (no '=value', so nothing is hardcoded here); --repo_env feeds the repo rule that
+# discovers the compiler, --action_env/--host_action_env reach the compile actions.
+build:riscv64 --platforms=//:riscv64_linux
+build:riscv64 --extra_toolchains=@riscv64_toolchain//:riscv64_linux_toolchain
+build:riscv64 --repo_env=RISCV64_CROSS_COMPILE
+build:riscv64 --action_env=LD_LIBRARY_PATH
+build:riscv64 --host_action_env=LD_LIBRARY_PATH
