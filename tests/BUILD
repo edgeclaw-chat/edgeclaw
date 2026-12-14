@@ -2444,6 +2444,23 @@ cc_test(
 )
 
 cc_test(
+    name = "test_diff_full_repaint",
+    srcs = ["test_diff_full_repaint.cpp"],
+    deps = [
+        "@ftxui//:component",
+        "@ftxui//:dom",
+        "@ftxui//:screen",
+    ],
+    linkstatic = True,
+    # Drives a real App::Draw through the 5s safety tick; needs the full sleep.
+    timeout = "moderate",
+    linkopts = TUI_TEST_LINK_OPTS + select({
+        "//:windows": [],
+        "//conditions:default": ["-lm"],
+    }),
+)
+
+cc_test(
     name = "test_llm_error_kind",
     srcs = ["test_llm_error_kind.c"],
     deps = [

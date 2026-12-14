@@ -97,20 +97,20 @@ diff --git a/src/ftxui/component/app.cpp b/src/ftxui/component/app.cpp
                           selection_data_.start_x, selection_data_.start_y,  //
                           selection_data_.end_x, selection_data_.end_y);
 +
-+  if (incremental) {
-+    // Widgets do not necessarily paint every cell of their box: the input box,
-+    // for one, leaves the tail of its placeholder untouched once text is typed.
-+    // The classic path erases the screen after each frame, which hides that.
-+    // Clearing here instead keeps the two paths identical -- every cell the tree
-+    // does not paint is blank, so the diff sends a space over whatever the
-+    // terminal still shows there.
-+    public_->Clear();
-+  }
++  // Clear before EVERY render, not only incremental ones. The terminal shows
++  // the cells left by the previous frame, and widgets do not always paint every
++  // cell of their box (the input box leaves its placeholder's tail untouched).
++  // A full repaint landing on the previous incremental frame's stale cells --
++  // the 5s safety tick arriving as a dialog closes or the log scrolls -- would
++  // keep those old glyphs and ToString() would re-emit them as an afterimage.
++  // Clearing here gives both paths the same blank grid, like the classic path's
++  // end-of-frame Clear did.
++  public_->Clear();
 +
    Render(*public_, document.get(), *selection_);
  
    // Set cursor position for user using tools to insert CJK characters.
-@@ -1101,11 +1165,27 @@
+@@ -1101,11 +1165,24 @@
      }
    }
  
@@ -134,9 +134,6 @@ diff --git a/src/ftxui/component/app.cpp b/src/ftxui/component/app.cpp
    TerminalFlush();
  
 -  public_->Clear();
-+  if (!incremental) {
-+    public_->Clear();
-+  }
    frame_valid_ = true;
    frame_count_++;
  }
