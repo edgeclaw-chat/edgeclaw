@@ -21,12 +21,16 @@
 #include <cstdio>
 #include <string>
 #include <thread>
-#include <unistd.h>
+
+#if !defined(_WIN32)
+#include <unistd.h> // pipe/dup2/read -- POSIX only; Windows skips this capture test
+#endif
 
 using namespace ftxui;
 
 namespace {
 
+#if !defined(_WIN32)
 // Redirect fd 1 (where ftxui writes frames) to a pipe for the whole test, so
 // we can inspect the exact bytes Draw emitted.
 class CaptureStdout {
@@ -77,6 +81,7 @@ class CaptureStdout {
     bool m_ok = true;
     bool m_restored = false;
 };
+#endif // !_WIN32
 
 std::string Repeat(char c, int n) {
     return std::string(static_cast<size_t>(n), c);
@@ -92,6 +97,13 @@ int CountByte(const std::string& s, unsigned char b) {
 } // namespace
 
 int main() {
+#if defined(_WIN32)
+    // Capturing ftxui's stdout frames needs pipe()/dup2(), which MSVC lacks.
+    // The Linux Test/ASan/Coverage jobs run the real assertion; here we only
+    // need this target to compile and link on Windows.
+    std::printf("skip: stdout-capture regression test is POSIX-only\n");
+    return 0;
+#else
     Terminal::SetColorSupport(Terminal::TrueColor);
     Terminal::SetFallbackSize({12, 3});
 
@@ -151,4 +163,5 @@ int main() {
     }
     std::printf("ok: full repaint emitted no stale glyphs\n");
     return 0;
+#endif // !_WIN32
 }
