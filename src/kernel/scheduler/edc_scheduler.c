@@ -168,6 +168,150 @@ bool edc_scheduler_open(struct edc_scheduler *sched)
 
 #define EDC_MEMO_EXTRACT_SCAN_MS (60 * 1000)
 #define EDC_GROUP_TITLE_SCAN_MS (15 * 1000)
+#define EDC_TASK_REAP_SCAN_MS (60 * 1000)
+
+/* ── Terminal system-task reaper ──────────────────────────────────────────────
+ *
+ * System tasks are PERSISTENT (they must survive a restart), so they stay in the system
+ * group's member list forever. Every flush marks them seen, which means delete_stale can
+ * never collect them: without a reaper the group grows without bound (one row per fold /
+ * extract / curate / title round, plus its turns and messages).
+ *
+ * The reaper keeps a bounded sample for troubleshooting and drops the rest. Two buckets so a
+ * burst of routine completions cannot squeeze out the (more useful) error samples:
+ *   - normal terminal: COMPLETED / CANCELLED
+ *   - sticky terminal:  ERROR / INTERRUPTED  (kept just as long, in their own right)
+ * Each bucket keeps its newest EDC_TASK_REAP_KEEP by task_id (AUTOINCREMENT = age order).
+ *
+ * A finished task is only eligible when ALL of its dependents are finished too. Cutting a
+ * JOIN source out from under a live curate, or a FOLD_HOLD source out from under a waiting
+ * task, would either orphan the consumer or silently release a barrier -- so those stay put
+ * until their consumers settle. The consumer will be reaped on a later pass once it is also
+ * terminal, and then the source becomes eligible.
+ */
+
+/* A task is "normal" terminal if it ended without an error signal, "sticky" otherwise. */
+static bool task_reap_is_sticky(const struct edc_task *t)
+{
+    return edc_task_has_failed(t) || edc_task_is_interrupted(t);
+}
+
+static bool task_reap_dependents_settled(const struct edc_task *t)
+{
+    struct edc_task_dep *d;
+    LL_FOREACH(t->dependents, d)
+    {
+        if (d->source == t && d->target && !edc_task_is_finished(d->target))
+            return false;
+    }
+    return true;
+}
+
+static int cmp_task_by_id(const void *a, const void *b)
+{
+    const struct edc_task *ta = *(const struct edc_task *const *)a;
+    const struct edc_task *tb = *(const struct edc_task *const *)b;
+    if (ta->task_id < tb->task_id)
+        return -1;
+    if (ta->task_id > tb->task_id)
+        return 1;
+    return 0;
+}
+
+/* Reap one system group: collect eligible terminal tasks per bucket, keep the newest K of
+ * each, remove + free the rest. Returns how many were reaped. */
+static int reap_system_group(struct edc_task_group *group)
+{
+    if (!group || !edc_task_group_is_system(group))
+        return 0;
+
+    struct edc_task **normal = NULL, **sticky = NULL;
+    size_t n_normal = 0, c_normal = 0, n_sticky = 0, c_sticky = 0;
+    struct edc_task *t;
+
+    LL_FOREACH2(group->members, t, group_next)
+    {
+        if (!edc_task_is_finished(t) || t == group->leader || !task_reap_dependents_settled(t))
+            continue;
+        struct edc_task ***arr = task_reap_is_sticky(t) ? &sticky : &normal;
+        size_t *n = task_reap_is_sticky(t) ? &n_sticky : &n_normal;
+        size_t *cap = task_reap_is_sticky(t) ? &c_sticky : &c_normal;
+        if (*n == *cap)
+        {
+            size_t next = *cap ? *cap * 2 : 16;
+            struct edc_task **grown = realloc(*arr, next * sizeof(**arr));
+            if (!grown)
+                continue; /* OOM: skip this candidate, keep the data intact */
+            *arr = grown;
+            *cap = next;
+        }
+        (*arr)[(*n)++] = t;
+    }
+
+    int reaped = 0;
+    struct edc_task **buckets[2] = {normal, sticky};
+    size_t counts[2] = {n_normal, n_sticky};
+    for (int b = 0; b < 2; b++)
+    {
+        struct edc_task **arr = buckets[b];
+        size_t n = counts[b];
+        if (!arr || n <= (size_t)EDC_TASK_REAP_KEEP)
+        {
+            free(arr);
+            continue;
+        }
+        qsort(arr, n, sizeof(*arr), cmp_task_by_id);
+        /* Newest K are kept; everything older is reaped. Remove from the group first so the
+         * member walk that follows never sees a freed node. */
+        size_t keep_from = n - (size_t)EDC_TASK_REAP_KEEP;
+        for (size_t i = 0; i < keep_from; i++)
+        {
+            struct edc_task *victim = arr[i];
+            edc_task_group_remove_task(group, victim);
+            edc_task_free(victim);
+            reaped++;
+        }
+        free(arr);
+    }
+    return reaped;
+}
+
+int edc_scheduler_reap_system_tasks(struct edc_scheduler *sched)
+{
+    if (!sched || !sched->sessions || (sched->config && !sched->config->task_reaper))
+        return 0;
+
+    int reaped = 0;
+    for (int i = 0; i < sched->sessions->session_count; i++)
+    {
+        struct edc_session *s = sched->sessions->sessions[i];
+        if (!s)
+            continue;
+        struct edc_task_group *sys = edc_session_find_system_group(s);
+        if (!sys)
+            continue;
+        int n = reap_system_group(sys);
+        if (n > 0)
+        {
+            reaped += n;
+            /* Flush this session now: its removed tasks must stop being mark_seen so the
+             * next delete_stale collects their rows (and cascades turns/messages). */
+            sched_save_session(sched, s, "sm:reap");
+        }
+    }
+
+    if (reaped > 0)
+        log_info("system task reaper: dropped %d finished task(s)", reaped);
+    return reaped;
+}
+
+/* Built-in service: periodically reap terminal system tasks. Cheap no-op on a quiet system
+ * group, so a 60s interval is just one scan. */
+static void sched_service_task_reaper(struct edc_service *svc, void *ud)
+{
+    (void)svc;
+    edc_scheduler_reap_system_tasks((struct edc_scheduler *)ud);
+}
 
 /* Built-in service: start one extraction round on an idle group with unfolded history. It only
  * "knocks" -- edc_session_memory_extract_try decides (idle, nothing in flight, no fold due) and
@@ -203,6 +347,10 @@ void edc_scheduler_services_start(struct edc_scheduler *sched)
         return;
     edc_service_register(sched, "extract-scan", EDC_MEMO_EXTRACT_SCAN_MS, sched_service_extract_scan, sched);
     edc_service_register(sched, "title-scan", EDC_GROUP_TITLE_SCAN_MS, sched_service_title_scan, sched);
+    /* Independent opt-out: a missing config defaults to on; only an explicit false disables it.
+     * The tick also checks the flag, so a config flipped at runtime is respected too. */
+    if (!sched->config || sched->config->task_reaper)
+        edc_service_register(sched, "system-task-reaper", EDC_TASK_REAP_SCAN_MS, sched_service_task_reaper, sched);
 }
 
 struct sched_hint_group

@@ -194,6 +194,12 @@ struct edc_config
      * edc_service.h). Defaults to on; config.json's top-level key `services_enabled`
      * may turn it off (then the timer never arms; manual pumps still work). */
     bool services_enabled;
+    /* Terminal system-task reaper: periodically drops the oldest finished system tasks
+     * from each session, keeping a bounded number for troubleshooting. Independent of
+     * `services_enabled` at the config level so it can be turned off on its own; the shared
+     * timer is still gated by `services_enabled`. Defaults on; config.json's top-level key
+     * `task_reaper` (false) turns it off. */
+    bool task_reaper;
     /* Automatic session-memo extraction: an idle group's unfolded history is summarized
      * into session memory by a background system task (L1 EXTRACT_SUMMARY -> L2 CURATE).
      * DEFAULT OFF -- tasks can write memo entries themselves via `memory_write`, so the
