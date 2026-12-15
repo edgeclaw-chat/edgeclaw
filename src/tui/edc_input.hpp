@@ -55,6 +55,43 @@ class EdcInput : public ::ftxui::ComponentBase
     // the draft. Offsets are clamped/snapped like SetCursor; |begin| > |end| is accepted.
     void ReplaceRange(int begin, int end, const std::string &text);
 
+    // ── Completion-in-progress range ────────────────────────────────
+    //
+    // Mark the `@mention` byte range [begin,end) that the completion popup is
+    // currently working on (CommandPalette Mention mode); pass -1,-1 -- or call
+    // ClearCompletingMention() -- once the popup closes / the reference is accepted.
+    // This is an EDITING state, deliberately separate from the text-only `closed`
+    // rule: a mention can be text-closed (a space after it, or its own closing
+    // quote) while completion is still active, and in that state it is NOT yet an
+    // atom -- Backspace/Delete/Left/Right step through it one character at a time.
+    // Tokens outside this range keep their normal atomic behaviour, so a finished
+    // reference still deletes / steps over as one unit.
+    void SetCompletingMention(int begin, int end);
+    void ClearCompletingMention()
+    {
+        SetCompletingMention(-1, -1);
+    }
+    // Reconcile the completion range after a recompute for the mention ending at |cursor|:
+    // arm per-glyph editing only while the reference is still being TYPED ([begin,cursor) is
+    // not yet a finished token); a finished mention keeps whole-unit editing. This is the
+    // single decision the TUI wiring calls, so it is fully unit-testable. ParseMention.active
+    // alone cannot tell the two apart -- it reports "active" again on a finished reference's
+    // right edge, exactly where the user wants to delete/step over the whole thing.
+    void UpdateCompletionRange(int begin, int cursor);
+    // Record that [begin,end) was just ACCEPTED from the completion popup. An accepted
+    // reference stays a whole editing unit even after the trailing space accept leaves is
+    // deleted and the reference falls back to the end of the text (where ParseMention looks
+    // like it is being typed again). The record is keyed by the reference's exact text, so
+    // editing the reference itself retires it and per-glyph editing resumes.
+    void MarkMentionAccepted(int begin, int end);
+    // True when [begin,cursor) is the reference last accepted from the popup (still at the
+    // same spot, same text). The completion wiring uses this to keep the popup folded when a
+    // finished reference falls back to the end of the text after its trailing space is deleted.
+    bool IsAcceptedMention(int begin, int cursor) const
+    {
+        return IsAcceptedMentionAt(begin, cursor);
+    }
+
     // ── Folded paste blocks ──────────────────────────────────────────
     //
     // A large paste becomes ONE line of placeholder text (|label|, e.g.
@@ -250,6 +287,11 @@ class EdcInput : public ::ftxui::ComponentBase
     // The token that starts at / ends at |at| (nullptr when there is none).
     const Token *TokenStartingAt(int at) const;
     const Token *TokenEndingAt(int at) const;
+    // True when |token| lies inside the range the completion popup is editing.
+    // Such a reference is still being typed, so editing walks it glyph by glyph.
+    bool IsCompleting(const Token &token) const;
+    // True when [begin,cursor) is still the exact text accepted at the recorded spot.
+    bool IsAcceptedMentionAt(int begin, int cursor) const;
     void InvalidateExpansion();
     // One visual row, split into plain text and chips (a chip is drawn as a block).
     ::ftxui::Element RowElement(const Row &row, int caret_at, bool is_focused,
@@ -269,6 +311,17 @@ class EdcInput : public ::ftxui::ComponentBase
     // decides whether typing inserts a glyph or replaces the one under the caret.
     bool insert_mode_ = true;
     bool hovered_ = false;
+
+    // Byte range [begin,end) of the `@mention` the completion popup is editing,
+    // or -1,-1 when no completion is in progress (see SetCompletingMention).
+    int completing_begin_ = -1;
+    int completing_end_ = -1;
+    // The most recently accepted reference text (without the leading '@' range/space), and
+    // the byte range it occupied. Kept so an accepted mention stays an atom after its trailing
+    // space is deleted; invalidated as soon as the text at that spot no longer matches.
+    std::string accepted_mention_text_;
+    int accepted_mention_begin_ = -1;
+    int accepted_mention_end_ = -1;
 
     // Submitted-message history, oldest first. |history_pos_| is the entry shown
     // (== size() while editing the draft); |draft_| is the text stashed when

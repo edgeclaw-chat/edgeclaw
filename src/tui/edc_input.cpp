@@ -209,14 +209,19 @@ const std::vector<EdcInput::Token> &EdcInput::Tokens() const
     tokens_cache_.clear();
     /* The input box is the one place with a caret, so a mention that reaches the end of the
      * text is still being typed: it is not a token yet (typing "@sr" must not turn the three
-     * characters into one unit, nor colour them). A paste label is a block either way. */
+     * characters into one unit, nor colour them). A paste label is a block either way.
+     * EXCEPTION: a reference just accepted from the popup is a finished unit even if its
+     * trailing space was deleted and it now ends the text -- it must still delete/step as one.
+     * It is recognised by exact text at the recorded spot; editing the reference retires it. */
     for (const TokenSpan &span : ScanTokens(*content_, /*end_closes=*/false))
     {
-        if (!span.paste && !span.closed)
+        const int begin = static_cast<int>(span.begin);
+        const int end = static_cast<int>(span.begin + span.len);
+        const bool accepted = !span.paste && IsAcceptedMentionAt(begin, end);
+        if (!span.paste && !span.closed && !accepted)
             continue;
         const std::string text = content_->substr(span.begin, span.len);
-        tokens_cache_.push_back({static_cast<int>(span.begin), static_cast<int>(span.begin + span.len), span.paste,
-                                 MentionIsMarked(span, text)});
+        tokens_cache_.push_back({begin, end, span.paste, MentionIsMarked(span, text)});
     }
     tokens_at_ = expanded_epoch_;
     return tokens_cache_;
@@ -262,6 +267,8 @@ void EdcInput::Reset()
     scroll_ = 0;
     desired_col_ = -1;
     hovered_ = false;
+    accepted_mention_text_.clear();
+    accepted_mention_begin_ = accepted_mention_end_ = -1;
     StopBrowsing();
     // The caller cleared the draft behind our back. The library keeps its bytes: a recalled
     // history entry still needs them, and DraftPayload() only sends what the draft
@@ -278,6 +285,8 @@ void EdcInput::ReplaceAll(const std::string &text)
     cursor_ = static_cast<int>(content_->size());
     scroll_ = 0;
     desired_col_ = -1;
+    accepted_mention_text_.clear();
+    accepted_mention_begin_ = accepted_mention_end_ = -1;
     StopBrowsing();
     InvalidateExpansion();
 }
@@ -304,6 +313,66 @@ void EdcInput::ReplaceRange(int begin, int end, const std::string &text)
     desired_col_ = -1;
     StopBrowsing(); /* an edit ends any history browse, like typing does */
     InvalidateExpansion();
+}
+
+void EdcInput::SetCompletingMention(int begin, int end)
+{
+    completing_begin_ = begin;
+    completing_end_ = end;
+}
+
+void EdcInput::MarkMentionAccepted(int begin, int end)
+{
+    if (begin < 0 || end < begin || end > static_cast<int>(content_->size()))
+    {
+        accepted_mention_text_.clear();
+        accepted_mention_begin_ = accepted_mention_end_ = -1;
+        return;
+    }
+    accepted_mention_begin_ = begin;
+    accepted_mention_end_ = end;
+    accepted_mention_text_ = content_->substr(static_cast<size_t>(begin), static_cast<size_t>(end - begin));
+}
+
+// True when the mention [begin,cursor) is the one just accepted from the popup (still at the
+// same spot, same text). An accepted reference must stay an atom even when deleting the
+// trailing space leaves it unterminated at the end of the text.
+bool EdcInput::IsAcceptedMentionAt(int begin, int cursor) const
+{
+    if (begin < 0 || cursor < begin || accepted_mention_begin_ != begin)
+        return false;
+    return accepted_mention_text_.size() == static_cast<size_t>(cursor - begin) &&
+           content_->compare(static_cast<size_t>(begin), static_cast<size_t>(cursor - begin),
+                             accepted_mention_text_) == 0;
+}
+
+void EdcInput::UpdateCompletionRange(int begin, int cursor)
+{
+    // A finished reference is already a token: Tokens() holds a mention spanning
+    // [begin,cursor) exactly when a terminator follows it (or a quote closed it). Likewise, a
+    // reference just accepted from the popup stays a whole unit even if its trailing space was
+    // deleted and it now sits unterminated at the end of the text. Only a genuinely still-typed
+    // reference gets per-glyph editing.
+    for (const Token &token : Tokens())
+    {
+        if (!token.paste && token.begin == begin && token.end == cursor)
+        {
+            completing_begin_ = completing_end_ = -1; // finished: keep whole-unit editing
+            return;
+        }
+    }
+    if (IsAcceptedMentionAt(begin, cursor))
+    {
+        completing_begin_ = completing_end_ = -1; // accepted: keep whole-unit editing
+        return;
+    }
+    completing_begin_ = begin; // still being typed: walk it glyph by glyph
+    completing_end_ = cursor;
+}
+
+bool EdcInput::IsCompleting(const Token &token) const
+{
+    return completing_begin_ >= 0 && token.begin >= completing_begin_ && token.end <= completing_end_;
 }
 
 void EdcInput::AddHistory(const std::string &entry)
@@ -689,7 +758,8 @@ bool EdcInput::HandleBackspace()
     if (cursor_ == 0)
         return false;
     StopBrowsing();
-    if (const Token *token = TokenEndingAt(cursor_))
+    const Token *token = TokenEndingAt(cursor_);
+    if (token && !IsCompleting(*token))
     {
         // One token on screen, one token to Backspace: the whole placeholder -- or the whole
         // `@mention` -- goes, whether it was typed, completed or recalled. A paste block
@@ -719,7 +789,8 @@ bool EdcInput::HandleDelete()
     if (cursor_ >= static_cast<int>(content_->size()))
         return false;
     StopBrowsing();
-    if (const Token *token = TokenStartingAt(cursor_))
+    const Token *token = TokenStartingAt(cursor_);
+    if (token && !IsCompleting(*token))
     {
         // Mirror of Backspace: Delete on the first glyph of a token removes all of it.
         const std::string key =
@@ -752,7 +823,8 @@ bool EdcInput::MoveLeft()
 {
     if (cursor_ == 0)
         return false;
-    if (const Token *token = TokenEndingAt(cursor_))
+    const Token *token = TokenEndingAt(cursor_);
+    if (token && !IsCompleting(*token))
     {
         cursor_ = token->begin; // one move over the whole token
         desired_col_ = -1;
@@ -767,7 +839,8 @@ bool EdcInput::MoveRight()
 {
     if (cursor_ >= static_cast<int>(content_->size()))
         return false;
-    if (const Token *token = TokenStartingAt(cursor_))
+    const Token *token = TokenStartingAt(cursor_);
+    if (token && !IsCompleting(*token))
     {
         cursor_ = token->end; // right before the token -> right after it
         desired_col_ = -1;
@@ -921,6 +994,8 @@ void EdcInput::RecallHistory(size_t index)
 {
     history_pos_ = index;
     *content_ = history_[index];
+    accepted_mention_text_.clear();
+    accepted_mention_begin_ = accepted_mention_end_ = -1;
     InvalidateExpansion();
     // The owner can now pull the payload this entry's placeholders need (they are not in
     // the library after a restart).
