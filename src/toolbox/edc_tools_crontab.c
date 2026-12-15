@@ -400,6 +400,9 @@ static void edc_tool_crontab_scan(struct edc_service *svc, void *ud)
         sds text = edc_crontab_task_message(job_name, job_msg);
         struct edc_channel_message *message =
             edc_channel_message_new(edc_channel_adapter, EDC_CHANNEL_MESSAGE_USER_TYPE, text);
+        /* A fired job runs in the background: it must never take the foreground away
+         * from whatever the user is looking at when the timer goes off. */
+        message->scheduled_job = true;
         /* Carry the job's creation-time landing zone. Both are plain data copied into
          * the message; the scheduler resolves/pins (or falls back to active) on receipt. */
         struct edc_crontab_place place;

@@ -35,6 +35,7 @@ struct edc_sched_input *edc_channel_input_new(struct edc_channel_message *msg)
     input->type = msg->type;
     input->origin = msg;
     input->place_group_id = msg->place_group_id;
+    input->scheduled_job = msg->scheduled_job;
     return input;
 }
 

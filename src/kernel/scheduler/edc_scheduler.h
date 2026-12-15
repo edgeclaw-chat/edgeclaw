@@ -29,6 +29,10 @@ struct edc_sched_input
      * back to the active session's foreground group. 0 = ordinary input, no fallback
      * (an unknown explicit session label is still rejected, as before). */
     int64_t place_group_id;
+    /* True for a fired scheduler job (timer tick or `/jobs run`). The task it creates
+     * runs in the background -- no foreground take, no active-task switch -- regardless
+     * of where it lands. Ordinary user input leaves this false. */
+    bool scheduled_job;
 };
 
 struct edc_sched_task_entry;

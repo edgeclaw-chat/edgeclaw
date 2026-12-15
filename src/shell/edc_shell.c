@@ -723,6 +723,10 @@ bool edc_shell_spawn_plain_task(struct edc_session_manager *sm, struct edc_sched
 
     struct edc_cmd_task_opts opts;
     memset(&opts, 0, sizeof(opts));
+    /* A fired scheduler job is background work: it must not pull the screen over to
+     * its group or replace the active task. opts.bg drives both spec.take_foreground
+     * (false) and spec.background (true) in edc_shell_spawn_task. */
+    opts.bg = (message && message->scheduled_job);
     opts.input = sdsnew(text);
     if (payload)
     {

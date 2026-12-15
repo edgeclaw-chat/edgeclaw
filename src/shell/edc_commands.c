@@ -4219,6 +4219,9 @@ static void sub_jobs_run(struct edc_session_manager *sm, struct edc_scheduler *s
      * the ticker's "active session" default. */
     struct edc_channel_message *cm =
         edc_channel_message_new(edc_channel_adapter, EDC_CHANNEL_MESSAGE_USER_TYPE, text);
+    /* Same as a timer fire: a manually run job is background work, not a foreground
+     * takeover. */
+    cm->scheduled_job = true;
     /* job came from jobs_by_prefix, so it is non-NULL: edc_crontab_job_place always
      * succeeds here. An unpinned job (empty session_id) falls back to the caller's
      * session -- the pre-job-pin behaviour for jobs written by an older build. */

@@ -1324,7 +1324,10 @@ static void sched_handle_input(struct edc_scheduler *sched, struct edc_actor_msg
     spec.input = effective_input ? effective_input : input->content;
     spec.place = place;
     spec.group_id = place_group_id;
-    spec.take_foreground = true;
+    /* A fired scheduler job is background work: land in its pinned/fallback group but
+     * leave the foreground group and active task exactly where they are. */
+    spec.take_foreground = !input->scheduled_job;
+    spec.background = input->scheduled_job;
     edc_scheduler_task_create(sched, session, &spec);
     if (effective_input)
         sdsfree(effective_input);

@@ -230,7 +230,9 @@ bool edc_interp_shell(struct edc_session_manager *sm, struct edc_scheduler *sche
             /* pass 追加的消息（借用；AST 活到解释结束）。解释器不知道它们是什么。 */
             opts.parts = s->msg.parts;
             opts.nparts = s->msg.nparts;
-            opts.bg = ast->background; /* 链尾 `&`：作用整条链的每个 stage（⑨） */
+            /* 链尾 `&` 作用整条链的每个 stage（⑨）。A fired scheduler job is always
+             * background too, even if its message happened to parse as shell syntax. */
+            opts.bg = ast->background || (message && message->scheduled_job);
             if (s->ndep > 0)
             {
                 opts.dep_ids = malloc(sizeof(sds) * (size_t)s->ndep);

@@ -24,6 +24,10 @@ struct edc_channel_message
      * pins the resulting task to that group in |session_id|, falling back to the active
      * foreground group when the session/group no longer exists. 0 = ordinary input. */
     int64_t place_group_id;
+    /* A fired scheduler job (timer tick or `/jobs run`). Its task must run in the
+     * background: it never steals the session's foreground group/active task. Distinct
+     * from place_group_id -- an old/API-created job may have no pin yet still be a job. */
+    bool scheduled_job;
     edc_channel_type type;
     edc_channel_message_type message_type;
     edc_render_pref_t render_pref; /* declared by the sender; 0 = PLAIN */
