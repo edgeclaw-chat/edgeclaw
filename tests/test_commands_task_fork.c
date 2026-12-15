@@ -14,6 +14,7 @@
 #include "edc_channel_actor.h"
 #include "test_ws.h"
 #include "edc_commands.h"
+#include "edc_group_title.h"
 #include "edc_compat.h"
 #include "edc_config.h"
 #include "edc_scheduler.h"
@@ -194,6 +195,20 @@ int main(void)
         CHECK(child->active_turn != NULL, "desc is attached as the input turn");
         const char *c = first_user_content(child->active_turn);
         CHECK(c && strcmp(c, "child work") == 0, "the input is desc");
+
+        /* ── ③b 标题 ──────────────────────────────────────────────
+         * A forked group is a brand-new conversation and must be auto-titled like one.
+         * The title gate needs the leader's raw_input; without it the fork group is never due. */
+        CHECK(child->raw_input && strcmp(child->raw_input, "child work") == 0,
+              "the child records desc as raw_input for auto-titling");
+        {
+            /* No system task is pending in this harness, so a completed input-bearing leader
+             * makes the group due. Restore the life state afterwards. */
+            edc_task_life saved_life = child->life;
+            child->life = EDC_LIFE_COMPLETED;
+            CHECK(edc_group_title_due(child->group, sess), "the fork group is title-due once its leader finishes");
+            child->life = saved_life;
+        }
 
         /* ── ④ 派发 ─────────────────────────────────────────────── */
 

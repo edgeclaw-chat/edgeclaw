@@ -5,6 +5,7 @@
 
 #include "edc_actor.h"
 #include "edc_channel_actor.h"
+#include "edc_crontab_jobs.h"
 #include "edc_commands.h"
 #include "edc_shell.h"
 #include "edc_compat.h"
@@ -112,6 +113,27 @@ static int count_tasks(struct edc_session *sess, const char *needle, int64_t *ou
         }
     }
     return n;
+}
+
+/* The task whose first user message contains |needle|, or NULL. */
+static struct edc_task *find_task(struct edc_session *sess, const char *needle)
+{
+    struct edc_task_group *g;
+    DL_FOREACH(sess->groups, g)
+    {
+        struct edc_task *t;
+        LL_FOREACH2(g->members, t, group_next)
+        {
+            if (t->active_turn && t->active_turn->msg_count > 0)
+            {
+                cJSON *msg = edc_turn_msg_at(t->active_turn, 0);
+                const char *content = msg ? cJSON_GetStringValue(cJSON_GetObjectItem(msg, "content")) : NULL;
+                if (content && strstr(content, needle))
+                    return t;
+            }
+        }
+    }
+    return NULL;
 }
 
 /* A one-shot ("at") job that is already due: firing it must REMOVE it. */
@@ -279,6 +301,9 @@ static void test_pinned_job_task_lands_in_pinned_group(void)
     struct edc_task_group *fg = edc_task_group_new(fg_leader);
     edc_session_add_group(sess, fg);
     edc_scheduler_set_foreground(sess, fg);
+    /* The user is working on a task in the foreground group when the timer fires. A
+     * scheduled job must not pull the screen away from it. */
+    edc_session_set_active_task(sess, fg_leader);
     CHECK(edc_task_group_accepts_work(home), "fixture: pinned home group accepts work");
     CHECK(edc_task_group_accepts_work(fg), "fixture: foreground group accepts work");
 
@@ -316,6 +341,17 @@ static void test_pinned_job_task_lands_in_pinned_group(void)
     const int after = count_tasks(sess, "m", &landed); /* the fired message is "m" */
     CHECK(after == before + 1, "a task was created from the fired job");
     CHECK(landed == home->group_id, "the fired task landed in the PINNED group, not the foreground");
+
+    /* The whole point of the fix: a scheduled job is background work. It must not
+     * steal the foreground group or replace the active task, even though it landed in
+     * a different (pinned) group. */
+    struct edc_task *fired = find_task(sess, "m");
+    CHECK(fired != NULL, "the fired task is findable");
+    CHECK(fired && fired->is_background, "the fired task runs in the background");
+    CHECK(edc_scheduler_get_foreground(sess) == fg,
+          "the fired job did NOT steal the foreground group");
+    CHECK(edc_session_get_active_task(sess) == fg_leader,
+          "the fired job did NOT replace the active task");
 
     edc_actor_runner_free(runner);
     edc_toolbox_free(tb);
@@ -439,6 +475,59 @@ static void test_pinned_job_gone_and_fg_unusable(void)
     edc_config_free(cfg);
 }
 
+/* The OTHER task-creation path: when no command handler consumes a fired job's
+ * message, sched_handle_input builds the spec itself. A scheduled job must be a
+ * background task there too -- no foreground/active takeover. This drives the
+ * scheduler's own placement block directly (no handle_command binding), so it is
+ * not a false positive of the shell path. */
+static void test_scheduled_job_input_is_background(void)
+{
+    TEST("crontab service: a fired job via sched_handle_input is a background task");
+    edc_test_store_reset();
+    struct edc_config *cfg = make_config();
+
+    struct edc_session_manager *sm = edc_session_manager_new(cfg);
+    struct edc_session *sess = edc_session_manager_get_active(sm);
+    CHECK(sess != NULL, "fixture: an active session");
+    if (!sess)
+        return;
+    struct edc_task *fg_leader =
+        edc_task_new(edc_test_id("fg-direct"), sess->session_id, 0, "foreground", edc_channel_adapter);
+    struct edc_task_group *fg = edc_task_group_new(fg_leader);
+    edc_session_add_group(sess, fg);
+    edc_scheduler_set_foreground(sess, fg);
+    edc_session_set_active_task(sess, fg_leader);
+
+    struct edc_scheduler *sched = edc_scheduler_new(cfg);
+    sched->sessions = sm;
+    sched->sessions_owned = true;
+    /* Deliberately NO handle_command: the message flows through sched_handle_input. */
+    edc_actor_runner_t *runner = edc_actor_runner_new();
+    edc_actor_runner_add(runner, edc_scheduler_get_actor(sched));
+
+    sds text = edc_crontab_task_message("direct", "backend-job");
+    struct edc_channel_message *cm =
+        edc_channel_message_new(edc_channel_adapter, EDC_CHANNEL_MESSAGE_USER_TYPE, text);
+    cm->session_id = sdsnew(edc_id_str(sess->session_id));
+    cm->scheduled_job = true; /* the marker a fired job carries */
+    edc_actor_send(edc_scheduler_get_actor(sched),
+                   edc_actor_msg_new(BC_ACTOR_MSG_CHANNEL_RECV, NULL, NULL, edc_channel_input_new(cm),
+                                     (edc_actor_data_free_fn)edc_channel_input_free));
+    for (int i = 0; i < 10; i++)
+        uv_run(&runner->loop, UV_RUN_NOWAIT);
+    edc_scheduler_schedule(sched);
+
+    struct edc_task *fired = find_task(sess, "backend-job");
+    CHECK(fired != NULL, "the fired task was created via sched_handle_input");
+    CHECK(fired && fired->is_background, "the sched_handle_input job task is background");
+    CHECK(edc_scheduler_get_foreground(sess) == fg, "sched_handle_input job did not steal the foreground");
+    CHECK(edc_session_get_active_task(sess) == fg_leader, "sched_handle_input job did not replace the active task");
+
+    edc_actor_runner_free(runner);
+    edc_scheduler_free(sched);
+    edc_config_free(cfg);
+}
+
 int main(void)
 {
     edc_test_workspace();
@@ -449,6 +538,7 @@ int main(void)
     test_pinned_job_task_lands_in_pinned_group();
     test_pinned_job_gone_falls_back_to_foreground();
     test_pinned_job_gone_and_fg_unusable();
+    test_scheduled_job_input_is_background();
 
     log_info("  ====== %d passed, %d failed ======", test_passed, test_failed);
     edc_test_store_down(NULL);
