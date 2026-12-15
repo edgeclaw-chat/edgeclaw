@@ -2604,6 +2604,22 @@ cc_test(
 )
 
 cc_test(
+    name = "test_task_reaper",
+    srcs = ["test_task_reaper.c", "test_ws.h", "test_fs_util.h"],
+    deps = [
+        "//src/actor:actors",
+        "//src/common:common",
+        "//src/common:utlist_fix",
+        "//src/kernel:kernel",
+        "@cjson//:cjson",
+        "@log.c//:log.c",
+        "@sds//:sds",
+        "@sqlite3//:sqlite3",
+    ],
+    linkopts = LINK_OPTS,
+)
+
+cc_test(
     name = "test_models_catalog",
     srcs = ["test_models_catalog.c"],
     deps = [

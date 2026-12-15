@@ -170,6 +170,15 @@ extern bool edc_scheduler_open(struct edc_scheduler *sched);
  * edc_actor_runner_add). No-op when services are disabled. */
 extern void edc_scheduler_services_start(struct edc_scheduler *sched);
 
+/* Terminal system-task reaper. Drops the oldest finished system tasks from every loaded
+ * session, keeping the newest K normal terminal tasks and the newest K error/interrupted
+ * tasks (a separate bucket so diagnostic samples are not squeezed out by normal ones). A
+ * finished task whose dependents are not all finished is kept, so a JOIN / FOLD_HOLD edge
+ * can never be cut out from under a live consumer. Returns the number of tasks reaped.
+ * Exposed for tests; the "system-task-reaper" service calls it on every 60s tick. */
+#define EDC_TASK_REAP_KEEP 50
+extern int edc_scheduler_reap_system_tasks(struct edc_scheduler *sched);
+
 /* Persists every session, then drops the in-flight turns; frees nothing. The caller MUST have
  * stopped its writers first (the app: after edc_actor_runner_free) or the save races the actor
  * thread. Idempotent; false when no store is open. */

@@ -623,6 +623,22 @@ static bool require_expected_tables(sqlite3 *db, const char *when)
     return true;
 }
 
+/* Re-run the whole idempotent DDL on EVERY open. check_or_create_schema() used to skip this
+ * when user_version already matched, which left a hole: a table rebuild (a migration step, a
+ * restore, a hand-edited file) can drop secondary indexes without touching user_version, and
+ * then no code path ever put them back -- every messages read full-scanned forever (the
+ * 12k-row/50MB case burned a core on btree page walks). EDC_SCHEMA_SQL is entirely
+ * CREATE TABLE/INDEX IF NOT EXISTS, so replaying it on a healthy database is only a schema
+ * lookup; on a damaged one it restores the missing tables and indexes in place. This is
+ * deliberately NOT a version bump: the data format did not change, and forcing a migration
+ * of an otherwise-valid v22 database would be needless risk. */
+static bool ensure_schema_objects(sqlite3 *db)
+{
+    if (!exec_sql(db, EDC_SCHEMA_SQL, "ensure schema objects"))
+        return false;
+    return true;
+}
+
 static bool check_or_create_schema(sqlite3 *db)
 {
     const int version = query_int(db, "PRAGMA user_version", -1);
@@ -633,7 +649,7 @@ static bool check_or_create_schema(sqlite3 *db)
     }
 
     if (version == EDC_DB_VERSION)
-        return true;
+        return ensure_schema_objects(db);
 
     if (version > EDC_DB_VERSION)
     {
@@ -656,7 +672,9 @@ static bool check_or_create_schema(sqlite3 *db)
         }
         if (!require_expected_tables(db, "migration"))
             return false;
-        return true;
+        /* A migration can rebuild a table and lose its secondary indexes (the version stamp
+         * is the runner's job, not the step's). Put them back before the first query runs. */
+        return ensure_schema_objects(db);
     }
 
     if (!exec_sql(db, EDC_SCHEMA_SQL, "schema creation"))

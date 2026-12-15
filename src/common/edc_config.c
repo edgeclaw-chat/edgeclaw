@@ -644,6 +644,13 @@ struct edc_config *edc_config_load(const char *edc_home)
     if (svc_enabled && cJSON_IsBool(svc_enabled))
         config->services_enabled = cJSON_IsTrue(svc_enabled);
 
+    /* Terminal system-task reaper, top-level "task_reaper" (bool, defaults on). A missing
+     * key or a non-bool leaves the default. */
+    config->task_reaper = true;
+    cJSON *task_reaper = cJSON_GetObjectItem(conf, "task_reaper");
+    if (task_reaper && cJSON_IsBool(task_reaper))
+        config->task_reaper = cJSON_IsTrue(task_reaper);
+
     /* MCP client master switch, top-level "mcp": { "enabled": bool }. Defaults on; a missing
      * key, a non-object, or a non-bool all leave the default. The per-run CLI --no-mcp is
      * applied by the caller on top of this. */

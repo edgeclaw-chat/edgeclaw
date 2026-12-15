@@ -312,6 +312,104 @@ static void test_schema_tables(void)
     }
 }
 
+/* ── 3b. missing secondary indexes are self-healed on open ─────────────────── */
+static void test_missing_indexes_healed(void)
+{
+    printf("\n── missing index self-heal ──\n");
+    edc_state_store_close();
+    reset_dir();
+
+    struct edc_config *cfg = make_config();
+    CHECK(edc_state_store_open(cfg), "first open builds the database");
+
+    /* The critical read paths: turn messages (natural key), id point lookups, and the
+     * per-session message count. Losing these makes every messages query a full scan. */
+    const char *indexes[] = {"messages_natural", "messages_by_mid", "messages_by_group",
+                             "tasks_by_group", NULL};
+
+    edc_state_store_close();
+
+    /* Drop them behind the store's back with a raw connection. user_version stays at the
+     * current version: this is exactly the state a table rebuild or restore leaves, and the
+     * state the old code never repaired because it early-returned on the version match. */
+    char path[600];
+    snprintf(path, sizeof(path), "%s/edgeclaw.db", g_dir);
+    sqlite3 *db = NULL;
+    CHECK(sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK,
+          "raw connection opens the database");
+    if (db)
+    {
+        for (int i = 0; indexes[i]; i++)
+        {
+            char sql[160];
+            snprintf(sql, sizeof(sql), "DROP INDEX IF EXISTS %s", indexes[i]);
+            CHECK(sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK, "index dropped");
+        }
+        /* Confirm the damage before the fix gets a chance to run. */
+        for (int i = 0; indexes[i]; i++)
+        {
+            char sql[200];
+            snprintf(sql, sizeof(sql),
+                     "SELECT count(*) FROM sqlite_master WHERE type='index' AND name='%s'",
+                     indexes[i]);
+            sqlite3_stmt *st = NULL;
+            int n = -1;
+            if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) == SQLITE_OK &&
+                sqlite3_step(st) == SQLITE_ROW)
+                n = sqlite3_column_int(st, 0);
+            sqlite3_finalize(st);
+            char msg[160];
+            snprintf(msg, sizeof(msg), "%s is absent before reopen", indexes[i]);
+            CHECK(n == 0, msg);
+        }
+        /* Pin the precondition that makes this test about self-heal and not migration: the
+         * version is exactly current, so the only path that can restore the indexes is the
+         * match-version branch. Reading the value (not just exec'ing the pragma) is the point. */
+        sqlite3_stmt *vs = NULL;
+        int version = -1;
+        if (sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &vs, NULL) == SQLITE_OK &&
+            sqlite3_step(vs) == SQLITE_ROW)
+            version = sqlite3_column_int(vs, 0);
+        sqlite3_finalize(vs);
+        CHECK(version == EDC_DB_VERSION, "version is left at the current value");
+        sqlite3_close(db);
+    }
+
+    /* Reopening must put every index back without touching the (still current) version. */
+    CHECK(edc_state_store_open(cfg), "reopen succeeds with a damaged index set");
+    for (int i = 0; indexes[i]; i++)
+    {
+        char sql[200];
+        snprintf(sql, sizeof(sql),
+                 "SELECT count(*) FROM sqlite_master WHERE type='index' AND name='%s'", indexes[i]);
+        char msg[160];
+        snprintf(msg, sizeof(msg), "%s is restored on open", indexes[i]);
+        CHECK(inspect_int(sql) == 1, msg);
+    }
+
+    /* Not merely declared: the planner must actually use the restored index. EXPLAIN QUERY
+     * PLAN puts its text in column 3, so this needs its own reader rather than inspect_text
+     * (which reads column 0 and would only ever see "QUERY PLAN"). */
+    {
+        sqlite3 *h = edc_state_store_handle();
+        sqlite3_stmt *st = NULL;
+        bool used = false;
+        const char *sql = "EXPLAIN QUERY PLAN SELECT id FROM messages "
+                          "WHERE task_id=1 AND turn_ord=2 ORDER BY msg_ord";
+        if (h && sqlite3_prepare_v2(h, sql, -1, &st, NULL) == SQLITE_OK &&
+            sqlite3_step(st) == SQLITE_ROW)
+        {
+            const unsigned char *detail = sqlite3_column_text(st, 3);
+            used = detail && strstr((const char *)detail, "USING INDEX messages_natural");
+        }
+        sqlite3_finalize(st);
+        CHECK(used, "the restored messages_natural index is used by a turn-messages query");
+    }
+
+    free_config(cfg);
+    edc_state_store_close();
+}
+
 /* ── 4. a NEWER schema version is refused ──────────────────────────────────── */
 static void test_version_mismatch_refused(void)
 {
@@ -567,6 +665,7 @@ int main(void)
     test_open_creates_schema();
     test_pragmas();
     test_schema_tables();
+    test_missing_indexes_healed();
     test_version_mismatch_refused();
     test_symlink_refused();
     test_lock_is_exclusive();
