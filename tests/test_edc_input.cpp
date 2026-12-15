@@ -668,6 +668,238 @@ static void test_mention_atom(void)
     CHECK(row_text(screen, 0, 40) == "see @src/main.c 好", "row 0: '%s'", row_text(screen, 0, 40).c_str());
 }
 
+/* A mention the completion popup is still editing is not an atom yet, even when its text
+ * is already "closed" (a trailing space, or its own quote). All four editing keys must walk
+ * it one character at a time while the completing range covers it, and go back to whole-token
+ * behaviour once the range is cleared (completion accepted / popup closed). The range is text
+ * that forms a real token -- `@src/main.c` followed by a space -- so without the guard the
+ * edit would swallow the whole reference. */
+static void test_completing_mention_edits_per_glyph(void)
+{
+    std::printf("  completing mention: edit walks glyph by glyph, accepted mention is one atom\n");
+
+    // Backspace at the token's right edge: one glyph, not the whole mention.
+    {
+        std::string text = "@src/main.c ";
+        edc::EdcInput input(&text, "");
+        input.SetCompletingMention(0, 11);
+        input.SetCursor(11); // right after "@src/main.c", before the space
+        input.OnEvent(ftxui::Event::Backspace);
+        CHECK(text == "@src/main. ", "completing Backspace removes one glyph: '%s'", text.c_str());
+        CHECK(input.CursorPosition() == 10, "caret steps back one glyph: %d", input.CursorPosition());
+    }
+
+    // Delete at the token's left edge: one glyph, not the whole mention.
+    {
+        std::string text = " @src/main.c x";
+        edc::EdcInput input(&text, "");
+        input.SetCompletingMention(1, 12);
+        input.SetCursor(1); // right before the '@'
+        input.OnEvent(ftxui::Event::Delete);
+        CHECK(text == " src/main.c x", "completing Delete removes one glyph: '%s'", text.c_str());
+        CHECK(input.CursorPosition() == 1, "Delete leaves the caret in place: %d", input.CursorPosition());
+    }
+
+    // Left/Right step by one glyph across the token edge instead of jumping over it.
+    {
+        std::string text = "@src/main.c x";
+        edc::EdcInput input(&text, "");
+        input.SetCompletingMention(0, 11);
+        input.SetCursor(11);
+        input.OnEvent(ftxui::Event::ArrowLeft);
+        CHECK(input.CursorPosition() == 10, "completing Left steps one glyph: %d", input.CursorPosition());
+
+        std::string text2 = "x @src/main.c y";
+        edc::EdcInput input2(&text2, "");
+        input2.SetCompletingMention(2, 13);
+        input2.SetCursor(2); // right before the '@'
+        input2.OnEvent(ftxui::Event::ArrowRight);
+        CHECK(input2.CursorPosition() == 3, "completing Right steps one glyph: %d", input2.CursorPosition());
+    }
+
+    // Once the range is gone (completion accepted), the very same text is one atom again.
+    {
+        std::string text = "@src/main.c x";
+        edc::EdcInput input(&text, "");
+        input.SetCompletingMention(0, 11);
+        input.ClearCompletingMention();
+        input.SetCursor(11);
+        input.OnEvent(ftxui::Event::Backspace);
+        CHECK(text == " x", "accepted mention deletes whole: '%s'", text.c_str());
+        CHECK(input.CursorPosition() == 0, "caret lands where the mention began: %d", input.CursorPosition());
+    }
+}
+
+/* The completion wiring re-runs after EVERY edit, and ParseMention.active goes true again
+ * whenever the caret sits at a finished mention's right edge (between the path and the
+ * separating space) -- precisely where the user wants to delete / step over the whole thing.
+ * UpdateCompletionRange is the wiring's single decision: it must NOT re-arm a finished
+ * mention (so it stays a whole atom), but must arm one that is genuinely still being typed. */
+static void test_finished_mention_guard(void)
+{
+    std::printf("  finished mention: caret on its right edge stays a whole atom\n");
+
+    // "@src/main.c 好": the mention is terminated by a space; caret parked just before it.
+    // This is the recompute-after-edit case that used to re-arm and break whole-unit editing.
+    {
+        std::string text = "see @src/main.c 好";
+        edc::EdcInput input(&text, "");
+        const int end_of_mention = static_cast<int>(text.find(" 好")); // right after ".c"
+        input.SetCursor(end_of_mention);
+        input.UpdateCompletionRange(4, end_of_mention); // recompute sees ParseMention.active
+        input.OnEvent(ftxui::Event::Backspace);
+        CHECK(text == "see  好", "finished mention deletes whole from its right edge: '%s'", text.c_str());
+        CHECK(input.CursorPosition() == 4, "caret lands where the finished mention began: %d", input.CursorPosition());
+    }
+
+    // Left/Right over a finished mention stay whole too, even after a recompute.
+    {
+        std::string text = "see @src/main.c 好";
+        edc::EdcInput input(&text, "");
+        const int end_of_mention = static_cast<int>(text.find(" 好"));
+        input.SetCursor(end_of_mention);
+        input.UpdateCompletionRange(4, end_of_mention);
+        input.OnEvent(ftxui::Event::ArrowLeft);
+        CHECK(input.CursorPosition() == 4, "Left steps over a finished mention: %d", input.CursorPosition());
+    }
+
+    // The same mention while still being typed (no terminator, caret at the very end) IS
+    // armed by UpdateCompletionRange -- per-glyph editing is correct there.
+    {
+        std::string text = "see @src/main.c";
+        edc::EdcInput input(&text, "");
+        const int end = static_cast<int>(text.size());
+        input.SetCursor(end);
+        input.UpdateCompletionRange(4, end);
+        input.OnEvent(ftxui::Event::Backspace);
+        CHECK(text == "see @src/main.", "still-typed mention deletes one glyph: '%s'", text.c_str());
+    }
+
+    // A quoted mention is finished by its own closing quote (self_closed): caret right after
+    // the closing quote, with a space after it, is a whole atom.
+    {
+        std::string text = "see @\"src/main.c\" 好";
+        edc::EdcInput input(&text, "");
+        const int end_of_mention = static_cast<int>(text.find(" 好")); // right after the closing quote
+        input.SetCursor(end_of_mention);
+        input.UpdateCompletionRange(4, end_of_mention);
+        input.OnEvent(ftxui::Event::Backspace);
+        CHECK(text == "see  好", "quoted finished mention deletes whole: '%s'", text.c_str());
+    }
+}
+
+/* THE user-reported scenario: accept a file completion (text becomes "@src/main.c " with the
+ * caret after the trailing space), Backspace once to delete ONLY that space, then Backspace
+ * again. The mention now sits unterminated at the end of the text, where ParseMention.active
+ * and the completion popup come back. Without the accept record the second Backspace walks the
+ * path glyph by glyph and the popup reopens; with it, the accepted mention stays one atom. */
+static void test_accepted_mention_stays_atom(void)
+{
+    std::printf("  accepted mention: deleting the trailing space keeps it one atom\n");
+
+    {
+        std::string text = "@src/main.c ";
+        edc::EdcInput input(&text, "");
+        input.MarkMentionAccepted(0, 11); // accept completed "@src/main.c"
+        input.SetCursor(12);              // caret after the trailing space
+
+        input.OnEvent(ftxui::Event::Backspace); // first: the space
+        CHECK(text == "@src/main.c", "first Backspace removes only the space: '%s'", text.c_str());
+
+        // Recompute runs after every edit and sees ParseMention.active again at the text end.
+        input.UpdateCompletionRange(0, 11);
+        input.OnEvent(ftxui::Event::Backspace); // second: must delete the WHOLE accepted mention
+        CHECK(text == "", "second Backspace deletes the whole accepted mention: '%s'", text.c_str());
+        CHECK(input.CursorPosition() == 0, "caret at start: %d", input.CursorPosition());
+    }
+
+    // Left also steps over an accepted mention that fell back to the end of the text.
+    {
+        std::string text = "@src/main.c ";
+        edc::EdcInput input(&text, "");
+        input.MarkMentionAccepted(0, 11);
+        input.SetCursor(12);
+        input.OnEvent(ftxui::Event::Backspace); // "@src/main.c", caret 11
+        input.UpdateCompletionRange(0, 11);
+        input.OnEvent(ftxui::Event::ArrowLeft);
+        CHECK(input.CursorPosition() == 0, "Left steps over the accepted mention: %d", input.CursorPosition());
+    }
+
+    // The wiring uses IsAcceptedMention to keep the popup folded on that finished reference.
+    {
+        std::string text = "@src/main.c ";
+        edc::EdcInput input(&text, "");
+        input.MarkMentionAccepted(0, 11);
+        input.SetCursor(12);
+        input.OnEvent(ftxui::Event::Backspace); // "@src/main.c", caret 11
+        CHECK(input.IsAcceptedMention(0, 11), "the finished reference is still 'accepted' -> popup stays folded");
+    }
+
+    // But editing the accepted text itself retires the record: a genuinely re-typed path goes
+    // back to per-glyph editing and the popup may reopen. Change the text so it no longer matches.
+    {
+        std::string text = "@src/other.c ";
+        edc::EdcInput input(&text, "");
+        input.MarkMentionAccepted(0, 11); // accepted "@src/main.c" (11 chars), then text changed
+        CHECK(!input.IsAcceptedMention(0, 12), "a changed path is no longer the accepted one -> popup may reopen");
+        input.ClearCompletingMention();
+        input.SetCompletingMention(0, 12); // popup active on the now "@src/other.c" (12 chars)
+        input.SetCursor(12);
+        input.OnEvent(ftxui::Event::Backspace);
+        CHECK(text == "@src/other. ", "a re-typed path edits per glyph: '%s'", text.c_str());
+    }
+}
+
+/* Guard rails for the accept/completion bookkeeping. The invalid-range path of
+ * MarkMentionAccepted must drop any prior record rather than leave a stale one that could
+ * keep a popup folded over unrelated text; UpdateCompletionRange must recognise a still
+ * intact accepted mention (text unchanged) and disarm per-glyph editing for it. */
+static void test_mention_accept_bookkeeping_guards(void)
+{
+    std::printf("  mention accept bookkeeping: invalid ranges and intact accepted mentions\n");
+
+    // begin < 0: drop the record.
+    {
+        std::string text = "@src/main.c";
+        edc::EdcInput input(&text, "");
+        input.MarkMentionAccepted(0, 11);
+        CHECK(input.IsAcceptedMention(0, 11), "precondition: accepted before invalid call");
+        input.MarkMentionAccepted(-1, 11);
+        CHECK(!input.IsAcceptedMention(0, 11), "begin<0 clears the accepted record");
+    }
+
+    // end < begin: drop the record.
+    {
+        std::string text = "@src/main.c";
+        edc::EdcInput input(&text, "");
+        input.MarkMentionAccepted(0, 11);
+        input.MarkMentionAccepted(9, 4);
+        CHECK(!input.IsAcceptedMention(0, 11), "end<begin clears the accepted record");
+    }
+
+    // end beyond the text: drop the record.
+    {
+        std::string text = "@src/main.c";
+        edc::EdcInput input(&text, "");
+        input.MarkMentionAccepted(0, 11);
+        input.MarkMentionAccepted(0, static_cast<int>(text.size()) + 5);
+        CHECK(!input.IsAcceptedMention(0, 11), "end>size clears the accepted record");
+    }
+
+    // An intact accepted mention re-arming with recompute stays a whole atom: the accepted
+    // branch of UpdateCompletionRange disarms per-glyph editing. Mention is "@src/main.c".
+    {
+        std::string text = "@src/main.c";
+        edc::EdcInput input(&text, "");
+        input.MarkMentionAccepted(0, 11); // text unchanged after accept
+        input.SetCompletingMention(0, 11); // popup would re-arm
+        input.UpdateCompletionRange(0, 11); // intact accept -> disarm
+        input.SetCursor(11);
+        input.OnEvent(ftxui::Event::Backspace);
+        CHECK(text == "", "intact accepted mention still deletes whole after recompute: '%s'", text.c_str());
+    }
+}
+
 /* The two token kinds must be *visible*: a paste chip is purple on the code surface, an
  * `@mention` wears the link colour. Colours come from the palette the renderer uses, so the
  * test installs a fixed one and checks the screen cells (not the code path). */
@@ -907,6 +1139,10 @@ int main(void)
     test_paste_block_library();
     test_history_entry_removal();
     test_mention_atom();
+    test_completing_mention_edits_per_glyph();
+    test_finished_mention_guard();
+    test_accepted_mention_stays_atom();
+    test_mention_accept_bookkeeping_guards();
     test_token_colours();
     test_plain_text_colour();
     test_recalled_line_matches_typed();

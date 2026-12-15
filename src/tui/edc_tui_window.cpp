@@ -1643,6 +1643,10 @@ bool TUIWindow::HandleNormalEvent(::ftxui::Event event)
         if (event == ::ftxui::Event::Escape)
         {
             command_palette_.Close();
+            // Esc = "keep the text as typed, drop the completion": the mention is no longer
+            // being completed, so it becomes a whole token again. Close() does not recompute,
+            // so clear the range here or the next Backspace would still walk it glyph by glyph.
+            input_->ClearCompletingMention();
             return true;
         }
     }
@@ -1688,16 +1692,19 @@ bool TUIWindow::AcceptCompletion(bool take_selected)
         const std::string insert = command_palette_.MentionInsert();
         if (insert.empty())
             return false;
-        input_->ReplaceRange(command_palette_.trigger_begin(), input_->CursorPosition(), insert);
+        const int trigger = command_palette_.trigger_begin();
+        input_->ReplaceRange(trigger, input_->CursorPosition(), insert);
         if (insert.back() == '/')
         {
             RecomputeCommandPalette();
             return true;
         }
-        // The inserted `@path` is already one unit: a token's identity comes from the text
-        // (edc_token_style.hpp), so nothing has to be registered -- and the same holds for a
-        // mention typed by hand or recalled from history.
+        // A file was accepted: remember the exact `@path` (without the trailing space accept
+        // leaves) so it stays one editing unit even after that space is deleted and the path
+        // falls back to the end of the text. Completion is done, so drop the in-progress range.
+        input_->MarkMentionAccepted(trigger, trigger + static_cast<int>(insert.size()) - 1);
         command_palette_.Close();
+        input_->ClearCompletingMention();
         return true;
     }
 
@@ -1728,6 +1735,7 @@ void TUIWindow::RecomputeCommandPalette()
     if (input_->IsBrowsingHistory())
     {
         command_palette_.Close();
+        input_->ClearCompletingMention();
         return;
     }
 
@@ -1747,10 +1755,28 @@ void TUIWindow::RecomputeCommandPalette()
     const model::CommandPalette::MentionHit mention = model::CommandPalette::ParseMention(input_text_, cursor);
     if (app_ && mention.active)
     {
+        // A reference just accepted from the popup stays finished even after its trailing
+        // space is deleted and it falls back to the end of the text -- ParseMention reports it
+        // "active" there, but reopening the popup would be wrong (the user is deleting, not
+        // typing). The record is keyed by exact text, so genuine re-typing still reopens it.
+        if (input_->IsAcceptedMention(mention.begin, cursor))
+        {
+            command_palette_.Close();
+            input_->UpdateCompletionRange(mention.begin, cursor); // keeps it a whole atom
+            return;
+        }
         command_palette_.SetFileSource(app_->FileCandidates(session_model_->workdir(), mention.query));
         command_palette_.Update(input_text_, cursor);
+        // Arm per-glyph editing ONLY while the reference is still being TYPED. ParseMention
+        // reports "active" on a FINISHED reference's right edge too (caret just before its
+        // separating space) -- exactly where the user wants to delete / step over the whole
+        // thing. UpdateCompletionRange makes that distinction from the token state.
+        input_->UpdateCompletionRange(mention.begin, cursor);
         return;
     }
+    // Not an `@` reference under the caret: any completing range from a previous frame is
+    // stale (the caret moved off it, or it was replaced), so editing goes back to whole-token.
+    input_->ClearCompletingMention();
 
     // A command whose first argument names a resource (`/prompt <name>`, `/skill <name>`)
     // gets that vocabulary while it is in play, so a file added on disk is offered without a
