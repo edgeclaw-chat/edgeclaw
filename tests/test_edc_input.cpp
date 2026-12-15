@@ -850,6 +850,56 @@ static void test_accepted_mention_stays_atom(void)
     }
 }
 
+/* Guard rails for the accept/completion bookkeeping. The invalid-range path of
+ * MarkMentionAccepted must drop any prior record rather than leave a stale one that could
+ * keep a popup folded over unrelated text; UpdateCompletionRange must recognise a still
+ * intact accepted mention (text unchanged) and disarm per-glyph editing for it. */
+static void test_mention_accept_bookkeeping_guards(void)
+{
+    std::printf("  mention accept bookkeeping: invalid ranges and intact accepted mentions\n");
+
+    // begin < 0: drop the record.
+    {
+        std::string text = "@src/main.c";
+        edc::EdcInput input(&text, "");
+        input.MarkMentionAccepted(0, 11);
+        CHECK(input.IsAcceptedMention(0, 11), "precondition: accepted before invalid call");
+        input.MarkMentionAccepted(-1, 11);
+        CHECK(!input.IsAcceptedMention(0, 11), "begin<0 clears the accepted record");
+    }
+
+    // end < begin: drop the record.
+    {
+        std::string text = "@src/main.c";
+        edc::EdcInput input(&text, "");
+        input.MarkMentionAccepted(0, 11);
+        input.MarkMentionAccepted(9, 4);
+        CHECK(!input.IsAcceptedMention(0, 11), "end<begin clears the accepted record");
+    }
+
+    // end beyond the text: drop the record.
+    {
+        std::string text = "@src/main.c";
+        edc::EdcInput input(&text, "");
+        input.MarkMentionAccepted(0, 11);
+        input.MarkMentionAccepted(0, static_cast<int>(text.size()) + 5);
+        CHECK(!input.IsAcceptedMention(0, 11), "end>size clears the accepted record");
+    }
+
+    // An intact accepted mention re-arming with recompute stays a whole atom: the accepted
+    // branch of UpdateCompletionRange disarms per-glyph editing. Mention is "@src/main.c".
+    {
+        std::string text = "@src/main.c";
+        edc::EdcInput input(&text, "");
+        input.MarkMentionAccepted(0, 11); // text unchanged after accept
+        input.SetCompletingMention(0, 11); // popup would re-arm
+        input.UpdateCompletionRange(0, 11); // intact accept -> disarm
+        input.SetCursor(11);
+        input.OnEvent(ftxui::Event::Backspace);
+        CHECK(text == "", "intact accepted mention still deletes whole after recompute: '%s'", text.c_str());
+    }
+}
+
 /* The two token kinds must be *visible*: a paste chip is purple on the code surface, an
  * `@mention` wears the link colour. Colours come from the palette the renderer uses, so the
  * test installs a fixed one and checks the screen cells (not the code path). */
@@ -1092,6 +1142,7 @@ int main(void)
     test_completing_mention_edits_per_glyph();
     test_finished_mention_guard();
     test_accepted_mention_stays_atom();
+    test_mention_accept_bookkeeping_guards();
     test_token_colours();
     test_plain_text_colour();
     test_recalled_line_matches_typed();
