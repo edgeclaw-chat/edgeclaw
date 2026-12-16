@@ -81,6 +81,9 @@ static const char *const EDC_SCHEMA_SQL =
     "  foreground_group_id   INTEGER, /* groups.group_id, 0/NULL = none */"
     "  next_completion_seq   INTEGER NOT NULL DEFAULT 1,"
     "  is_active             INTEGER NOT NULL DEFAULT 0,"
+    /* v23: a closed tab keeps its data (is_open=0) but is not loaded as a tab. New sessions
+     * are created open; the v23 migration opens only the active one and leaves the rest closed. */
+    "  is_open               INTEGER NOT NULL DEFAULT 1,"
     "  memo_next_seq         INTEGER NOT NULL DEFAULT 0,"
     "  memo_next_entry_id    INTEGER NOT NULL DEFAULT 0,"
     "  memo_pruned_before    INTEGER NOT NULL DEFAULT 0,"
@@ -2722,7 +2725,9 @@ bool edc_state_store_session_message_count(int64_t session_id, size_t *out_count
     return ok;
 }
 
-bool edc_state_store_list_sessions(struct edc_session_row **out, int *n)
+/* Shared row collector for list_sessions / list_open_sessions. |open_only| adds the is_open
+ * filter; both shapes are identical so they share edc_session_rows_free. */
+static bool list_sessions_impl(struct edc_session_row **out, int *n, bool open_only)
 {
     if (out)
         *out = NULL;
@@ -2734,8 +2739,9 @@ bool edc_state_store_list_sessions(struct edc_session_row **out, int *n)
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(g_db,
                            "SELECT session_id, name, coalesce(created_at,0), "
-                           "coalesce(last_active,0), is_active "
-                           "FROM sessions ORDER BY created_at, session_id",
+                           "coalesce(last_active,0), is_active, is_open "
+                           "FROM sessions" /* WHERE is_open=1 for the tab strip */
+                           " ORDER BY created_at, session_id",
                            -1, &st, NULL) != SQLITE_OK)
         return false;
 
@@ -2744,6 +2750,9 @@ bool edc_state_store_list_sessions(struct edc_session_row **out, int *n)
     bool ok = true;
     while (sqlite3_step(st) == SQLITE_ROW)
     {
+        const bool is_open = sqlite3_column_int(st, 5) != 0;
+        if (open_only && !is_open)
+            continue;
         if (cnt == cap)
         {
             const int ncap = cap ? cap * 2 : 8;
@@ -2764,6 +2773,7 @@ bool edc_state_store_list_sessions(struct edc_session_row **out, int *n)
         r->created_at = (uint64_t)sqlite3_column_int64(st, 2);
         r->last_active = (uint64_t)sqlite3_column_int64(st, 3);
         r->is_active = sqlite3_column_int(st, 4) != 0;
+        r->is_open = is_open;
     }
     sqlite3_finalize(st);
 
@@ -2779,6 +2789,31 @@ bool edc_state_store_list_sessions(struct edc_session_row **out, int *n)
     if (n)
         *n = cnt;
     return true;
+}
+
+bool edc_state_store_list_sessions(struct edc_session_row **out, int *n)
+{
+    return list_sessions_impl(out, n, false);
+}
+
+bool edc_state_store_list_open_sessions(struct edc_session_row **out, int *n)
+{
+    return list_sessions_impl(out, n, true);
+}
+
+bool edc_state_store_set_session_open(int64_t session_id, bool open)
+{
+    if (!g_db || session_id <= 0)
+        return false;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(g_db, "UPDATE sessions SET is_open=? WHERE session_id=?", -1, &st, NULL) !=
+        SQLITE_OK)
+        return false;
+    sqlite3_bind_int(st, 1, open ? 1 : 0);
+    sqlite3_bind_int64(st, 2, (sqlite3_int64)session_id);
+    const bool ok = sqlite3_step(st) == SQLITE_DONE && sqlite3_changes(g_db) > 0;
+    sqlite3_finalize(st);
+    return ok;
 }
 
 bool edc_state_store_set_active_session(int64_t session_id)
@@ -2826,8 +2861,8 @@ bool edc_state_store_insert_session_new(const char *name, int64_t *out_session_i
 
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(g_db,
-                           "INSERT INTO sessions(name,created_at,last_active,workdir,updated_at) "
-                           "VALUES(?,?,?,'',?)",
+                           "INSERT INTO sessions(name,created_at,last_active,workdir,is_open,updated_at) "
+                           "VALUES(?,?,?,'',1,?)",
                            -1, &st, NULL) != SQLITE_OK)
         return false;
     const sqlite3_int64 now = (sqlite3_int64)time(NULL);

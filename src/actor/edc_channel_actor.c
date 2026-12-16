@@ -271,6 +271,17 @@ void edc_channel_notify_active_session(struct edc_actor *channel_actor, const ch
     edc_channel_publish(to, session_id, sdsnew("active"));
 }
 
+void edc_channel_notify_sessions_changed(struct edc_actor *channel_actor, const char *session_id)
+{
+    /* v23: the tab strip (which sessions are open) changed without necessarily changing the
+     * displayed one. Phase 4's dispatcher uses reason "sessions" to refresh the tab bar only. */
+    struct edc_reply_to to = {.channel_actor = channel_actor, .actor = channel_actor,
+                              .type = EDC_CHANNEL_MESSAGE_TASK_TREE_CHANGED_TYPE,
+                              .session_id = session_id};
+    const char *target = (session_id && *session_id) ? session_id : "sessions";
+    edc_channel_publish(to, target, sdsnew("sessions"));
+}
+
 static struct edc_reply_to edc_channel_to(struct edc_scheduler *sched, edc_channel_message_type type)
 {
     struct edc_reply_to to = {.channel_actor = g_channel, .actor = edc_scheduler_get_actor(sched),

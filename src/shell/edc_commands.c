@@ -364,7 +364,9 @@ static const struct edc_cmd_doc k_cmd_docs[] = {
      "start a new session bound to <dir> (the name is optional, the directory is not)",
      "Command arguments are split like a shell splits them, so a value containing spaces has to "
      "be quoted: `/session new dev 'D:\\my repo'`."},
-    {"Session", "/session switch <name>", "switch to another session", NULL},
+    {"Session", "/session switch <name>", "switch to another session (reopens a closed one)", NULL},
+    {"Session", "/session open <name>", "open a closed session as a new tab", NULL},
+    {"Session", "/session close [name]", "close a tab (keeps its data; default: current)", NULL},
     {"Session", "/session list", "list all sessions", NULL},
     {"Session", "/session info", "show the current session's details (name, id, directory)", NULL},
     {"Session", "/session status [id]", "show a session's runtime state (no id = the active session)",
@@ -730,30 +732,26 @@ static bool edc_commands_handle_session_switch(struct edc_session_manager *sm, s
         edc_commands_reply(to, "Usage: `/session switch <name_or_id>`");
         return true;
     }
-    struct edc_session *new_sess = edc_session_manager_find(sm, arg);
-    if (!new_sess)
-    {
-        sds reply = sdscatprintf(sdsempty(), "Session not found: `%s`", arg);
-        edc_commands_reply(to, reply);
-        sdsfree(reply);
-        return true;
-    }
     struct edc_session *old = edc_session_manager_get_active(sm);
-    if (old == new_sess)
+    /* B scheme: switch() reopens a closed-but-stored session when it is not among the tabs.
+     * Detect "already on it" without blocking that path: only short-circuit when the name/id
+     * resolves to the current tab. */
+    struct edc_session *resolved = edc_session_manager_find(sm, arg);
+    if (resolved && resolved == old)
     {
         sds reply =
-            sdscatprintf(sdsempty(), "Already on `[%s]` %s", edc_id_str(new_sess->session_id),
-                         edc_session_get_name(new_sess));
+            sdscatprintf(sdsempty(), "Already on `[%s]` %s", edc_id_str(resolved->session_id),
+                         edc_session_get_name(resolved));
         edc_commands_reply(to, reply);
         sdsfree(reply);
         return true;
     }
+
+    bool reopened = (resolved == NULL); /* may have been closed; switch() will reopen if so */
     /* The old session keeps running in the background, so no task is cancelled;
      * persist once now, since it will keep progressing. */
     if (old)
-    {
         edc_session_save_state_tagged(old, sched, "cmd:switch");
-    }
 
     if (!edc_session_manager_switch(sm, arg))
     {
@@ -762,7 +760,9 @@ static bool edc_commands_handle_session_switch(struct edc_session_manager *sm, s
         sdsfree(reply);
         return true;
     }
-    /* P3 ③: active_index is already updated by the switch; nothing else to change. */
+    struct edc_session *new_sess = edc_session_manager_get_active(sm);
+    if (!new_sess)
+        return true;
     /* Deserialize disk state only on first activation this run; an already-loaded
      * session keeps its in-memory object. */
     if (!new_sess->state_loaded)
@@ -773,7 +773,83 @@ static bool edc_commands_handle_session_switch(struct edc_session_manager *sm, s
     edc_commands_reply(to, reply);
     sdsfree(reply);
     cmd_notify_if_active_session_changed(sm, to.channel_actor, old);
+    /* A reopened session added a tab: tell the frontend to refresh the tab strip too. */
+    if (reopened)
+        edc_channel_notify_sessions_changed(to.channel_actor, edc_id_str(new_sess->session_id));
     edc_session_manager_evict_idle(sm, sched, 0);
+    return true;
+}
+
+/* v23: open a closed session as a new tab (without switching to it). */
+static bool edc_commands_handle_session_open(struct edc_session_manager *sm, struct edc_reply_to to, sds arg)
+{
+    if (!arg || sdslen(arg) == 0)
+    {
+        edc_commands_reply(to, "Usage: `/session open <name_or_id>`");
+        return true;
+    }
+    struct edc_session *old = edc_session_manager_get_active(sm);
+    struct edc_session *s = edc_session_manager_find(sm, arg);
+    if (s)
+    {
+        edc_commands_reply(to, "Session is already open.");
+        return true;
+    }
+    s = edc_session_manager_open(sm, arg);
+    if (!s)
+    {
+        sds reply = sdscatprintf(sdsempty(), "Session not found: `%s`", arg);
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+    sds reply = sdscatprintf(sdsempty(), "**Session opened** — `[%s]` %s (use `/session switch %s` to go there)",
+                             edc_id_str(s->session_id), edc_session_get_name(s), arg);
+    edc_commands_reply(to, reply);
+    sdsfree(reply);
+    (void)old;
+    edc_channel_notify_sessions_changed(to.channel_actor, edc_id_str(s->session_id));
+    return true;
+}
+
+/* v23: close a tab while keeping its data; reopenable with open/switch. */
+static bool edc_commands_handle_session_close(struct edc_session_manager *sm, struct edc_scheduler *sched,
+                                              struct edc_reply_to to, sds arg)
+{
+    struct edc_session *target = arg && sdslen(arg) ? edc_session_manager_find(sm, arg)
+                                                    : edc_session_manager_get_active(sm);
+    if (!target)
+    {
+        sds reply = sdscatprintf(sdsempty(), "Session not found: `%s`", arg ? arg : "(current)");
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+    /* Closing the active tab changes which session is displayed; capture it for the active
+     * notification. A closed background tab only changes the tab strip. */
+    struct edc_session *old = edc_session_manager_get_active(sm);
+    const bool was_active = (target == old);
+    sds stopped_id = sdsnew(edc_id_str(target->session_id));
+    sds stopped_name = sdsnew(edc_session_get_name(target));
+
+    if (!edc_session_manager_close(sm, stopped_id))
+    {
+        edc_commands_reply(to, "**Session** — cannot close the last tab.");
+        sdsfree(stopped_id);
+        sdsfree(stopped_name);
+        return true;
+    }
+    (void)sched;
+    sds reply = sdscatprintf(sdsempty(), "**Session tab closed** — `[%s]` %s (data kept, reopen with "
+                                         "`/session open %s`)",
+                             stopped_id, stopped_name, stopped_name);
+    edc_commands_reply(to, reply);
+    sdsfree(reply);
+    if (was_active)
+        cmd_notify_if_active_session_changed(sm, to.channel_actor, old);
+    edc_channel_notify_sessions_changed(to.channel_actor, NULL);
+    sdsfree(stopped_id);
+    sdsfree(stopped_name);
     return true;
 }
 
@@ -1033,6 +1109,28 @@ static void sub_session_switch(struct edc_session_manager *sm, struct edc_schedu
     (void)edc_commands_handle_session_switch(sm, sched, to, args->argv[0]);
 }
 
+static void sub_session_open(struct edc_session_manager *sm, struct edc_scheduler *sched, struct edc_reply_to to,
+                             struct edc_channel_message *message, const struct edc_sub_argv *args)
+{
+    (void)sched;
+    (void)message;
+    if (!sub_argv_exactly(to, args, 1, "Usage: `/session open <name_or_id>` (quote a name that contains spaces)"))
+        return;
+    (void)edc_commands_handle_session_open(sm, to, args->argv[0]);
+}
+
+static void sub_session_close(struct edc_session_manager *sm, struct edc_scheduler *sched, struct edc_reply_to to,
+                              struct edc_channel_message *message, const struct edc_sub_argv *args)
+{
+    (void)message;
+    if (args->argc > 1)
+    {
+        edc_commands_reply(to, "Usage: `/session close [name_or_id]`");
+        return;
+    }
+    (void)edc_commands_handle_session_close(sm, sched, to, args->argc == 1 ? args->argv[0] : NULL);
+}
+
 static void sub_session_list(struct edc_session_manager *sm, struct edc_scheduler *sched, struct edc_reply_to to,
                              struct edc_channel_message *message, const struct edc_sub_argv *args)
 {
@@ -1127,10 +1225,10 @@ struct edc_sub_argv_entry
 };
 
 static const struct edc_sub_argv_entry k_session_subs[] = {
-    {"new", sub_session_new},       {"switch", sub_session_switch}, {"list", sub_session_list},
-    {"info", sub_session_info},     {"status", sub_session_status}, {"save", sub_session_save},
-    {"stop", sub_session_stop},     {"remove", sub_session_remove}, {"rename", sub_session_rename},
-    {"memo", sub_session_memo},
+    {"new", sub_session_new},       {"switch", sub_session_switch}, {"open", sub_session_open},
+    {"close", sub_session_close},   {"list", sub_session_list},     {"info", sub_session_info},
+    {"status", sub_session_status}, {"save", sub_session_save},     {"stop", sub_session_stop},
+    {"remove", sub_session_remove}, {"rename", sub_session_rename}, {"memo", sub_session_memo},
 };
 
 static bool edc_commands_handle_session(struct edc_config *cfg, struct edc_session_manager *sm,
@@ -1143,9 +1241,9 @@ static bool edc_commands_handle_session(struct edc_config *cfg, struct edc_sessi
     /* No verb at all: the usage line, same shape as bare `/task` and `/group`. */
     if (!cmd || cmd->argc == 0)
     {
-        edc_commands_reply(to, "Usage: `/session` knows `new [name] <dir>`, `switch <name>`, `list`, `info`, "
-                               "`status [id]`, `save`, `stop`, `remove <name>`, `rename <old> <new>`, `memo`. "
-                               "Type `/help /session`.");
+        edc_commands_reply(to, "Usage: `/session` knows `new [name] <dir>`, `switch <name>`, `open <name>`, "
+                               "`close [name]`, `list`, `info`, `status [id]`, `save`, `stop`, `remove <name>`, "
+                               "`rename <old> <new>`, `memo`. Type `/help /session`.");
         return true;
     }
 
@@ -1158,8 +1256,8 @@ static bool edc_commands_handle_session(struct edc_config *cfg, struct edc_sessi
         return true;
     }
 
-    edc_commands_reply(to, "**Unknown `/session` subcommand.** Try: `new`, `switch`, `list`, `info`, `status`, "
-                           "`save`, `stop`, `remove`, `rename`.");
+    edc_commands_reply(to, "**Unknown `/session` subcommand.** Try: `new`, `switch`, `open`, `close`, `list`, "
+                           "`info`, `status`, `save`, `stop`, `remove`, `rename`.");
     return true;
 }
 

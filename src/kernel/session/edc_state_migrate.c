@@ -834,6 +834,65 @@ static bool verify_v22(sqlite3 *db, char *err, size_t cap)
     return true;
 }
 
+static bool step_v22_to_v23(sqlite3 *db, char *err, size_t cap)
+{
+    /* v23 gives each session an is_open flag: a tab strip shows only open sessions, while a
+     * closed one keeps all its data and can be reopened. The column defaults to 0 (closed), then
+     * exactly the active session is opened -- so an upgrade lands with ONE tab, the one the user
+     * was looking at, not a screenful of resurrected tabs. Idempotent via has_column so a
+     * half-applied step can be repaired on retry: the UPDATE is harmless to re-run (it sets the
+     * same active row open again) and never closes a session the user opened meanwhile. */
+    if (has_column(db, "sessions", "is_open"))
+        return true;
+    if (!run_sql(db, "ALTER TABLE sessions ADD COLUMN is_open INTEGER NOT NULL DEFAULT 0",
+                 "add sessions.is_open (v23)", err, cap))
+        return false;
+    /* Synthetic migration fixtures build a minimal sessions table (only session_id/workdir)
+     * to test the task-side steps; they have no is_active column. Guard the backfill so those
+     * fixtures still migrate -- a real v22 database always has is_active. */
+    if (!has_column(db, "sessions", "is_active"))
+        return true;
+    return run_sql(db, "UPDATE sessions SET is_open=1 WHERE is_active=1",
+                   "open active session (v23)", err, cap);
+}
+
+static bool verify_v23(sqlite3 *db, char *err, size_t cap)
+{
+    if (!has_column(db, "sessions", "is_open"))
+    {
+        set_err(err, cap, "v23 is stamped but sessions lacks is_open");
+        return false;
+    }
+    /* Minimal synthetic fixtures have no is_active; for them the column's presence is all
+     * there is to verify (the real-schema case is covered by the dedicated v23 test). */
+    if (!has_column(db, "sessions", "is_active"))
+        return true;
+    sqlite3_int64 active = 0;
+    if (!query_one_int(db, "SELECT count(*) FROM sessions WHERE is_active=1", &active, err, cap))
+        return false;
+    sqlite3_int64 active_and_open = 0;
+    if (!query_one_int(db, "SELECT count(*) FROM sessions WHERE is_active=1 AND is_open=1",
+                       &active_and_open, err, cap))
+        return false;
+    /* The active session must be open after migration. Using active-vs-(active AND open)
+     * (rather than open-vs-active) means a missing backfill is caught even when there are no
+     * other open rows: active=1 but active_and_open=0. */
+    if (active_and_open != active)
+    {
+        set_err(err, cap, "v23: the active session was not opened");
+        return false;
+    }
+    sqlite3_int64 open = 0;
+    if (!query_one_int(db, "SELECT count(*) FROM sessions WHERE is_open=1", &open, err, cap))
+        return false;
+    if (open > active)
+    {
+        set_err(err, cap, "v23: more sessions are open than are active");
+        return false;
+    }
+    return true;
+}
+
 static const struct edc_migration EDC_MIGRATIONS[] = {
     {7, step_v7_to_v8, verify_v8},
     {8, step_v8_to_v9, verify_v9},
@@ -850,6 +909,7 @@ static const struct edc_migration EDC_MIGRATIONS[] = {
     {19, step_v19_to_v20, verify_v20},
     {20, step_v20_to_v21, verify_v21},
     {21, step_v21_to_v22, verify_v22},
+    {22, step_v22_to_v23, verify_v23},
     {0, NULL, NULL},
 };
 

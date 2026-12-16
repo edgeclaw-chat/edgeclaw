@@ -53,6 +53,14 @@ extern struct edc_session *edc_session_manager_create_ex(struct edc_session_mana
 
 extern bool edc_session_manager_switch(struct edc_session_manager *sm, const char *name_or_id);
 
+/* v23 tab lifecycle. A closed session keeps its data in the store but is not loaded as a tab.
+ * open(): if the session exists in the store (by name or numeric id) but is closed, mark it open
+ * and load it into the in-memory tab strip; a no-op when it is already open. Returns the session
+ * now occupying the tab, or NULL when no such session exists. close(): mark closed and drop the
+ * tab (data preserved); the last open tab cannot be closed. */
+extern struct edc_session *edc_session_manager_open(struct edc_session_manager *sm, const char *name_or_id);
+extern bool edc_session_manager_close(struct edc_session_manager *sm, const char *name_or_id);
+
 extern bool edc_session_manager_stop(struct edc_session_manager *sm, const char *name_or_id);
 
 extern bool edc_session_manager_rename(struct edc_session_manager *sm, const char *name_or_id, const char *new_name);
