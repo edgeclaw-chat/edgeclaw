@@ -255,12 +255,13 @@ void TestSessionTabs()
     edc::control::ChannelDispatcher d(chat, session, host);
     session.Reset("2");
 
-    const char *json = R"([{"session_id":"1","name":"alpha","is_active":false},)"
-                       R"({"session_id":"2","name":"beta","is_active":true}])";
+    const char *json = R"([{"session_id":"1","name":"alpha","is_active":false,"busy":true},)"
+                       R"({"session_id":"2","name":"beta","is_active":true,"busy":false}])";
     d.OnSessionTabs(json);
     Check(session.tabs().size() == 2, "SESSION_TABS payload → 两个 tab");
     Check(session.tabs()[0].id == "1" && session.tabs()[0].name == "alpha", "tab 字段解析 (id/name)");
     Check(session.tabs()[1].active, "is_active 解析");
+    Check(session.tabs()[0].busy && !session.tabs()[1].busy, "busy 解析 (各 tab 独立)");
     Check(host.tab_refreshes == 1, "收到 tab 列表 → 请求重绘一次");
     Check(session.displayed_id() == "2", "tab 更新不改变 displayed_id");
 

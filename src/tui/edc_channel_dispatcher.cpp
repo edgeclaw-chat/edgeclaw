@@ -82,12 +82,14 @@ void ChannelDispatcher::OnSessionTabs(const std::string &payload_json)
             const cJSON *id = cJSON_GetObjectItemCaseSensitive(item, "session_id");
             const cJSON *name = cJSON_GetObjectItemCaseSensitive(item, "name");
             const cJSON *active = cJSON_GetObjectItemCaseSensitive(item, "is_active");
+            const cJSON *busy = cJSON_GetObjectItemCaseSensitive(item, "busy");
             if (!cJSON_IsString(id) || !id->valuestring)
                 continue;
             model::SessionTab tab;
             tab.id = id->valuestring;
             tab.name = cJSON_IsString(name) && name->valuestring ? name->valuestring : "";
             tab.active = cJSON_IsBool(active) && cJSON_IsTrue(active);
+            tab.busy = cJSON_IsBool(busy) && cJSON_IsTrue(busy);
             tabs.push_back(std::move(tab));
         }
     }

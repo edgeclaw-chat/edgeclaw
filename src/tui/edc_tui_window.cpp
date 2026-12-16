@@ -1195,9 +1195,11 @@ void TUIWindow::TickAnimations()
     if (tabs.empty())
         return ::ftxui::text("");
 
-    // The active tab is marked by two coloured brackets -- "▐ name ▌" -- with the label in the
-    // normal foreground. No background fill: only the two bracket glyphs wear the accent. Inactive
-    // tabs are plain text. This is the familiar tabline look, without a solid highlight block.
+    // Neovim's default tabline, literally: "[1] name   2 name   3 name". The active tab's
+    // number is bracketed and the label is bright + bold; inactive tabs are just a bare number
+    // plus name in dim ink. That is the whole design -- no fill, no band, no glyphs, no flex.
+    // (The earlier bg-band version stretched one tab across half the row: `flex` + `bgcolor`
+    // painted and expanded the whole element. Here every tab is exactly as wide as its text.)
     ::ftxui::Elements cells;
     for (size_t i = 0; i < tabs.size(); i++)
     {
@@ -1206,15 +1208,15 @@ void TUIWindow::TickAnimations()
         const bool active = tabs[i].id == session_model_->displayed_id();
         const std::string label = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
         if (i > 0)
-            cells.push_back(::ftxui::text("  "));
-        if (active)
-        {
-            cells.push_back(::ftxui::text("▐") | ::ftxui::color(pal.accent));
-            cells.push_back(::ftxui::text(" " + label + " ") | ::ftxui::color(pal.text) | ::ftxui::bold);
-            cells.push_back(::ftxui::text("▌") | ::ftxui::color(pal.accent));
-        }
-        else
-            cells.push_back(::ftxui::text(label) | ::ftxui::color(pal.text));
+            cells.push_back(::ftxui::text("   "));
+        const std::string num = std::to_string(i + 1);
+        // A running session gets a small accent dot before its number; an idle one shows nothing,
+        // so the tabline stays as quiet as the nvim original until something is actually working.
+        if (tabs[i].busy)
+            cells.push_back(::ftxui::text("● ") | ::ftxui::color(pal.accent));
+        cells.push_back(active ? ::ftxui::text("[" + num + "] " + label)
+                                     | ::ftxui::color(pal.text) | ::ftxui::bold
+                               : ::ftxui::text(num + " " + label) | ::ftxui::color(pal.text_dim));
     }
     return ::ftxui::hbox(std::move(cells));
 }

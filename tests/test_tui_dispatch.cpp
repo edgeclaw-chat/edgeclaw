@@ -327,53 +327,67 @@ void TestSessionTabsRender(edc::TUIWindow &win)
 {
     std::cout << "Session tab 条渲染\n";
     const std::string payload =
-        std::string("[{\"session_id\":\"") + kShown + "\",\"name\":\"HARNESSTAB_ACTIVE\",\"is_active\":true}," +
-        "{\"session_id\":\"" + kOther + "\",\"name\":\"HARNESSTAB_OTHER\",\"is_active\":false}]";
+        std::string("[{\"session_id\":\"") + kShown +
+        "\",\"name\":\"HARNESSTAB_ACTIVE\",\"is_active\":true,\"busy\":true}," +
+        "{\"session_id\":\"" + kOther + "\",\"name\":\"HARNESSTAB_OTHER\",\"is_active\":false,\"busy\":false}]";
     Feed(win, MakeMsg(HARNESS_MSG_SESSION_TABS, payload.c_str(), nullptr));
     const std::string frame = FrameOf(win);
     Check(Has(frame, "HARNESSTAB_ACTIVE"), "active tab 名字上屏");
     Check(Has(frame, "HARNESSTAB_OTHER"), "另一个 tab 名字也上屏");
 
-    // The active tab is "▐ name ▌": two accent-coloured brackets around a normal-ink bold
-    // label, with NO background fill. Inactive tabs are plain normal text.
+    // Bufferline style: each tab has a stable number, the active one wears an accent '▎'
+    // Neovim-style compact tabline: "[1] name" active (bright + bold), "2 name" inactive (dim).
+    // No fill, no band, no stretching -- each tab is exactly as wide as its text.
     auto screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
     for (int pass = 0; pass < 3; pass++)
     {
         screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
         ::ftxui::Render(screen, win.OnRender());
     }
-    const ftxui::Color badge = edc::style::input_frame_color(edc::style::palette());
-    const ftxui::Color accent = edc::style::palette().accent;
     const ftxui::Color text = edc::style::palette().text;
+    const ftxui::Color dim = edc::style::palette().text_dim;
     const size_t a = frame.find("HARNESSTAB_ACTIVE");
     const size_t b = frame.find("HARNESSTAB_OTHER");
-    bool active_normal_ink = false, active_bold = false, active_no_fill = false;
-    bool inactive_normal_ink = false;
+    bool active_normal_ink = false, active_bold = false;
+    bool inactive_dim_ink = false;
     if (a != std::string::npos)
         for (size_t x = a; x < a + std::string("HARNESSTAB_ACTIVE").size() && x < (size_t)screen.dimx(); ++x)
         {
             const auto &c = screen.CellAt((int)x, 0);
             if (c.foreground_color == text) active_normal_ink = true;
             if (c.bold) active_bold = true;
-            if (c.background_color != badge) active_no_fill = true;
         }
     if (b != std::string::npos)
         for (size_t x = b; x < b + std::string("HARNESSTAB_OTHER").size() && x < (size_t)screen.dimx(); ++x)
-            if (screen.CellAt((int)x, 0).foreground_color == text)
-                inactive_normal_ink = true;
-    // Find the two bracket glyphs on row 0 and confirm they wear the accent.
-    bool left_bracket = false, right_bracket = false, bracket_accent = false;
+            if (screen.CellAt((int)x, 0).foreground_color == dim)
+                inactive_dim_ink = true;
+    // No stretching: between the two labels there is only the separator + the inactive tab's
+    // number ("   2 "), not a huge run of spaces (the earlier flex version ate half the line).
+    const std::string gap = (a != std::string::npos && b != std::string::npos && b > a)
+                                ? frame.substr(a + std::string("HARNESSTAB_ACTIVE").size(),
+                                               b - a - std::string("HARNESSTAB_ACTIVE").size())
+                                : std::string();
+    Check(Has(frame, "[1] HARNESSTAB_ACTIVE") && Has(frame, "2 HARNESSTAB_OTHER"),
+          "nvim 形式：活动 [N] 名字，非活动 N 名字");
+    Check(active_normal_ink && active_bold, "活动项亮字 + 加粗");
+    Check(inactive_dim_ink, "非活动项 dim 字色");
+    Check(gap == "   2 ", "tab 紧凑不拉伸，中间只有编号（实测 \"" + gap + "\"）");
+
+    // The busy active tab carries an accent '●' before its number; the idle one does not.
+    bool busy_dot = false, dot_accent = false;
+    const ftxui::Color accent = edc::style::palette().accent;
     for (int x = 0; x < screen.dimx(); ++x)
     {
         const auto &c = screen.CellAt(x, 0);
-        if (c.character == "▐") { left_bracket = true; if (c.foreground_color == accent) bracket_accent = true; }
-        if (c.character == "▌") right_bracket = true;
+        if (c.character == "●")
+        {
+            busy_dot = true;
+            if (c.foreground_color == accent)
+                dot_accent = true;
+        }
     }
-    Check(left_bracket && right_bracket, "active tab 用 ▐ … ▌ 边界");
-    Check(bracket_accent, "边界用 accent 色");
-    Check(active_normal_ink && active_bold, "active 标签正常字色 + 加粗");
-    Check(active_no_fill, "active 没有整块背景高亮");
-    Check(inactive_normal_ink, "inactive tab 是纯文字正常字色");
+    Check(busy_dot, "busy tab 显示运行状态图标 ●");
+    Check(dot_accent, "状态图标用 accent 色");
 }
 
 // 快照 → 侧栏。**这条是 task 558 那个 M1 缺口的判据**：分类器坏掉时它必须红。
