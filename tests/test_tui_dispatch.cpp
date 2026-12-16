@@ -344,10 +344,27 @@ void TestSessionTabsRender(edc::TUIWindow &win)
         ::ftxui::Render(screen, win.OnRender());
     }
     int badge_cells = 0;
+    int dim_cells = 0;
+    const ftxui::Color dim = edc::style::palette().text_dim;
     for (int x = 0; x < screen.dimx(); ++x)
-        if (screen.CellAt(x, 0).background_color == badge)
+    {
+        const auto &cell = screen.CellAt(x, 0);
+        if (cell.background_color == badge)
             badge_cells++;
+        if (cell.foreground_color == dim)
+            dim_cells++;
+    }
     Check(badge_cells > 0, "active tab 用输入框徽标同款的填充色 (背景=badge)");
+    Check(dim_cells > 0, "inactive tab 用暗色文字 (亮度区分 active)");
+    // Only the gap BETWEEN the two tab names is ours; a "|" further right belongs to a chat
+    // overlay on row 0, not to the tab strip.
+    const size_t a = frame.find("HARNESSTAB_ACTIVE");
+    const size_t b = frame.find("HARNESSTAB_OTHER");
+    const std::string gap = (a != std::string::npos && b != std::string::npos && b > a)
+                                ? frame.substr(a + std::string("HARNESSTAB_ACTIVE").size(),
+                                               b - a - std::string("HARNESSTAB_ACTIVE").size())
+                                : std::string();
+    Check(gap.find("│") == std::string::npos, "tab 之间没有 │ 分隔符");
 }
 
 // 快照 → 侧栏。**这条是 task 558 那个 M1 缺口的判据**：分类器坏掉时它必须红。
