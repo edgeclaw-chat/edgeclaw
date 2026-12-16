@@ -3988,6 +3988,8 @@ static const struct edc_keybinding_default EDC_KEYBINDING_DEFAULTS[] = {
     {"help",                "<C-H>",         "normal",  "Show the keybinding help"},
     {"session.next",        "<C-PageDown>",  "normal",  "Next session tab"},
     {"session.prev",        "<C-PageUp>",    "normal",  "Previous session tab"},
+    {"session.new",         "<C-N>",         "normal",  "Create a new session tab"},
+    {"session.close",       "<C-W>",         "normal",  "Close the current tab (keeps data)"},
     {"session.jump_1",      "<C-1>",         "normal",  "Jump to session tab 1"},
     {"session.jump_2",      "<C-2>",         "normal",  "Jump to session tab 2"},
     {"session.jump_3",      "<C-3>",         "normal",  "Jump to session tab 3"},

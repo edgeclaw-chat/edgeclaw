@@ -146,22 +146,22 @@ static void test_crud(void)
     CHECK(sm != NULL, "manager/store created");
 
     /* Override session.next in the normal scope. */
-    CHECK(edc_state_store_keybinding_set("session.next", "<C-N>", "normal", true), "set override accepted");
+    CHECK(edc_state_store_keybinding_set("session.next", "<C-J>", "normal", true), "set override accepted");
     struct edc_keybinding_row *rows = NULL;
     int n = 0;
     CHECK(edc_state_store_keybinding_list(&rows, &n), "list succeeds");
     const struct edc_keybinding_row *r = find_row(rows, n, "session.next");
-    CHECK(r && strcmp(r->chord, "<C-N>") == 0, "override chord stored");
+    CHECK(r && strcmp(r->chord, "<C-J>") == 0, "override chord stored");
     CHECK(r && !r->is_default, "override row is marked non-default");
     CHECK(sql_int("SELECT count(*) FROM keybindings WHERE is_default=0") == 1, "exactly one override row");
     edc_keybinding_rows_free(rows, n);
 
     /* Collision: bind another action to the SAME chord+scope -> UNIQUE rejects. */
-    CHECK(!edc_state_store_keybinding_set("session.prev", "<C-N>", "normal", true),
+    CHECK(!edc_state_store_keybinding_set("session.prev", "<C-J>", "normal", true),
           "duplicate (scope,chord) is rejected");
 
     /* Same chord in a DIFFERENT scope is allowed (vim mode-scoped binding). */
-    CHECK(edc_state_store_keybinding_set("session.prev", "<C-N>", "palette", true),
+    CHECK(edc_state_store_keybinding_set("session.prev", "<C-J>", "palette", true),
           "same chord in a different scope is allowed");
 
     /* reset one action: session.next goes back to its default; the palette override stays. */
