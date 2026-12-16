@@ -1,6 +1,6 @@
 # Session Tab 与统一 Keymap 设计稿
 
-> 状态：**设计稿，待拍板确认后实施**（对应 m496 两条 TODO）
+> 状态：**已实施并推送**（对应 m496 两条 TODO；分支 feat/session-tabs-keymap，未开 PR）
 > 目标读者：改 `src/tui`（tab 条 / 按键分派）、`src/kernel/session`（schema / session 生命周期）、`src/shell`（命令）的人
 > 约定：先出设计再实施（m88-I 做全不做 MVP）；确认后才动代码。
 
@@ -186,4 +186,21 @@ open/close/remove/rename 另发 `reason="sessions"` → 前端只刷新 tab 条�
   `SESSION_TABS`：AppFacade 请求 → scheduler 在 actor 线程读 `list_open_sessions()` 并序列化 →
   回传 → dispatcher 更新 SessionModel 的 tab 列表。
 - Phase 3 的「分派收口」并入 Phase 4，与 tab UI / 快捷键一起接线验证。
-- Phase 0–3 已实施并推送（commits 8e46fbb / 35a1be9 / 0716872）；Phase 4 进行中。
+
+### 实施结果（已推送 commits）
+
+| 提交 | 内容 |
+|---|---|
+| `8e46fbb` | v23 is_open + open/close/B-scheme switch + 迁移/测试 |
+| `35a1be9` | v24 keybindings 表 + CRUD + seed + 测试 |
+| `0716872` | keymap 核心（chord 归一化 / Resolve / Describe）+ 测试 |
+| `bdb287e` | SESSION_TABS actor 请求-响应全链路 + 测试 |
+| `a79da1e` | /keymap list\|set\|unset\|reset 命令 + 测试 |
+| `06c3c6d` | 顶部 tab 条 + keymap 分派收口 + 帧断言 |
+
+验证：全量 202/203（唯一失败 test_chat_bubbles 是 virtiofs TMPDIR 环境问题，TMPDIR=/tmp 单跑通过）；
+改动相关 7 个目标 ASan 7/7；portability/notices 检查通过。
+
+**覆盖边界（诚实记录）**：快捷键 → 命令**发送**那条路径由 keymap 的 Resolve 单测 + tab 帧断言 +
+全量 TUI 回归间接覆盖，**没有** actor 级直接捕获发出的 `/session switch` 命令；鼠标点击 tab 切换
+尚未实现（当前只有快捷键切换），与设计稿 §3.4 的鼠标入口有差距——作为后续项。
