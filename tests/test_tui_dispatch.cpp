@@ -22,6 +22,7 @@
 //      runner 线程上（Post() 的 else 分支），会和本测试自己的断言抢同一个 widget。
 
 #include "edc_tui_window.hpp"
+#include "edc_state_store.h"
 #include "edc_chat_bubble_page.hpp"
 #include "edc_clipboard.hpp"
 #include "edc_compat.h"
@@ -654,6 +655,35 @@ void TestAltEnterInsertsNewline(edc::TUIWindow &win)
     // 收尾：提交清掉最后一条草稿。
     win.OnEvent(::ftxui::Event::Return);
     Check(Has(FrameOf(win), "Type a message"), "最后一条用例提交后输入框清空");
+}
+
+// A re-bound input-class action must actually fire on its new key, and the old key must stop
+// firing it. Rebind submit from <CR> to <C-K>, reload, and drive real events through OnEvent.
+void TestRebindTakesEffect(edc::TUIWindow &win)
+{
+    std::cout << "输入类按键改绑后生效\n";
+    const bool set_ok = edc_state_store_keybinding_set("submit", "<C-K>", "normal", true);
+    Check(set_ok, "改绑 submit → <C-K> 写入 store");
+    win.ReloadKeymap();
+
+    // Type a draft, then press the NEW key: it must submit (input box cleared).
+    for (char c : std::string("REBIND_ONE"))
+        win.OnEvent(::ftxui::Event::Character(std::string(1, c)));
+    Check(!Has(FrameOf(win), "Type a message"), "草稿在输入框里");
+    win.OnEvent(::ftxui::Event::CtrlK);
+    Check(Has(FrameOf(win), "Type a message"), "新键 <C-K> 触发提交（输入框清空）");
+
+    // The OLD key <CR> must no longer submit: type another draft and press Enter, the draft stays.
+    for (char c : std::string("REBIND_TWO"))
+        win.OnEvent(::ftxui::Event::Character(std::string(1, c)));
+    Check(!Has(FrameOf(win), "Type a message"), "第二条草稿在输入框里");
+    win.OnEvent(::ftxui::Event::Return);
+    Check(!Has(FrameOf(win), "Type a message"), "旧键 <CR> 不再提交（草稿仍在）");
+
+    // Clean up: restore defaults so later cases see the original bindings.
+    win.OnEvent(::ftxui::Event::CtrlK); // submit the leftover draft via the still-bound key
+    edc_state_store_keybinding_reset("submit");
+    win.ReloadKeymap();
 }
 
 void TestUserInputIsEchoedImmediately(edc::TUIWindow &win)
@@ -1473,6 +1503,7 @@ int main()
     TestUnknownMessageIgnored(win);
     TestFocusInRestoresCaret(win);
     TestAltEnterInsertsNewline(win);
+    TestRebindTakesEffect(win);
     TestUserInputIsEchoedImmediately(win);
     TestTaskHistoryPayloadBecomesBubbles(win);
     TestHistoryMarksTaskRead(win);

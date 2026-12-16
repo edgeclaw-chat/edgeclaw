@@ -77,6 +77,14 @@ class Keymap
     /* The chord currently bound to |action| in |scope|, or "" when unbound. */
     std::string ChordFor(Scope scope, const std::string &action) const;
 
+    /* The built-in default chord for |action| (from the shared default table), or "" when the
+     * action has no default. Used to translate a re-bound key back to its canonical event. */
+    std::string DefaultChordFor(const std::string &action);
+
+    /* Is |chord| a built-in default that its action has since been rebound away from? Such a key
+     * must be swallowed so the old default no longer fires after a rebind. */
+    bool IsStaleDefault(Scope scope, const std::string &chord) const;
+
     /* One help line per binding in |scope|: "<chord>  <help>". */
     std::vector<std::string> Describe(Scope scope) const;
 

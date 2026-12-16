@@ -102,6 +102,10 @@ class TUIWindow : public ::ftxui::ComponentBase, public control::IChannelHost, p
     // by main()'s top-level CatchEvent -- Ctrl+C never reaches OnEvent.
     bool OnInterrupt();
 
+    // Reload key bindings from the store (after /keymap set; also used by tests to inject a
+    // rebind without restarting).
+    void ReloadKeymap();
+
     // ── IChannelHost hooks ───────────────────────────────────────
     // Called by ChannelDispatcher for the view actions that live outside the
     // models; events themselves are handled by the dispatcher (the AppFacade

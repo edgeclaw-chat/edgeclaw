@@ -512,7 +512,7 @@ TUIWindow::TUIWindow(int sandbox_override, int memo_extract_override, int mcp_ov
     // v23: learn the open-session tab strip the same way (actor read, no direct store access).
     RequestSessionTabs();
     // v24: load the persisted keymap (falls back to built-in defaults with no store).
-    keymap_.LoadFromStore();
+    ReloadKeymap();
 }
 
 void TUIWindow::Submit()
@@ -907,6 +907,11 @@ void TUIWindow::RequestSessionTabs()
 void TUIWindow::RefreshSessionTabs()
 {
     RequestFrame();
+}
+
+void TUIWindow::ReloadKeymap()
+{
+    keymap_.LoadFromStore();
 }
 
 bool TUIWindow::HandleKeymapAction(const std::string &action, const std::string &chord)
@@ -1794,17 +1799,37 @@ bool TUIWindow::HandleNormalEvent(::ftxui::Event event)
         }
     }
 
-    // v24: window-level actions from the configurable keymap. Only the actions that change
-    // the WINDOW/session are consumed here; input-class bindings (backspace, arrows, ...) stay
-    // on their existing EdcInput path so their mention/history edge cases are untouched. The
-    // completion popup above owns its keys, so a session chord pressed while completing does
-    // not fire. Printable characters never reach this code (Normalize returns "" for them).
+    // v24: configurable keymap for input-class and window-level keys. Printable characters never
+    // reach this code (Normalize returns ""), and the completion popup above owns its keys.
+    // Two cases:
+    //   * window-level actions (session/help) are executed here;
+    //   * input-class actions are honoured by REWRITING a re-bound key to its default event and
+    //     then letting the existing logic below handle it. When the binding is still the default,
+    //     the rewrite is a no-op, so every mention/history/popup edge case behaves exactly as
+    //     before -- only a user rebind changes which physical key reaches a given action.
     {
         const std::string chord = edc::keymap::Normalize(event);
         if (!chord.empty())
         {
-            const std::string action = keymap_.Resolve(edc::keymap::Scope::Normal, chord);
-            if (!action.empty() && HandleKeymapAction(action, chord))
+            const auto scope = edc::keymap::Scope::Normal;
+            const std::string action = keymap_.Resolve(scope, chord);
+            if (!action.empty())
+            {
+                if (HandleKeymapAction(action, chord))
+                    return true;
+                // Not a window-level action: translate a re-bound input key back to the event
+                // the built-in logic expects.
+                const std::string def = keymap_.DefaultChordFor(action);
+                if (!def.empty() && def != chord)
+                {
+                    const ::ftxui::Event canonical = edc::keymap::FromChord(def);
+                    if (canonical != ::ftxui::Event())
+                        event = canonical;
+                }
+            }
+            else if (keymap_.IsStaleDefault(scope, chord))
+                // This key used to be an input action's default but that action moved away; the
+                // old hard-coded branch below must not fire it any more.
                 return true;
         }
     }

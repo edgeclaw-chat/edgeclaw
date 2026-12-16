@@ -94,6 +94,8 @@ static void test_defaults(void)
     CHECK(km.Resolve(Scope::Normal, "<CR>") == edc::keymap::action::kSubmit, "submit default resolves");
     CHECK(km.Resolve(Scope::Palette, "<Up>") == "palette.up", "palette scope has its own binding");
     CHECK(km.ChordFor(Scope::Normal, edc::keymap::action::kSessionNext) == "<C-PageDown>", "reverse lookup works");
+    CHECK(km.DefaultChordFor("submit") == "<CR>", "default chord lookup works");
+    CHECK(!km.IsStaleDefault(Scope::Normal, "<CR>"), "an unmodified default is not stale");
 
     auto help = km.Describe(Scope::Normal);
     bool found = false;

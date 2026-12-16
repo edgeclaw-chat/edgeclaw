@@ -324,6 +324,34 @@ std::string Keymap::ChordFor(Scope scope, const std::string &action) const
     return it == action_to_chord_.end() ? "" : it->second;
 }
 
+std::string Keymap::DefaultChordFor(const std::string &action)
+{
+    int n = 0;
+    const struct edc_keybinding_default *defs = edc_keybinding_defaults(&n);
+    for (int i = 0; i < n; i++)
+        if (defs[i].action_id == action)
+            return defs[i].chord;
+    return "";
+}
+
+bool Keymap::IsStaleDefault(Scope scope, const std::string &chord) const
+{
+    int n = 0;
+    const struct edc_keybinding_default *defs = edc_keybinding_defaults(&n);
+    for (int i = 0; i < n; i++)
+    {
+        Scope def_scope = Scope::Normal;
+        ParseScope(defs[i].scope, &def_scope);
+        if (def_scope != scope || defs[i].chord != chord)
+            continue;
+        // This chord is the action's built-in default. If the action now sits on a different
+        // chord (or is unbound), this key is stale and must not trigger the old behaviour.
+        if (ChordFor(scope, defs[i].action_id) != defs[i].chord)
+            return true;
+    }
+    return false;
+}
+
 std::vector<std::string> Keymap::Describe(Scope scope) const
 {
     std::vector<std::string> lines;
