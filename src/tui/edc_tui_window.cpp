@@ -1205,8 +1205,10 @@ void TUIWindow::TickAnimations()
         // it is the one whose transcript is on screen.
         const bool active = tabs[i].id == session_model_->displayed_id();
         const std::string label = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
-        // One space of padding on each side of every block, no separator: neighbouring labels
-        // are exactly two cells apart (the trailing pad of one + the leading pad of the next).
+        // One space of padding on each side of every block plus one separator: neighbouring
+        // labels are three cells apart.
+        if (i > 0)
+            cells.push_back(::ftxui::text(" "));
         if (active)
             cells.push_back(::ftxui::text(" " + label + " ") | ::ftxui::bgcolor(badge) | ::ftxui::color(ink) |
                             ::ftxui::bold);
