@@ -317,6 +317,14 @@ inline ::ftxui::Color input_frame_color(const Palette &pal)
     return ::ftxui::Color::Interpolate(kInputFrameFade, pal.accent, ::ftxui::Color::RGB(0, 0, 0));
 }
 
+// The same accent mixed much further towards black: the "off" state of the input-frame badge.
+// Used for inactive session tabs so both states are the same hue at two brightnesses.
+constexpr float kFrameDimFade = 0.82f;
+inline ::ftxui::Color input_frame_color_dim(const Palette &pal)
+{
+    return ::ftxui::Color::Interpolate(kFrameDimFade, pal.accent, ::ftxui::Color::RGB(0, 0, 0));
+}
+
 // The prompt glyph sits one step darker again: a single cell at the badge's brightness reads as
 // a lamp next to dim body text, and the glyph only has to mark where typing starts.
 constexpr float kInputPromptFade = 0.72f;
