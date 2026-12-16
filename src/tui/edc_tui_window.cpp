@@ -1195,9 +1195,11 @@ void TUIWindow::TickAnimations()
     if (tabs.empty())
         return ::ftxui::text("");
 
-    // A plain text tabline: no filled blocks, no separator glyphs. The active tab is bold and
-    // underlined; the rest are normal text. Same foreground for all -- weight/mark mark the
-    // current one, which stays legible instead of dimming inactive tabs into unreadable grey.
+    // Exactly one badge: the displayed tab wears the input mode badge (bright ink on the
+    // accent fill). Every other tab is plain text in the normal foreground -- no block, no
+    // dimming, no separator. One bright block among plain labels is the only signal needed.
+    const ::ftxui::Color badge = style::input_frame_color(pal);
+    const ::ftxui::Color ink = style::input_frame_ink();
     ::ftxui::Elements cells;
     for (size_t i = 0; i < tabs.size(); i++)
     {
@@ -1207,10 +1209,11 @@ void TUIWindow::TickAnimations()
         const std::string label = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
         if (i > 0)
             cells.push_back(::ftxui::text("  "));
-        auto cell = ::ftxui::text(label) | ::ftxui::color(pal.text);
         if (active)
-            cell = cell | ::ftxui::bold | ::ftxui::underlined;
-        cells.push_back(std::move(cell));
+            cells.push_back(::ftxui::text(" " + label + " ") | ::ftxui::bgcolor(badge) | ::ftxui::color(ink) |
+                            ::ftxui::bold);
+        else
+            cells.push_back(::ftxui::text(label) | ::ftxui::color(pal.text));
     }
     return ::ftxui::hbox(std::move(cells));
 }
