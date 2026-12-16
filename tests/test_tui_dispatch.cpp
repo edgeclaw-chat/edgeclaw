@@ -334,7 +334,8 @@ void TestSessionTabsRender(edc::TUIWindow &win)
     Check(Has(frame, "HARNESSTAB_ACTIVE"), "active tab 名字上屏");
     Check(Has(frame, "HARNESSTAB_OTHER"), "另一个 tab 名字也上屏");
 
-    // Only the active tab is a badge (input-mode fill); inactive tabs are plain normal ink.
+    // The active tab is "▐ name ▌": two accent-coloured brackets around a normal-ink bold
+    // label, with NO background fill. Inactive tabs are plain normal text.
     auto screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
     for (int pass = 0; pass < 3; pass++)
     {
@@ -342,35 +343,37 @@ void TestSessionTabsRender(edc::TUIWindow &win)
         ::ftxui::Render(screen, win.OnRender());
     }
     const ftxui::Color badge = edc::style::input_frame_color(edc::style::palette());
-    const ftxui::Color ink = edc::style::input_frame_ink();
+    const ftxui::Color accent = edc::style::palette().accent;
     const ftxui::Color text = edc::style::palette().text;
     const size_t a = frame.find("HARNESSTAB_ACTIVE");
     const size_t b = frame.find("HARNESSTAB_OTHER");
-    bool active_filled = false, active_ink = false, active_bold = false;
-    bool inactive_plain = false, inactive_normal_ink = false;
+    bool active_normal_ink = false, active_bold = false, active_no_fill = false;
+    bool inactive_normal_ink = false;
     if (a != std::string::npos)
         for (size_t x = a; x < a + std::string("HARNESSTAB_ACTIVE").size() && x < (size_t)screen.dimx(); ++x)
         {
             const auto &c = screen.CellAt((int)x, 0);
-            if (c.background_color == badge) active_filled = true;
-            if (c.foreground_color == ink) active_ink = true;
+            if (c.foreground_color == text) active_normal_ink = true;
             if (c.bold) active_bold = true;
+            if (c.background_color != badge) active_no_fill = true;
         }
     if (b != std::string::npos)
         for (size_t x = b; x < b + std::string("HARNESSTAB_OTHER").size() && x < (size_t)screen.dimx(); ++x)
-        {
-            const auto &c = screen.CellAt((int)x, 0);
-            if (c.background_color != badge) inactive_plain = true;
-            if (c.foreground_color == text) inactive_normal_ink = true;
-        }
-    Check(active_filled && active_ink && active_bold, "active tab 是输入徽标 (亮底/黑字/粗体)");
-    Check(inactive_plain && inactive_normal_ink, "inactive tab 是纯文字 (无徽标/正常字色)");
-    const std::string gap = (a != std::string::npos && b != std::string::npos && b > a)
-                                ? frame.substr(a + std::string("HARNESSTAB_ACTIVE").size(),
-                                               b - a - std::string("HARNESSTAB_ACTIVE").size())
-                                : std::string();
-    Check(gap.find("│") == std::string::npos && gap.find("·") == std::string::npos,
-          "tab 之间没有分隔符 (| 或 ·)");
+            if (screen.CellAt((int)x, 0).foreground_color == text)
+                inactive_normal_ink = true;
+    // Find the two bracket glyphs on row 0 and confirm they wear the accent.
+    bool left_bracket = false, right_bracket = false, bracket_accent = false;
+    for (int x = 0; x < screen.dimx(); ++x)
+    {
+        const auto &c = screen.CellAt(x, 0);
+        if (c.character == "▐") { left_bracket = true; if (c.foreground_color == accent) bracket_accent = true; }
+        if (c.character == "▌") right_bracket = true;
+    }
+    Check(left_bracket && right_bracket, "active tab 用 ▐ … ▌ 边界");
+    Check(bracket_accent, "边界用 accent 色");
+    Check(active_normal_ink && active_bold, "active 标签正常字色 + 加粗");
+    Check(active_no_fill, "active 没有整块背景高亮");
+    Check(inactive_normal_ink, "inactive tab 是纯文字正常字色");
 }
 
 // 快照 → 侧栏。**这条是 task 558 那个 M1 缺口的判据**：分类器坏掉时它必须红。

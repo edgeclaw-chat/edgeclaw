@@ -1195,11 +1195,9 @@ void TUIWindow::TickAnimations()
     if (tabs.empty())
         return ::ftxui::text("");
 
-    // Exactly one badge: the displayed tab wears the input mode badge (bright ink on the
-    // accent fill). Every other tab is plain text in the normal foreground -- no block, no
-    // dimming, no separator. One bright block among plain labels is the only signal needed.
-    const ::ftxui::Color badge = style::input_frame_color(pal);
-    const ::ftxui::Color ink = style::input_frame_ink();
+    // The active tab is marked by two coloured brackets -- "▐ name ▌" -- with the label in the
+    // normal foreground. No background fill: only the two bracket glyphs wear the accent. Inactive
+    // tabs are plain text. This is the familiar tabline look, without a solid highlight block.
     ::ftxui::Elements cells;
     for (size_t i = 0; i < tabs.size(); i++)
     {
@@ -1210,8 +1208,11 @@ void TUIWindow::TickAnimations()
         if (i > 0)
             cells.push_back(::ftxui::text("  "));
         if (active)
-            cells.push_back(::ftxui::text(" " + label + " ") | ::ftxui::bgcolor(badge) | ::ftxui::color(ink) |
-                            ::ftxui::bold);
+        {
+            cells.push_back(::ftxui::text("▐") | ::ftxui::color(pal.accent));
+            cells.push_back(::ftxui::text(" " + label + " ") | ::ftxui::color(pal.text) | ::ftxui::bold);
+            cells.push_back(::ftxui::text("▌") | ::ftxui::color(pal.accent));
+        }
         else
             cells.push_back(::ftxui::text(label) | ::ftxui::color(pal.text));
     }
