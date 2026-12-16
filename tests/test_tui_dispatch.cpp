@@ -333,6 +333,21 @@ void TestSessionTabsRender(edc::TUIWindow &win)
     const std::string frame = FrameOf(win);
     Check(Has(frame, "HARNESSTAB_ACTIVE"), "active tab 名字上屏");
     Check(Has(frame, "HARNESSTAB_OTHER"), "另一个 tab 名字也上屏");
+
+    // The active tab wears the SAME filled badge as the input's mode label: its glyph cells
+    // carry the badge fill as their background (m153: read colors from a real Screen).
+    const ftxui::Color badge = edc::style::input_frame_color(edc::style::palette());
+    auto screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
+    for (int pass = 0; pass < 3; pass++)
+    {
+        screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
+        ::ftxui::Render(screen, win.OnRender());
+    }
+    int badge_cells = 0;
+    for (int x = 0; x < screen.dimx(); ++x)
+        if (screen.CellAt(x, 0).background_color == badge)
+            badge_cells++;
+    Check(badge_cells > 0, "active tab 用输入框徽标同款的填充色 (背景=badge)");
 }
 
 // 快照 → 侧栏。**这条是 task 558 那个 M1 缺口的判据**：分类器坏掉时它必须红。

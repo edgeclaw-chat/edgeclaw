@@ -1189,25 +1189,36 @@ void TUIWindow::TickAnimations()
 {
     const auto &pal = style::palette();
     const auto &tabs = session_model_->tabs();
+    // Same visual language as the input's mode badge (InputSeparatorElement): the label sits
+    // IN a rule as a filled block. The active tab wears the filled badge; inactive ones are
+    // dim text bridged by short rule runs, so a strip of them reads like the input's chrome.
+    const ::ftxui::Color rule = style::input_frame_color(pal);
+    const ::ftxui::Color badge = rule;
+    const ::ftxui::Color ink = style::input_frame_ink();
+
     if (tabs.empty())
-        return ::ftxui::text("") | ::ftxui::color(pal.text_dim);
+        return ::ftxui::separator() | ::ftxui::color(rule);
 
     ::ftxui::Elements cells;
     for (size_t i = 0; i < tabs.size(); i++)
     {
-        if (i > 0)
-            cells.push_back(::ftxui::text(" │ ") | ::ftxui::color(pal.text_dim));
         // The active tab is the displayed session (displayed_id, not the informational flag):
         // it is the one whose transcript is on screen.
         const bool active = tabs[i].id == session_model_->displayed_id();
         const std::string label = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
-        auto cell = ::ftxui::text(" " + label + " ");
+        if (i > 0)
+            // A short run of the same rule bridges one badge to the next (a bare separator in
+            // an hbox draws the vertical glyph; a sized one draws the horizontal line).
+            cells.push_back(::ftxui::separator() | ::ftxui::size(::ftxui::WIDTH, ::ftxui::EQUAL, 1) |
+                            ::ftxui::color(rule));
         if (active)
-            cell = cell | ::ftxui::bold | ::ftxui::color(pal.accent) | ::ftxui::bgcolor(pal.pane_bg);
+            cells.push_back(::ftxui::text(" " + label + " ") | ::ftxui::bgcolor(badge) | ::ftxui::color(ink) |
+                            ::ftxui::bold);
         else
-            cell = cell | ::ftxui::color(pal.text_dim);
-        cells.push_back(std::move(cell));
+            cells.push_back(::ftxui::text(" " + label + " ") | ::ftxui::color(pal.text_dim));
     }
+    // Stretch the rule to the right edge so the strip closes like the input's top rule.
+    cells.push_back(::ftxui::separator() | ::ftxui::flex | ::ftxui::color(rule));
     return ::ftxui::hbox(std::move(cells));
 }
 
