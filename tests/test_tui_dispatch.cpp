@@ -326,7 +326,7 @@ void TestFirstSnapshotIsAdopted(edc::TUIWindow &win)
 // 这条盖住 SESSION_TABS → dispatcher → SessionModel.tabs → RenderTabBar 的整条渲染链。
 void TestSessionTabsRender(edc::TUIWindow &win)
 {
-    std::cout << "Session tab 条渲染 (bufferline 风格)\n";
+    std::cout << "Session tab 条渲染 (nvim chrome 带)\n";
     // Short names so they fit the fixed 18-column tab width (long names are truncated by design).
     const std::string payload =
         std::string("[{\"session_id\":\"") + kShown +
@@ -337,8 +337,9 @@ void TestSessionTabsRender(edc::TUIWindow &win)
     Check(Has(frame, "BTAB_ACT"), "active tab 名字上屏");
     Check(Has(frame, "BTAB_OTH"), "另一个 tab 名字也上屏");
 
-    // bufferline: fixed-width filled blocks, three-tier background, selected indicator + thin
-    // separator. Read colours/glyphs from a real Screen (m153).
+    // nvim-style chrome band: the row shares the chat surface, inactive labels are grey, and only
+    // the selected tab gets a clearly brighter block. A rule below the band separates chrome from
+    // content. Read colours/glyphs from a real Screen (m153).
     auto screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
     for (int pass = 0; pass < 3; pass++)
     {
@@ -346,12 +347,11 @@ void TestSessionTabsRender(edc::TUIWindow &win)
         ::ftxui::Render(screen, win.OnRender());
     }
     const auto &pal = edc::style::palette();
-    const ftxui::Color selected_bg = pal.pane_bg;
-    const ftxui::Color inactive_bg = ftxui::Color::Interpolate(0.35f, pal.pane_bg, pal.window_bg);
+    const ftxui::Color selected_bg = ftxui::Color::Interpolate(0.25f, pal.pane_bg, pal.text);
     const size_t a = frame.find("BTAB_ACT");
     const size_t b = frame.find("BTAB_OTH");
     bool active_filled = false, active_bold = false;
-    bool inactive_filled = false, inactive_dim_ink = false;
+    bool inactive_on_band = false, inactive_dim_ink = false;
     if (a != std::string::npos)
         for (size_t x = a; x < a + std::string("BTAB_ACT").size() && x < (size_t)screen.dimx(); ++x)
         {
@@ -363,34 +363,44 @@ void TestSessionTabsRender(edc::TUIWindow &win)
         for (size_t x = b; x < b + std::string("BTAB_OTH").size() && x < (size_t)screen.dimx(); ++x)
         {
             const auto &c = screen.CellAt((int)x, 0);
-            if (c.background_color == inactive_bg) inactive_filled = true;
+            if (c.background_color == pal.pane_bg) inactive_on_band = true;
             if (c.foreground_color == pal.text_dim) inactive_dim_ink = true;
         }
-    Check(active_filled && active_bold, "active tab = 最亮底色填充 + 加粗 (bufferline tab_selected)");
-    Check(inactive_filled && inactive_dim_ink, "inactive tab = 较暗底色 + dim 字 (bufferline tab)");
+    Check(active_filled && active_bold, "active tab = 更亮底色块 + 加粗 (nvim TabLineSel)");
+    Check(inactive_on_band && inactive_dim_ink, "inactive tab = 同正文底色 + 灰字 (nvim TabLine)");
 
-    bool indicator = false, indicator_accent = false, separator = false;
+    bool indicator = false, indicator_accent = false, thin_sep = false;
     for (int x = 0; x < screen.dimx(); ++x)
     {
         const auto &c = screen.CellAt(x, 0);
         if (c.character == "▐") { indicator = true; if (c.foreground_color == pal.accent) indicator_accent = true; }
-        if (c.character == "▏") separator = true;
+        if (c.character == "▏") thin_sep = true;
     }
     Check(indicator && indicator_accent, "选中 tab 左侧有 accent 色 ▐ 指示符");
-    Check(separator, "tab 之间有 thin 分隔 ▏");
+    Check(!thin_sep, "tab 之间不再有 ▏ 分隔符 (nvim 靠亮块自身分区)");
 
-    // Equal width: the two blocks are the same number of columns. Measure the run of the active
-    // block's background from its leading indicator to the first separator.
+    // Equal width: count the run of selected_bg columns starting at the accent indicator.
     int active_cols = 0;
     bool started = false;
     for (int x = 0; x < screen.dimx(); ++x)
     {
         const auto &c = screen.CellAt(x, 0);
-        if (!started && c.foreground_color == pal.accent && c.character == "▐") started = true;
-        if (started && c.character == "▏") break;
+        if (!started && c.character == "▐") started = true;
+        if (started && c.background_color != selected_bg) break;
         if (started) active_cols++;
     }
     Check(active_cols == 18, "每个 tab 等宽 18 列 (实测 " + std::to_string(active_cols) + ")");
+
+    // The rule under the band: row 1 is overwhelmingly horizontal-line glyphs in line_dim,
+    // not just an incidental line_dim cell from chat chrome.
+    int rule_cells = 0;
+    for (int x = 0; x < screen.dimx(); ++x)
+    {
+        const auto &c = screen.CellAt(x, 1);
+        if (c.foreground_color == pal.line_dim && c.character == "─") rule_cells++;
+    }
+    Check(rule_cells > kW / 2, "tab 带下方有整行分隔线，与聊天正文物理分开 (实测 " +
+                                   std::to_string(rule_cells) + " 格)");
 }
 
 // 快照 → 侧栏。**这条是 task 558 那个 M1 缺口的判据**：分类器坏掉时它必须红。

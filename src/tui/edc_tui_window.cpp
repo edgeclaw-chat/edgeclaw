@@ -1194,44 +1194,41 @@ void TUIWindow::TickAnimations()
 {
     const auto &pal = style::palette();
     const auto &tabs = session_model_->tabs();
-    // bufferline.nvim-style tabline: every tab is a fixed-width filled block; the selected one
-    // wears the brightest surface, the others a darker shade, and the row behind them a third,
-    // dimmest shade. A thin separator joins blocks and a "▐" marks the selected tab. This mirrors
-    // bufferline's tab_size=18, tint(normal_bg, -25/-45) hierarchy and thin separator_style.
+    // A top "chrome" band, separated from the chat below by a rule (added in RenderMain). This
+    // mirrors nvim's tabline: the band shares the editor background (Text/bg), inactive labels are
+    // grey (TabLine/grey), and only the selected tab gets a clearly brighter block (TabLineSel's
+    // bg_highlight) with bright bold text. That brightness step + the rule is what tells the eye
+    // "navigation here, content below" -- not a per-tab colour of its own.
     if (tabs.empty())
-        return ::ftxui::text("");
+        return ::ftxui::text("") | ::ftxui::bgcolor(pal.pane_bg);
 
     constexpr int kTabWidth = 18;
-    const ::ftxui::Color selected_bg = pal.pane_bg;                       // brightest: the current tab
-    const ::ftxui::Color inactive_bg = ::ftxui::Color::Interpolate(0.35f, pal.pane_bg, pal.window_bg);
-    const ::ftxui::Color fill_bg = pal.window_bg;                        // dimmest: the row behind tabs
-    const ::ftxui::Color sep_fg = inactive_bg;
+    const ::ftxui::Color band_bg = pal.pane_bg;                            // same surface as the chat
+    const ::ftxui::Color selected_bg = ::ftxui::Color::Interpolate(0.25f, pal.pane_bg, pal.text);
+    const ::ftxui::Color inactive_fg = pal.text_dim;                       // nvim TabLine grey
 
     ::ftxui::Elements cells;
     for (size_t i = 0; i < tabs.size(); i++)
     {
         const bool active = tabs[i].id == session_model_->displayed_id();
         const std::string name = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
-        // Layout inside a tab: [indicator] SPACE[name], padded/truncated to exactly kTabWidth
-        // columns. The indicator is the accent "▐" for the selected tab (a blank slot otherwise)
-        // and keeps its own colour, so it is a separate cell.
-        const std::string indicator = active ? "▐" : " ";
-        const int head_cols = 2; // indicator + one space
-        const int name_budget = kTabWidth - head_cols;
+        const int name_budget = kTabWidth - 2; // one indicator slot + one space
         std::string label = name.substr(0, (size_t)name_budget);
         label.append((size_t)(name_budget - (int)label.size()), ' ');
 
-        if (i > 0)
-            cells.push_back(::ftxui::text("▏") | ::ftxui::color(sep_fg));
-        const ::ftxui::Color bg = active ? selected_bg : inactive_bg;
-        const ::ftxui::Color fg = active ? pal.text : pal.text_dim;
-        cells.push_back(::ftxui::text(indicator) | ::ftxui::color(pal.accent) | ::ftxui::bgcolor(bg));
+        const ::ftxui::Color bg = active ? selected_bg : band_bg;
+        const ::ftxui::Color fg = active ? pal.text : inactive_fg;
+        // The selected tab leads with an accent "▐" and bold bright text; inactive ones are dim.
+        if (active)
+            cells.push_back(::ftxui::text("▐") | ::ftxui::color(pal.accent) | ::ftxui::bgcolor(bg));
+        else
+            cells.push_back(::ftxui::text(" ") | ::ftxui::bgcolor(bg));
         cells.push_back((active ? ::ftxui::text(" " + label) | ::ftxui::bold
                                 : ::ftxui::text(" " + label)) |
                         ::ftxui::color(fg) | ::ftxui::bgcolor(bg));
     }
-    // The rest of the row is the dimmest "fill", like bufferline's unused tail.
-    cells.push_back(::ftxui::text(" ") | ::ftxui::bgcolor(fill_bg) | ::ftxui::flex);
+    // The unused tail of the band keeps the same surface, like nvim's TabLineFill.
+    cells.push_back(::ftxui::text(" ") | ::ftxui::bgcolor(band_bg) | ::ftxui::flex);
     return ::ftxui::hbox(std::move(cells));
 }
 
@@ -1298,7 +1295,16 @@ void TUIWindow::TickAnimations()
     // looks like part of the input box.
     ::ftxui::Elements children;
     if (!history_view_)
+    {
         children.push_back(std::move(tab_bar));
+        // The rule under the tab band: the structural edge that says "chrome above, content
+        // below" (nvim's tabline sits in its own row above the editor). A bare separator in an
+        // hbox draws a vertical glyph; stretched, it draws the horizontal line.
+        // A separator inside an hbox is horizontal (in a bare vbox child ftxui draws it as a
+        // vertical bar); flex stretches it across the pane.
+        children.push_back(::ftxui::hbox({::ftxui::separator() | ::ftxui::flex |
+                                          ::ftxui::color(style::palette().line_dim)}));
+    }
     children.push_back(chat | ::ftxui::flex);
     if (!history_view_ && command_palette_.open() && !setup_dialog_->IsOpen())
         children.push_back(ui::CommandPaletteElement(command_palette_));
