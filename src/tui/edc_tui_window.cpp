@@ -1191,9 +1191,8 @@ void TUIWindow::TickAnimations()
     const auto &tabs = session_model_->tabs();
     // bufferline.nvim-style tabline: every tab is a fixed-width filled block; the selected one
     // wears the brightest surface, the others a darker shade, and the row behind them a third,
-    // dimmest shade. A thin separator joins blocks, a "▐" marks the selected tab, and a small
-    // status glyph shows which sessions are running. This mirrors bufferline's tab_size=18,
-    // tint(normal_bg, -25/-45) background hierarchy and thin separator_style.
+    // dimmest shade. A thin separator joins blocks and a "▐" marks the selected tab. This mirrors
+    // bufferline's tab_size=18, tint(normal_bg, -25/-45) hierarchy and thin separator_style.
     if (tabs.empty())
         return ::ftxui::text("");
 
@@ -1208,14 +1207,11 @@ void TUIWindow::TickAnimations()
     {
         const bool active = tabs[i].id == session_model_->displayed_id();
         const std::string name = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
-        // Layout inside a tab: [indicator][status glyph] SPACE[name], padded/truncated to exactly
-        // kTabWidth columns. The indicator is the accent "▐" for the selected tab, a blank slot
-        // otherwise; the status glyph is an accent "●" for a busy session, a blank otherwise.
-        // The indicator and status glyph keep their own accent colour, so they are separate
-        // cells; together with one space + the padded name they fill exactly kTabWidth columns.
+        // Layout inside a tab: [indicator] SPACE[name], padded/truncated to exactly kTabWidth
+        // columns. The indicator is the accent "▐" for the selected tab (a blank slot otherwise)
+        // and keeps its own colour, so it is a separate cell.
         const std::string indicator = active ? "▐" : " ";
-        const std::string glyph = tabs[i].busy ? "●" : " ";
-        const int head_cols = 3; // indicator + glyph + one space
+        const int head_cols = 2; // indicator + one space
         const int name_budget = kTabWidth - head_cols;
         std::string label = name.substr(0, (size_t)name_budget);
         label.append((size_t)(name_budget - (int)label.size()), ' ');
@@ -1225,7 +1221,6 @@ void TUIWindow::TickAnimations()
         const ::ftxui::Color bg = active ? selected_bg : inactive_bg;
         const ::ftxui::Color fg = active ? pal.text : pal.text_dim;
         cells.push_back(::ftxui::text(indicator) | ::ftxui::color(pal.accent) | ::ftxui::bgcolor(bg));
-        cells.push_back(::ftxui::text(glyph) | ::ftxui::color(pal.accent) | ::ftxui::bgcolor(bg));
         cells.push_back((active ? ::ftxui::text(" " + label) | ::ftxui::bold
                                 : ::ftxui::text(" " + label)) |
                         ::ftxui::color(fg) | ::ftxui::bgcolor(bg));

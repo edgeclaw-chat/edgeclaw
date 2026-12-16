@@ -1921,32 +1921,9 @@ static void sched_handle_pull_chat_bubble_page(struct edc_scheduler *sched, cons
         sdsfree(payload);
 }
 
-/* Is any task in this session currently running (LLM generating / tool in flight)? Uses the
- * in-memory tree, which is authoritative on this thread; a session that was never activated this
- * run has no loaded groups and is therefore idle. */
-static bool sched_session_running(struct edc_scheduler *sched, int64_t session_id)
-{
-    if (!sched || !sched->sessions || session_id <= 0)
-        return false;
-    char idbuf[32];
-    snprintf(idbuf, sizeof idbuf, "%" PRId64, session_id);
-    struct edc_session *s = edc_session_manager_find(sched->sessions, idbuf);
-    if (!s)
-        return false;
-    struct edc_task_group *g;
-    DL_FOREACH(s->groups, g)
-    {
-        struct edc_task *t;
-        LL_FOREACH2(g->members, t, group_next)
-            if (edc_task_is_running(t))
-                return true;
-    }
-    return false;
-}
-
 /* v23/v24: answer the UI's request for the open-session tab strip. The store read happens
  * here on the scheduler thread (store invariant); the payload is a JSON array of
- * {session_id,name,is_active,busy}. */
+ * {session_id,name,is_active}. */
 static void sched_handle_pull_session_tabs(struct edc_scheduler *sched)
 {
     if (!sched || !sched->session_tabs_reply)
@@ -1969,7 +1946,6 @@ static void sched_handle_pull_session_tabs(struct edc_scheduler *sched)
             cJSON_AddStringToObject(item, "session_id", idbuf);
             cJSON_AddStringToObject(item, "name", rows[i].name ? rows[i].name : "");
             cJSON_AddBoolToObject(item, "is_active", rows[i].is_active);
-            cJSON_AddBoolToObject(item, "busy", sched_session_running(sched, rows[i].session_id));
             cJSON_AddItemToArray(reply, item);
         }
         edc_session_rows_free(rows, n);

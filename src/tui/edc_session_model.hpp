@@ -13,9 +13,6 @@ struct SessionTab
     std::string id;
     std::string name;
     bool active = false;
-    /* Whether any task in this session is currently running. Drives the status glyph on the
-     * tab so a busy background session is visible at a glance. */
-    bool busy = false;
 };
 
 // The frontend's "which session is being displayed" state.

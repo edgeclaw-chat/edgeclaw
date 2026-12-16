@@ -255,24 +255,18 @@ void TestSessionTabs()
     edc::control::ChannelDispatcher d(chat, session, host);
     session.Reset("2");
 
-    const char *json = R"([{"session_id":"1","name":"alpha","is_active":false,"busy":true},)"
-                       R"({"session_id":"2","name":"beta","is_active":true,"busy":false}])";
+    const char *json = R"([{"session_id":"1","name":"alpha","is_active":false},)"
+                       R"({"session_id":"2","name":"beta","is_active":true}])";
     d.OnSessionTabs(json);
     Check(session.tabs().size() == 2, "SESSION_TABS payload → 两个 tab");
     Check(session.tabs()[0].id == "1" && session.tabs()[0].name == "alpha", "tab 字段解析 (id/name)");
     Check(session.tabs()[1].active, "is_active 解析");
-    Check(session.tabs()[0].busy && !session.tabs()[1].busy, "busy 解析 (各 tab 独立)");
     Check(host.tab_refreshes == 1, "收到 tab 列表 → 请求重绘一次");
     Check(session.displayed_id() == "2", "tab 更新不改变 displayed_id");
 
     // sessions 结构变化事件即便来自非显示 session，也要重新请求 tab 列表。
     d.OnTreeChanged("1", "sessions");
     Check(host.tab_requests == 1, "reason=sessions → 请求一次新 tab 列表");
-
-    // A task starting/ending in a background session flips that tab's busy dot; it must also
-    // refresh the tab strip, not be filtered out by WantsPull (the tree is not ours).
-    d.OnTreeChanged("1", "task");
-    Check(host.tab_requests == 2, "reason=task (后台) → 也刷新 tab 列表以更新 busy 图标");
 }
 
 } // namespace

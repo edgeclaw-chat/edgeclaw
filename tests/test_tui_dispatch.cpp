@@ -329,15 +329,15 @@ void TestSessionTabsRender(edc::TUIWindow &win)
     // Short names so they fit the fixed 18-column tab width (long names are truncated by design).
     const std::string payload =
         std::string("[{\"session_id\":\"") + kShown +
-        "\",\"name\":\"BTAB_ACT\",\"is_active\":true,\"busy\":true}," +
-        "{\"session_id\":\"" + kOther + "\",\"name\":\"BTAB_OTH\",\"is_active\":false,\"busy\":false}]";
+        "\",\"name\":\"BTAB_ACT\",\"is_active\":true}," +
+        "{\"session_id\":\"" + kOther + "\",\"name\":\"BTAB_OTH\",\"is_active\":false}]";
     Feed(win, MakeMsg(HARNESS_MSG_SESSION_TABS, payload.c_str(), nullptr));
     const std::string frame = FrameOf(win);
     Check(Has(frame, "BTAB_ACT"), "active tab 名字上屏");
     Check(Has(frame, "BTAB_OTH"), "另一个 tab 名字也上屏");
 
-    // bufferline: fixed-width filled blocks, three-tier background, selected indicator + status
-    // glyph + thin separator. Read colours/glyphs from a real Screen (m153).
+    // bufferline: fixed-width filled blocks, three-tier background, selected indicator + thin
+    // separator. Read colours/glyphs from a real Screen (m153).
     auto screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
     for (int pass = 0; pass < 3; pass++)
     {
@@ -368,17 +368,14 @@ void TestSessionTabsRender(edc::TUIWindow &win)
     Check(active_filled && active_bold, "active tab = 最亮底色填充 + 加粗 (bufferline tab_selected)");
     Check(inactive_filled && inactive_dim_ink, "inactive tab = 较暗底色 + dim 字 (bufferline tab)");
 
-    bool indicator = false, indicator_accent = false, status_dot = false, status_accent = false,
-         separator = false;
+    bool indicator = false, indicator_accent = false, separator = false;
     for (int x = 0; x < screen.dimx(); ++x)
     {
         const auto &c = screen.CellAt(x, 0);
         if (c.character == "▐") { indicator = true; if (c.foreground_color == pal.accent) indicator_accent = true; }
-        if (c.character == "●") { status_dot = true; if (c.foreground_color == pal.accent) status_accent = true; }
         if (c.character == "▏") separator = true;
     }
     Check(indicator && indicator_accent, "选中 tab 左侧有 accent 色 ▐ 指示符");
-    Check(status_dot && status_accent, "busy tab 有 accent 色 ● 状态图标");
     Check(separator, "tab 之间有 thin 分隔 ▏");
 
     // Equal width: the two blocks are the same number of columns. Measure the run of the active
