@@ -344,18 +344,28 @@ void TestSessionTabsRender(edc::TUIWindow &win)
         ::ftxui::Render(screen, win.OnRender());
     }
     int badge_cells = 0;
-    int dim_cells = 0;
-    const ftxui::Color dim = edc::style::palette().text_dim;
     for (int x = 0; x < screen.dimx(); ++x)
-    {
-        const auto &cell = screen.CellAt(x, 0);
-        if (cell.background_color == badge)
+        if (screen.CellAt(x, 0).background_color == badge)
             badge_cells++;
-        if (cell.foreground_color == dim)
-            dim_cells++;
-    }
     Check(badge_cells > 0, "active tab 用输入框徽标同款的填充色 (背景=badge)");
-    Check(dim_cells > 0, "inactive tab 用暗色文字 (亮度区分 active)");
+
+    // Inactive tabs are a filled block too: their glyph cells carry the pane background and
+    // dim ink -- a recessed surface whose brightness differs from the active badge.
+    const ftxui::Color pane_bg = edc::style::palette().pane_bg;
+    const ftxui::Color dim = edc::style::palette().text_dim;
+    const size_t ib = frame.find("HARNESSTAB_OTHER");
+    bool inactive_filled = false;
+    bool inactive_dim_ink = false;
+    if (ib != std::string::npos)
+        for (size_t x = ib; x < ib + std::string("HARNESSTAB_OTHER").size() && x < (size_t)screen.dimx(); ++x)
+        {
+            if (screen.CellAt((int)x, 0).background_color == pane_bg)
+                inactive_filled = true;
+            if (screen.CellAt((int)x, 0).foreground_color == dim)
+                inactive_dim_ink = true;
+        }
+    Check(inactive_filled, "inactive tab 也有背景色 (pane_bg 填充块)");
+    Check(inactive_dim_ink, "inactive tab 用暗色字 (背景亮度区分 active)");
     // Only the gap BETWEEN the two tab names is ours; a "|" further right belongs to a chat
     // overlay on row 0, not to the tab strip.
     const size_t a = frame.find("HARNESSTAB_ACTIVE");

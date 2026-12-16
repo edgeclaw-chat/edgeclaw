@@ -1211,7 +1211,10 @@ void TUIWindow::TickAnimations()
             cells.push_back(::ftxui::text(" " + label + " ") | ::ftxui::bgcolor(badge) | ::ftxui::color(ink) |
                             ::ftxui::bold);
         else
-            cells.push_back(::ftxui::text(" " + label + " ") | ::ftxui::color(pal.text_dim));
+            // Inactive tabs are also a filled block, just a recessed one (pane surface + dim
+            // ink). Brightness of the BACKGROUND, not just the glyph, marks which is active.
+            cells.push_back(::ftxui::text(" " + label + " ") | ::ftxui::bgcolor(pal.pane_bg) |
+                            ::ftxui::color(pal.text_dim));
     }
     return ::ftxui::hbox(std::move(cells));
 }
