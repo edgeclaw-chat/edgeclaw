@@ -749,6 +749,21 @@ cc_test(
 )
 
 cc_test(
+    name = "test_commands_keymap",
+    srcs = ["test_commands_keymap.c", "test_ws.h", "test_fs_util.h"],
+    deps = [
+        "//src/actor:actors",
+        "//src/common:common",
+        "//src/common:utlist_fix",
+        "//src/kernel:kernel",
+        "//src/shell:shell",
+        "@log.c//:log.c",
+    ],
+    linkopts = LINK_OPTS,
+    timeout = "moderate",
+)
+
+cc_test(
     name = "test_state_probe",
     srcs = ["test_state_probe.c", "test_fs_util.h"],
     deps = [

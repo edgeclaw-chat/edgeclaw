@@ -428,6 +428,12 @@ static const struct edc_cmd_doc k_cmd_docs[] = {
     {"Display", "/sidebar on|off|toggle", "show or hide the task sidebar (persisted)", NULL},
     {"Display", "/sidebar left|right", "move the sidebar to the left or right edge (persisted)", NULL},
     {"Display", "/sidebar status", "show whether the sidebar is visible and which side", NULL},
+    {"General", "/keymap list [scope]", "show the current key bindings", NULL},
+    {"General", "/keymap set <action> <chord> [scope]", "bind an action to a key (persisted)",
+     "Chords are bracketed key names such as `<C-PageDown>`, `<A-1>`, `<Esc>`. "
+     "Scope is normal (default), palette, history or modal. One chord is unique per scope."},
+    {"General", "/keymap unset <action>", "restore one action to its default key", NULL},
+    {"General", "/keymap reset", "restore all key bindings to defaults", NULL},
 };
 
 #define EDC_CMD_DOC_COUNT (sizeof(k_cmd_docs) / sizeof(k_cmd_docs[0]))
@@ -4717,6 +4723,136 @@ static bool edc_commands_handle_sidebar(struct edc_config *cfg, struct edc_sessi
     return true;
 }
 
+/* ── /keymap ───────────────────────────────────────────────────────────────── */
+/* v24: inspect and edit the persisted key bindings. Chords are canonical vim-style strings
+ * like "<C-PageDown>"; the C++ keymap layer maps real terminal events to them. This command
+ * only validates shape/scope/action existence and writes through the store CRUD. */
+static bool keymap_action_known(const char *action)
+{
+    int n = 0;
+    const struct edc_keybinding_default *defs = edc_keybinding_defaults(&n);
+    for (int i = 0; i < n; i++)
+        if (strcmp(defs[i].action_id, action) == 0)
+            return true;
+    return false;
+}
+
+static bool keymap_chord_valid(const char *chord)
+{
+    const size_t len = strlen(chord);
+    return len >= 3 && chord[0] == '<' && chord[len - 1] == '>';
+}
+
+static bool edc_commands_handle_keymap(struct edc_config *cfg, struct edc_session_manager *sm,
+                                       struct edc_scheduler *sched, struct edc_reply_to to,
+                                       struct edc_channel_message *message, const struct edc_ast_cmd *cmd)
+{
+    (void)cfg;
+    (void)sm;
+    (void)sched;
+    (void)message;
+    const char *sub = cmd->argc > 0 ? cmd->argv[0] : "";
+    sds reply = NULL;
+
+    if (*sub == '\0' || strcmp(sub, "list") == 0)
+    {
+        int n = 0;
+        const struct edc_keybinding_default *defs = edc_keybinding_defaults(&n);
+        struct edc_keybinding_row *rows = NULL;
+        int rn = 0;
+        edc_state_store_keybinding_list(&rows, &rn);
+        reply = sdsnew("**Keymap** — `<chord>  action (scope)`\n\n");
+        for (int i = 0; i < n; i++)
+        {
+            const char *chord = defs[i].chord;
+            const char *scope = defs[i].scope;
+            for (int j = 0; j < rn; j++)
+                if (strcmp(rows[j].action_id, defs[i].action_id) == 0 && strcmp(rows[j].scope, scope) == 0)
+                {
+                    chord = rows[j].chord;
+                    break;
+                }
+            reply = sdscatprintf(reply, "  %-14s %s (%s)\n", chord, defs[i].action_id, scope);
+        }
+        edc_keybinding_rows_free(rows, rn);
+        reply = sdscat(reply, "\n`/keymap set|unset|reset`");
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+
+    if (strcmp(sub, "set") == 0)
+    {
+        if (cmd->argc < 3)
+        {
+            edc_commands_reply(to, "Usage: `/keymap set <action> <chord> [scope]`");
+            return true;
+        }
+        const char *action = cmd->argv[1];
+        const char *chord = cmd->argv[2];
+        const char *scope = cmd->argc >= 4 ? cmd->argv[3] : "normal";
+        if (!keymap_action_known(action))
+        {
+            reply = sdscatprintf(sdsempty(), "**Keymap** — unknown action `%s`. Use `/keymap list`.", action);
+            edc_commands_reply(to, reply);
+            sdsfree(reply);
+            return true;
+        }
+        if (!keymap_chord_valid(chord))
+        {
+            edc_commands_reply(to, "**Keymap** — chord must be a bracketed key name like `<C-PageDown>`.");
+            return true;
+        }
+        if (strcmp(scope, "normal") != 0 && strcmp(scope, "palette") != 0 && strcmp(scope, "history") != 0 &&
+            strcmp(scope, "modal") != 0)
+        {
+            edc_commands_reply(to, "**Keymap** — scope must be normal, palette, history or modal.");
+            return true;
+        }
+        if (!edc_state_store_keybinding_set(action, chord, scope, true))
+        {
+            edc_commands_reply(to, "**Keymap** — could not bind that key (already used in this scope?).");
+            return true;
+        }
+        reply = sdscatprintf(sdsempty(), "**Keymap** — `%s` → `%s` (%s).", action, chord, scope);
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+
+    if (strcmp(sub, "unset") == 0)
+    {
+        if (cmd->argc < 2)
+        {
+            edc_commands_reply(to, "Usage: `/keymap unset <action>`");
+            return true;
+        }
+        const int changed = edc_state_store_keybinding_reset(cmd->argv[1]);
+        reply = sdscatprintf(sdsempty(), "**Keymap** — `%s` restored to default (%d changed).", cmd->argv[1],
+                             changed < 0 ? 0 : changed);
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+
+    if (strcmp(sub, "reset") == 0)
+    {
+        const int changed = edc_state_store_keybinding_reset(NULL);
+        reply = sdscatprintf(sdsempty(), "**Keymap** — restored all defaults (%d changed).",
+                             changed < 0 ? 0 : changed);
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+
+    reply = sdscatprintf(sdsempty(), "**Unknown `/keymap` subcommand** — `%s`. Use `list`, `set`, `unset`, "
+                                     "`reset`.",
+                         sub);
+    edc_commands_reply(to, reply);
+    sdsfree(reply);
+    return true;
+}
+
 struct edc_cmd_entry
 {
     const char *name; /* 不含斜杠 */
@@ -4734,6 +4870,7 @@ static const struct edc_cmd_entry k_commands[] = {
     {"jobs", false, edc_commands_handle_jobs},
     {"theme", false, edc_commands_handle_theme},
     {"sidebar", false, edc_commands_handle_sidebar},
+    {"keymap", false, edc_commands_handle_keymap},
     {"session", false, edc_commands_handle_session},
     {"help", false, edc_commands_handle_help_cmd},
 };
