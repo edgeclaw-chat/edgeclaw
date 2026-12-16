@@ -194,6 +194,31 @@ static void test_last_tab_stays(void)
     wipe_workspace(ws);
 }
 
+/* 4b. /session list must show CLOSED sessions too, else the user cannot discover what to open.
+ * Regression: after load() was changed to load only open sessions, list() iterated the in-memory
+ * tab array and closed sessions vanished from it. */
+static void test_list_shows_closed(void)
+{
+    log_info("  TEST: /session list still lists closed sessions");
+    char ws[256];
+    make_workspace(ws, sizeof ws);
+    struct edc_config *cfg = make_config(ws);
+    struct edc_session_manager *sm = edc_session_manager_new(cfg);
+    struct edc_session *b = edc_session_manager_create_ex(sm, "hidden", NULL);
+    CHECK(b != NULL, "session 'hidden' created");
+    if (b)
+        CHECK(edc_session_manager_close(sm, "hidden"), "closed its tab");
+
+    sds listing = edc_session_manager_list(sm);
+    CHECK(listing != NULL, "list produced");
+    CHECK(listing && strstr(listing, "**hidden**") != NULL, "the closed session is still listed");
+    CHECK(listing && strstr(listing, "closed") != NULL, "and marked as closed/reopenable");
+    sdsfree(listing);
+    edc_session_manager_free(sm);
+    edc_config_free(cfg);
+    wipe_workspace(ws);
+}
+
 /* 5. A closed tab stays closed across a manager rebuild (persisted, not just in memory). */
 static void test_persists_across_rebuild(void)
 {
@@ -224,6 +249,7 @@ int main(void)
     test_fresh_default_open();
     test_close_keeps_data();
     test_switch_reopens();
+    test_list_shows_closed();
     test_last_tab_stays();
     test_persists_across_rebuild();
     printf("\n%d passed, %d failed\n", g_passed, g_failed);

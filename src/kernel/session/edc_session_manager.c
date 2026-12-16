@@ -641,33 +641,43 @@ sds edc_session_manager_list(struct edc_session_manager *sm)
     if (!sm)
         return sdsnew("**Sessions** — none.");
 
-    sds result = sdscatprintf(sdsempty(), "## Sessions (%d)\n\n", sm->session_count);
+    /* List from the STORE, not the in-memory tab strip. Since v23 only open sessions are loaded
+     * into sm->sessions, iterating that array would hide every closed session -- and the user
+     * could not discover what to /session open. The store is the authoritative full set. */
+    struct edc_session_row *rows = NULL;
+    int n = 0;
+    if (!edc_state_store_list_sessions(&rows, &n))
+        return sdsnew("**Sessions** — could not read the session list.");
 
-    for (int i = 0; i < sm->session_count; i++)
+    sds result = sdscatprintf(sdsempty(), "## Sessions (%d)\n\n", n);
+    for (int i = 0; i < n; i++)
     {
-        struct edc_session *s = sm->sessions[i];
-        /* An unopened session has an empty in-memory tree; its messages live only in the store.
-         * Use the persisted count there so /session list does not report a bogus 0. */
+        const struct edc_session_row *row = &rows[i];
+        /* Counts always come from the store: an open session may not have its tree loaded yet,
+         * and a closed one has no in-memory shell at all. */
         size_t msg_count = 0;
-        if (s && s->state_loaded)
-            msg_count = edc_session_get_message_count(s);
-        else if (s && !edc_state_store_session_message_count(s->session_id, &msg_count))
+        if (!edc_state_store_session_message_count(row->session_id, &msg_count))
             msg_count = 0;
-        bool active = (i == sm->active_index);
 
-        result = sdscatprintf(result, "- `[%s]` **%s**%s\n", edc_id_str(s->session_id),
-                              s->name ? s->name : "(unnamed)",
-                              active ? " · **current**" : "");
-        {
-            sds created = s->created_at ? edc_datetime_format((time_t)s->created_at) : NULL;
-            result = sdscatprintf(result, "  - messages: %zu · created: %s\n", msg_count,
-                                  created ? created : "unknown");
-            sdsfree(created);
-        }
+        /* Mark current (the active/open tab) and closed (a tab the user can reopen). */
+        sds markers = sdsempty();
+        if (row->is_active)
+            markers = sdscat(markers, " · **current**");
+        if (!row->is_open)
+            markers = sdscat(markers, " · _closed_ (open with `/session open`)");
+        result = sdscatprintf(result, "- `[%s]` **%s**%s\n", edc_id_str(row->session_id),
+                              row->name && *row->name ? row->name : "(unnamed)", markers);
+        sdsfree(markers);
+
+        sds created = row->created_at ? edc_datetime_format((time_t)row->created_at) : NULL;
+        result = sdscatprintf(result, "  - messages: %zu · created: %s\n", msg_count,
+                              created ? created : "unknown");
+        sdsfree(created);
     }
-    if (sm->session_count == 0)
+    if (n == 0)
         result = sdscat(result, "_No sessions._\n");
 
+    edc_session_rows_free(rows, n);
     return result;
 }
 
