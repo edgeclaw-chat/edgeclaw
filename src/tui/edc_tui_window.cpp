@@ -1205,18 +1205,19 @@ void TUIWindow::TickAnimations()
         // it is the one whose transcript is on screen.
         const bool active = tabs[i].id == session_model_->displayed_id();
         const std::string label = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
-        // One space of padding on each side of every block plus one separator: neighbouring
-        // labels are three cells apart.
+        // A dim "·" between tabs: same three-cell gap as a plain space, but the middle cell is
+        // a faint marker rather than a transparent hole, so the blocks read as distinct yet
+        // connected. Each block keeps one space of padding on either side.
         if (i > 0)
-            cells.push_back(::ftxui::text(" "));
+            cells.push_back(::ftxui::text("·") | ::ftxui::color(pal.text_dim));
         if (active)
             cells.push_back(::ftxui::text(" " + label + " ") | ::ftxui::bgcolor(badge) | ::ftxui::color(ink) |
                             ::ftxui::bold);
         else
             // The "off" state of the very same badge: same accent hue mixed much darker, with
-            // readable text on it. Brightness of the block, not its presence, marks active.
+            // dim ink -- brightness of the block AND its text marks which tab is active.
             cells.push_back(::ftxui::text(" " + label + " ") |
-                            ::ftxui::bgcolor(style::input_frame_color_dim(pal)) | ::ftxui::color(pal.text));
+                            ::ftxui::bgcolor(style::input_frame_color_dim(pal)) | ::ftxui::color(pal.text_dim));
     }
     return ::ftxui::hbox(std::move(cells));
 }
