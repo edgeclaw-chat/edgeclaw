@@ -375,6 +375,9 @@ void TestSessionTabsRender(edc::TUIWindow &win)
                                                b - a - std::string("HARNESSTAB_ACTIVE").size())
                                 : std::string();
     Check(gap.find("│") == std::string::npos, "tab 之间没有 │ 分隔符");
+    // Gap = active trailing pad + inactive leading pad (blocks sit adjacent). Keep it tight.
+    const size_t spaces = static_cast<size_t>(std::count(gap.begin(), gap.end(), ' '));
+    Check(spaces <= 2, "tab 块紧邻 (名字间不超过 2 格), 实测 " + std::to_string(spaces));
 }
 
 // 快照 → 侧栏。**这条是 task 558 那个 M1 缺口的判据**：分类器坏掉时它必须红。

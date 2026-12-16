@@ -1205,8 +1205,8 @@ void TUIWindow::TickAnimations()
         // it is the one whose transcript is on screen.
         const bool active = tabs[i].id == session_model_->displayed_id();
         const std::string label = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
-        if (i > 0)
-            cells.push_back(::ftxui::text("  "));
+        // No extra gap: each badge already carries one space of padding on each side, so the
+        // blocks sit adjacent and only that padding separates neighbouring labels.
         if (active)
             cells.push_back(::ftxui::text(" " + label + " ") | ::ftxui::bgcolor(badge) | ::ftxui::color(ink) |
                             ::ftxui::bold);
