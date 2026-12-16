@@ -1205,15 +1205,15 @@ void TUIWindow::TickAnimations()
         // it is the one whose transcript is on screen.
         const bool active = tabs[i].id == session_model_->displayed_id();
         const std::string label = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
-        if (i > 0)
-            cells.push_back(::ftxui::text(" "));
+        // One leading space per block, no trailing space and no separator: every pair of
+        // neighbouring labels is exactly one cell apart.
         if (active)
-            cells.push_back(::ftxui::text(" " + label + " ") | ::ftxui::bgcolor(badge) | ::ftxui::color(ink) |
+            cells.push_back(::ftxui::text(" " + label) | ::ftxui::bgcolor(badge) | ::ftxui::color(ink) |
                             ::ftxui::bold);
         else
             // The "off" state of the very same badge: same accent hue mixed much darker, with
             // readable text on it. Brightness of the block, not its presence, marks active.
-            cells.push_back(::ftxui::text(" " + label + " ") |
+            cells.push_back(::ftxui::text(" " + label) |
                             ::ftxui::bgcolor(style::input_frame_color_dim(pal)) | ::ftxui::color(pal.text));
     }
     return ::ftxui::hbox(std::move(cells));
