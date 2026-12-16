@@ -1799,6 +1799,34 @@ cc_test(
     target_compatible_with = POSIX_ONLY,
 )
 
+# Idempotence and ownership of the process-global caches that valgrind reported at exit:
+# g_wire_dropped (llm actor) and warned_keys[] (HTTPS client). Pins the subtle regression
+# where clearing the warning table on client free made "warn once per host" re-fire.
+cc_test(
+    name = "test_global_cleanup",
+    srcs = ["test_global_cleanup.c"],
+    deps = [
+        "//src/actor:actor",
+        "//src/actor:actors",
+        "//src/common:common",
+        "@log.c//:log.c",
+        "@sds//:sds",
+    ],
+    linkopts = LINK_OPTS,
+)
+
+# Process-lifetime memory leaks (stranded requests, global dedup caches) do not show up in
+# an ordinary unit test: the memory is only reported at process exit. Run the transport's
+# stress binary under valgrind and require ZERO definitely-lost bytes. Skips itself when
+# valgrind is unavailable (macOS CI). Linux-only: the script uses GNU sed -E and mktemp.
+sh_test(
+    name = "test_memcheck_leaks",
+    srcs = ["test_memcheck_leaks.sh"],
+    data = [":test_https_client_failures"],
+    target_compatible_with = POSIX_ONLY,
+    tags = ["manual"],  # memcheck is ~30x slower; run explicitly, not in the default gate
+)
+
 # Does ONE edc_https_client serve N simultaneous requests? MCP may have tools/list and
 # several tools/call in flight on one server; this queues 32 requests on one client against a
 # multi-connection loopback TLS stub and asserts every one completes with its own priv intact.

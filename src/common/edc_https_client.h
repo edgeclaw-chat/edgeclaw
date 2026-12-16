@@ -24,6 +24,10 @@ typedef void (*edc_https_event_fn)(struct edc_https_request *req, int ev, void *
 
 extern struct edc_https_client *edc_https_client_new(const char *cacert_path);
 extern void edc_https_client_free(struct edc_https_client *client);
+/* Free process-global HTTPS scratch (the once-per-host warning dedup table). Idempotent;
+ * registered with atexit() and callable explicitly at process teardown. NOT per-client:
+ * the dedup table must keep its knowledge across clients within one process. */
+extern void edc_https_client_global_cleanup(void);
 
 /**
  * Queue an HTTPS request for @p url.
