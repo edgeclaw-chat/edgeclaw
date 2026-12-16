@@ -1268,6 +1268,13 @@ static void test_real_v22_to_v23(void)
     CHECK(query_int64(db, "SELECT is_open FROM sessions WHERE session_id=1") == 1, "active session is open");
     CHECK(query_int64(db, "SELECT is_open FROM sessions WHERE session_id=2") == 0, "background session stays closed");
     CHECK(query_int64(db, "SELECT count(*) FROM sessions") == 2, "both session rows survive (data preserved)");
+    /* The same run also crosses v23 -> v24, which seeds the key bindings table. */
+    {
+        int defs = 0;
+        edc_keybinding_defaults(&defs);
+        CHECK(query_int64(db, "SELECT count(*) FROM keybindings") == defs,
+              "v24 seeds the full default keymap on upgrade");
+    }
     sqlite3_close(db);
     drop_dir();
 }

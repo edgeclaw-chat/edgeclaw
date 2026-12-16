@@ -297,11 +297,23 @@ static const char *const EDC_SCHEMA_SQL =
     "  session_id     TEXT NOT NULL DEFAULT '',"
     "  group_id       INTEGER NOT NULL DEFAULT 0"
     ");"
-    "CREATE INDEX IF NOT EXISTS jobs_by_next_run ON jobs(next_run_at);";
+    "CREATE INDEX IF NOT EXISTS jobs_by_next_run ON jobs(next_run_at);"
+
+    /* v24: user-configurable key bindings. One chord per action within a scope (UNIQUE), so a
+     * DB write cannot silently shadow another binding. Defaults are seeded by the migration;
+     * is_default marks rows that /keymap reset restores. */
+    "CREATE TABLE IF NOT EXISTS keybindings ("
+    "  action_id      TEXT PRIMARY KEY,"
+    "  chord          TEXT NOT NULL,"
+    "  scope          TEXT NOT NULL DEFAULT 'normal',"
+    "  enabled        INTEGER NOT NULL DEFAULT 1,"
+    "  is_default     INTEGER NOT NULL DEFAULT 1"
+    ");"
+    "CREATE UNIQUE INDEX IF NOT EXISTS keybindings_scope_chord ON keybindings(scope, chord);";
 
 static const char *const EDC_EXPECTED_TABLES[] = {
     "sessions", "groups", "group_fold_files", "tasks", "task_deps", "task_tool_calls",
-    "turns", "messages", "memo_entries", "memo_events", "chat_bubbles", "jobs", NULL};
+    "turns", "messages", "memo_entries", "memo_events", "chat_bubbles", "jobs", "keybindings", NULL};
 
 static bool exec_sql(sqlite3 *db, const char *sql, const char *what)
 {
@@ -691,6 +703,14 @@ static bool check_or_create_schema(sqlite3 *db)
 
     if (!require_expected_tables(db, "schema creation"))
         return false;
+    /* Fresh databases need the same default keymap an upgraded database gets from the v24
+     * migration. Defined at file scope below; declared here to keep creation self-contained. */
+    extern bool edc_seed_keybindings(struct sqlite3 *db);
+    if (!edc_seed_keybindings(db))
+    {
+        log_error("state_store: could not seed the default key bindings");
+        return false;
+    }
 
     log_info("state_store: created schema v%d at %s", EDC_DB_VERSION, g_db_path);
     return true;
@@ -3954,4 +3974,193 @@ bool edc_state_store_jobs_replace(const struct cJSON *db)
             return false;
     }
     return true;
+}
+
+/* ── key bindings (v24) ───────────────────────────────────────────────────────── */
+
+/* The built-in defaults. Chords are vim-style canonical names; the TUI's Normalize() maps
+ * terminal events to these. Kept here (C) so the v24 migration seeds exactly what the C++
+ * keymap layer expects. Order is stable; index is not persisted, action_id is the key. */
+static const struct edc_keybinding_default EDC_KEYBINDING_DEFAULTS[] = {
+    /* window-level actions (scope=normal) */
+    {"submit",              "<CR>",          "normal",  "Send the current input"},
+    {"stop_task",           "<Esc>",         "normal",  "Stop the foreground task"},
+    {"help",                "<C-H>",         "normal",  "Show the keybinding help"},
+    {"session.next",        "<C-PageDown>",  "normal",  "Next session tab"},
+    {"session.prev",        "<C-PageUp>",    "normal",  "Previous session tab"},
+    {"session.jump_1",      "<C-1>",         "normal",  "Jump to session tab 1"},
+    {"session.jump_2",      "<C-2>",         "normal",  "Jump to session tab 2"},
+    {"session.jump_3",      "<C-3>",         "normal",  "Jump to session tab 3"},
+    {"session.jump_4",      "<C-4>",         "normal",  "Jump to session tab 4"},
+    {"session.jump_5",      "<C-5>",         "normal",  "Jump to session tab 5"},
+    {"session.jump_6",      "<C-6>",         "normal",  "Jump to session tab 6"},
+    {"session.jump_7",      "<C-7>",         "normal",  "Jump to session tab 7"},
+    {"session.jump_8",      "<C-8>",         "normal",  "Jump to session tab 8"},
+    {"session.jump_9",      "<C-9>",         "normal",  "Jump to session tab 9"},
+    /* input-class actions, registered in the keymap but forwarded to EdcInput semantics */
+    {"input.backspace",     "<BS>",          "normal",  "Delete the character before the caret"},
+    {"input.delete",        "<Del>",         "normal",  "Delete the character under the caret"},
+    {"input.left",          "<Left>",        "normal",  "Move the caret left"},
+    {"input.right",         "<Right>",       "normal",  "Move the caret right"},
+    {"input.up",            "<Up>",          "normal",  "Recall older history / move up"},
+    {"input.down",          "<Down>",        "normal",  "Recall newer history / move down"},
+    {"input.home",          "<Home>",        "normal",  "Move the caret to line start"},
+    {"input.end",           "<End>",         "normal",  "Move the caret to line end"},
+    {"input.newline",       "<A-CR>",        "normal",  "Insert a newline (Alt+Enter)"},
+    /* completion palette (scope=palette) */
+    {"palette.up",          "<Up>",          "palette", "Previous completion row"},
+    {"palette.down",        "<Down>",        "palette", "Next completion row"},
+    {"palette.accept",      "<Tab>",         "palette", "Accept the completion"},
+    {"palette.close",       "<Esc>",         "palette", "Close the completion popup"},
+    /* read-only history view (scope=history) */
+    {"history.exit",        "<Esc>",         "history", "Leave the history view"},
+};
+
+const struct edc_keybinding_default *edc_keybinding_defaults(int *count)
+{
+    if (count)
+        *count = (int)(sizeof(EDC_KEYBINDING_DEFAULTS) / sizeof(EDC_KEYBINDING_DEFAULTS[0]));
+    return EDC_KEYBINDING_DEFAULTS;
+}
+
+void edc_keybinding_rows_free(struct edc_keybinding_row *rows, int n)
+{
+    if (!rows)
+        return;
+    for (int i = 0; i < n; i++)
+    {
+        free(rows[i].action_id);
+        free(rows[i].chord);
+        free(rows[i].scope);
+    }
+    free(rows);
+}
+
+bool edc_state_store_keybinding_list(struct edc_keybinding_row **out, int *n)
+{
+    if (out)
+        *out = NULL;
+    if (n)
+        *n = 0;
+    if (!g_db)
+        return false;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(g_db,
+                           "SELECT action_id, chord, scope, enabled, is_default FROM keybindings "
+                           "ORDER BY scope, action_id",
+                           -1, &st, NULL) != SQLITE_OK)
+        return false;
+    struct edc_keybinding_row *rows = NULL;
+    int cnt = 0, cap = 0;
+    bool ok = true;
+    while (sqlite3_step(st) == SQLITE_ROW)
+    {
+        if (cnt == cap)
+        {
+            int ncap = cap ? cap * 2 : 16;
+            struct edc_keybinding_row *grown = realloc(rows, (size_t)ncap * sizeof(*grown));
+            if (!grown)
+            {
+                ok = false;
+                break;
+            }
+            rows = grown;
+            cap = ncap;
+        }
+        struct edc_keybinding_row *r = &rows[cnt++];
+        memset(r, 0, sizeof(*r));
+        r->action_id = strdup(col_str(st, 0));
+        r->chord = strdup(col_str(st, 1));
+        r->scope = strdup(col_str(st, 2));
+        r->enabled = sqlite3_column_int(st, 3) != 0;
+        r->is_default = sqlite3_column_int(st, 4) != 0;
+    }
+    sqlite3_finalize(st);
+    if (!ok)
+    {
+        edc_keybinding_rows_free(rows, cnt);
+        return false;
+    }
+    if (out)
+        *out = rows;
+    else
+        edc_keybinding_rows_free(rows, cnt);
+    if (n)
+        *n = cnt;
+    return true;
+}
+
+bool edc_state_store_keybinding_set(const char *action_id, const char *chord, const char *scope, bool enabled)
+{
+    if (!g_db || !action_id || !*action_id || !chord || !*chord || !scope || !*scope)
+        return false;
+    const char *effective_scope = scope && *scope ? scope : "normal";
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(g_db,
+                           "INSERT INTO keybindings(action_id,chord,scope,enabled,is_default) VALUES(?,?,?,?,0) "
+                           "ON CONFLICT(action_id) DO UPDATE SET chord=excluded.chord, scope=excluded.scope, "
+                           "enabled=excluded.enabled, is_default=0",
+                           -1, &st, NULL) != SQLITE_OK)
+        return false;
+    bind_str(st, 1, action_id);
+    bind_str(st, 2, chord);
+    bind_str(st, 3, effective_scope);
+    sqlite3_bind_int(st, 4, enabled ? 1 : 0);
+    const bool ok = sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    return ok;
+}
+
+/* Seed the built-in defaults into an empty keybindings table. Shared by fresh-database
+ * creation and the v24 migration so both produce an identical keymap. */
+bool edc_seed_keybindings(struct sqlite3 *db)
+{
+    if (!db)
+        return false;
+    int count = 0;
+    const struct edc_keybinding_default *defs = edc_keybinding_defaults(&count);
+    for (int i = 0; i < count; i++)
+    {
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(db,
+                               "INSERT OR IGNORE INTO keybindings(action_id,chord,scope,enabled,is_default) "
+                               "VALUES(?,?,?,1,1)",
+                               -1, &st, NULL) != SQLITE_OK)
+            return false;
+        sqlite3_bind_text(st, 1, defs[i].action_id, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, defs[i].chord, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 3, defs[i].scope, -1, SQLITE_TRANSIENT);
+        const int rc = sqlite3_step(st);
+        sqlite3_finalize(st);
+        if (rc != SQLITE_DONE)
+            return false;
+    }
+    return true;
+}
+
+int edc_state_store_keybinding_reset(const char *action_id)
+{
+    if (!g_db)
+        return -1;
+    /* An override replaces the default row in place (ON CONFLICT sets is_default=0), so
+     * "resetting" means deleting the override row and re-seeding that action's built-in default.
+     * seed() uses INSERT OR IGNORE, so rows the user did not touch are left alone. */
+    sqlite3_stmt *st = NULL;
+    const char *sql = action_id && *action_id
+                          ? "DELETE FROM keybindings WHERE action_id=? AND is_default=0"
+                          : "DELETE FROM keybindings WHERE is_default=0";
+    if (sqlite3_prepare_v2(g_db, sql, -1, &st, NULL) != SQLITE_OK)
+        return -1;
+    if (action_id && *action_id)
+        bind_str(st, 1, action_id);
+    if (sqlite3_step(st) != SQLITE_DONE)
+    {
+        sqlite3_finalize(st);
+        return -1;
+    }
+    const int changed = sqlite3_changes(g_db);
+    sqlite3_finalize(st);
+    if (changed > 0 && !edc_seed_keybindings(g_db))
+        return -1;
+    return changed;
 }

@@ -893,6 +893,58 @@ static bool verify_v23(sqlite3 *db, char *err, size_t cap)
     return true;
 }
 
+/* Defined in edc_state_store.c; seeds default key bindings from the shared built-in table. */
+extern bool edc_seed_keybindings(struct sqlite3 *db);
+
+static bool step_v23_to_v24(sqlite3 *db, char *err, size_t cap)
+{
+    /* v24: configurable key bindings. Create the table and seed it from the same built-in
+     * default table the TUI reads, so an upgraded install has a complete, editable keymap.
+     * INSERT OR IGNORE makes a half-applied step repairable on retry. */
+    if (!run_sql(db,
+                 "CREATE TABLE IF NOT EXISTS keybindings ("
+                 "  action_id TEXT PRIMARY KEY,"
+                 "  chord TEXT NOT NULL,"
+                 "  scope TEXT NOT NULL DEFAULT 'normal',"
+                 "  enabled INTEGER NOT NULL DEFAULT 1,"
+                 "  is_default INTEGER NOT NULL DEFAULT 1"
+                 ");"
+                 "CREATE UNIQUE INDEX IF NOT EXISTS keybindings_scope_chord ON keybindings(scope, chord);",
+                 "create keybindings table (v24)", err, cap))
+        return false;
+
+    if (!edc_seed_keybindings(db))
+    {
+        set_err(err, cap, "v24: could not seed the default key bindings");
+        return false;
+    }
+    return true;
+}
+
+static bool verify_v24(sqlite3 *db, char *err, size_t cap)
+{
+    sqlite3_int64 n = 0;
+    if (!query_one_int(db, "SELECT count(*) FROM keybindings", &n, err, cap))
+        return false;
+    int expected = 0;
+    edc_keybinding_defaults(&expected);
+    if (n < expected)
+    {
+        set_err(err, cap, "v24: keybindings has %lld rows, expected at least %d", (long long)n, expected);
+        return false;
+    }
+    sqlite3_int64 idx = 0;
+    if (!query_one_int(db, "SELECT count(*) FROM sqlite_master WHERE type='index' "
+                           "AND name='keybindings_scope_chord'", &idx, err, cap))
+        return false;
+    if (idx != 1)
+    {
+        set_err(err, cap, "v24: keybindings_scope_chord unique index missing");
+        return false;
+    }
+    return true;
+}
+
 static const struct edc_migration EDC_MIGRATIONS[] = {
     {7, step_v7_to_v8, verify_v8},
     {8, step_v8_to_v9, verify_v9},
@@ -910,6 +962,7 @@ static const struct edc_migration EDC_MIGRATIONS[] = {
     {20, step_v20_to_v21, verify_v21},
     {21, step_v21_to_v22, verify_v22},
     {22, step_v22_to_v23, verify_v23},
+    {23, step_v23_to_v24, verify_v24},
     {0, NULL, NULL},
 };
 
