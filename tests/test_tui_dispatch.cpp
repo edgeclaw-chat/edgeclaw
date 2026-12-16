@@ -325,69 +325,74 @@ void TestFirstSnapshotIsAdopted(edc::TUIWindow &win)
 // 这条盖住 SESSION_TABS → dispatcher → SessionModel.tabs → RenderTabBar 的整条渲染链。
 void TestSessionTabsRender(edc::TUIWindow &win)
 {
-    std::cout << "Session tab 条渲染\n";
+    std::cout << "Session tab 条渲染 (bufferline 风格)\n";
+    // Short names so they fit the fixed 18-column tab width (long names are truncated by design).
     const std::string payload =
         std::string("[{\"session_id\":\"") + kShown +
-        "\",\"name\":\"HARNESSTAB_ACTIVE\",\"is_active\":true,\"busy\":true}," +
-        "{\"session_id\":\"" + kOther + "\",\"name\":\"HARNESSTAB_OTHER\",\"is_active\":false,\"busy\":false}]";
+        "\",\"name\":\"BTAB_ACT\",\"is_active\":true,\"busy\":true}," +
+        "{\"session_id\":\"" + kOther + "\",\"name\":\"BTAB_OTH\",\"is_active\":false,\"busy\":false}]";
     Feed(win, MakeMsg(HARNESS_MSG_SESSION_TABS, payload.c_str(), nullptr));
     const std::string frame = FrameOf(win);
-    Check(Has(frame, "HARNESSTAB_ACTIVE"), "active tab 名字上屏");
-    Check(Has(frame, "HARNESSTAB_OTHER"), "另一个 tab 名字也上屏");
+    Check(Has(frame, "BTAB_ACT"), "active tab 名字上屏");
+    Check(Has(frame, "BTAB_OTH"), "另一个 tab 名字也上屏");
 
-    // Bufferline style: each tab has a stable number, the active one wears an accent '▎'
-    // Neovim-style compact tabline: "[1] name" active (bright + bold), "2 name" inactive (dim).
-    // No fill, no band, no stretching -- each tab is exactly as wide as its text.
+    // bufferline: fixed-width filled blocks, three-tier background, selected indicator + status
+    // glyph + thin separator. Read colours/glyphs from a real Screen (m153).
     auto screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
     for (int pass = 0; pass < 3; pass++)
     {
         screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
         ::ftxui::Render(screen, win.OnRender());
     }
-    const ftxui::Color text = edc::style::palette().text;
-    const ftxui::Color dim = edc::style::palette().text_dim;
-    const size_t a = frame.find("HARNESSTAB_ACTIVE");
-    const size_t b = frame.find("HARNESSTAB_OTHER");
-    bool active_normal_ink = false, active_bold = false;
-    bool inactive_dim_ink = false;
+    const auto &pal = edc::style::palette();
+    const ftxui::Color selected_bg = pal.pane_bg;
+    const ftxui::Color inactive_bg = ftxui::Color::Interpolate(0.35f, pal.pane_bg, pal.window_bg);
+    const size_t a = frame.find("BTAB_ACT");
+    const size_t b = frame.find("BTAB_OTH");
+    bool active_filled = false, active_bold = false;
+    bool inactive_filled = false, inactive_dim_ink = false;
     if (a != std::string::npos)
-        for (size_t x = a; x < a + std::string("HARNESSTAB_ACTIVE").size() && x < (size_t)screen.dimx(); ++x)
+        for (size_t x = a; x < a + std::string("BTAB_ACT").size() && x < (size_t)screen.dimx(); ++x)
         {
             const auto &c = screen.CellAt((int)x, 0);
-            if (c.foreground_color == text) active_normal_ink = true;
+            if (c.background_color == selected_bg) active_filled = true;
             if (c.bold) active_bold = true;
         }
     if (b != std::string::npos)
-        for (size_t x = b; x < b + std::string("HARNESSTAB_OTHER").size() && x < (size_t)screen.dimx(); ++x)
-            if (screen.CellAt((int)x, 0).foreground_color == dim)
-                inactive_dim_ink = true;
-    // No stretching: between the two labels there is only the separator + the inactive tab's
-    // number ("   2 "), not a huge run of spaces (the earlier flex version ate half the line).
-    const std::string gap = (a != std::string::npos && b != std::string::npos && b > a)
-                                ? frame.substr(a + std::string("HARNESSTAB_ACTIVE").size(),
-                                               b - a - std::string("HARNESSTAB_ACTIVE").size())
-                                : std::string();
-    Check(Has(frame, "[1] HARNESSTAB_ACTIVE") && Has(frame, "2 HARNESSTAB_OTHER"),
-          "nvim 形式：活动 [N] 名字，非活动 N 名字");
-    Check(active_normal_ink && active_bold, "活动项亮字 + 加粗");
-    Check(inactive_dim_ink, "非活动项 dim 字色");
-    Check(gap == "   2 ", "tab 紧凑不拉伸，中间只有编号（实测 \"" + gap + "\"）");
+        for (size_t x = b; x < b + std::string("BTAB_OTH").size() && x < (size_t)screen.dimx(); ++x)
+        {
+            const auto &c = screen.CellAt((int)x, 0);
+            if (c.background_color == inactive_bg) inactive_filled = true;
+            if (c.foreground_color == pal.text_dim) inactive_dim_ink = true;
+        }
+    Check(active_filled && active_bold, "active tab = 最亮底色填充 + 加粗 (bufferline tab_selected)");
+    Check(inactive_filled && inactive_dim_ink, "inactive tab = 较暗底色 + dim 字 (bufferline tab)");
 
-    // The busy active tab carries an accent '●' before its number; the idle one does not.
-    bool busy_dot = false, dot_accent = false;
-    const ftxui::Color accent = edc::style::palette().accent;
+    bool indicator = false, indicator_accent = false, status_dot = false, status_accent = false,
+         separator = false;
     for (int x = 0; x < screen.dimx(); ++x)
     {
         const auto &c = screen.CellAt(x, 0);
-        if (c.character == "●")
-        {
-            busy_dot = true;
-            if (c.foreground_color == accent)
-                dot_accent = true;
-        }
+        if (c.character == "▐") { indicator = true; if (c.foreground_color == pal.accent) indicator_accent = true; }
+        if (c.character == "●") { status_dot = true; if (c.foreground_color == pal.accent) status_accent = true; }
+        if (c.character == "▏") separator = true;
     }
-    Check(busy_dot, "busy tab 显示运行状态图标 ●");
-    Check(dot_accent, "状态图标用 accent 色");
+    Check(indicator && indicator_accent, "选中 tab 左侧有 accent 色 ▐ 指示符");
+    Check(status_dot && status_accent, "busy tab 有 accent 色 ● 状态图标");
+    Check(separator, "tab 之间有 thin 分隔 ▏");
+
+    // Equal width: the two blocks are the same number of columns. Measure the run of the active
+    // block's background from its leading indicator to the first separator.
+    int active_cols = 0;
+    bool started = false;
+    for (int x = 0; x < screen.dimx(); ++x)
+    {
+        const auto &c = screen.CellAt(x, 0);
+        if (!started && c.foreground_color == pal.accent && c.character == "▐") started = true;
+        if (started && c.character == "▏") break;
+        if (started) active_cols++;
+    }
+    Check(active_cols == 18, "每个 tab 等宽 18 列 (实测 " + std::to_string(active_cols) + ")");
 }
 
 // 快照 → 侧栏。**这条是 task 558 那个 M1 缺口的判据**：分类器坏掉时它必须红。

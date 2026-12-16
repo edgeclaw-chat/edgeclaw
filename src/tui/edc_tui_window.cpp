@@ -1189,35 +1189,49 @@ void TUIWindow::TickAnimations()
 {
     const auto &pal = style::palette();
     const auto &tabs = session_model_->tabs();
-    // Brightness, not chrome, marks the active tab: the displayed one wears the same filled
-    // badge as the input's mode label (bright ink on accent fill); the rest are dim text. No
-    // rule runs and no separators -- a couple of spaces between tabs is the only structure.
+    // bufferline.nvim-style tabline: every tab is a fixed-width filled block; the selected one
+    // wears the brightest surface, the others a darker shade, and the row behind them a third,
+    // dimmest shade. A thin separator joins blocks, a "▐" marks the selected tab, and a small
+    // status glyph shows which sessions are running. This mirrors bufferline's tab_size=18,
+    // tint(normal_bg, -25/-45) background hierarchy and thin separator_style.
     if (tabs.empty())
         return ::ftxui::text("");
 
-    // Neovim's default tabline, literally: "[1] name   2 name   3 name". The active tab's
-    // number is bracketed and the label is bright + bold; inactive tabs are just a bare number
-    // plus name in dim ink. That is the whole design -- no fill, no band, no glyphs, no flex.
-    // (The earlier bg-band version stretched one tab across half the row: `flex` + `bgcolor`
-    // painted and expanded the whole element. Here every tab is exactly as wide as its text.)
+    constexpr int kTabWidth = 18;
+    const ::ftxui::Color selected_bg = pal.pane_bg;                       // brightest: the current tab
+    const ::ftxui::Color inactive_bg = ::ftxui::Color::Interpolate(0.35f, pal.pane_bg, pal.window_bg);
+    const ::ftxui::Color fill_bg = pal.window_bg;                        // dimmest: the row behind tabs
+    const ::ftxui::Color sep_fg = inactive_bg;
+
     ::ftxui::Elements cells;
     for (size_t i = 0; i < tabs.size(); i++)
     {
-        // The active tab is the displayed session (displayed_id, not the informational flag):
-        // it is the one whose transcript is on screen.
         const bool active = tabs[i].id == session_model_->displayed_id();
-        const std::string label = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
+        const std::string name = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
+        // Layout inside a tab: [indicator][status glyph] SPACE[name], padded/truncated to exactly
+        // kTabWidth columns. The indicator is the accent "▐" for the selected tab, a blank slot
+        // otherwise; the status glyph is an accent "●" for a busy session, a blank otherwise.
+        // The indicator and status glyph keep their own accent colour, so they are separate
+        // cells; together with one space + the padded name they fill exactly kTabWidth columns.
+        const std::string indicator = active ? "▐" : " ";
+        const std::string glyph = tabs[i].busy ? "●" : " ";
+        const int head_cols = 3; // indicator + glyph + one space
+        const int name_budget = kTabWidth - head_cols;
+        std::string label = name.substr(0, (size_t)name_budget);
+        label.append((size_t)(name_budget - (int)label.size()), ' ');
+
         if (i > 0)
-            cells.push_back(::ftxui::text("   "));
-        const std::string num = std::to_string(i + 1);
-        // A running session gets a small accent dot before its number; an idle one shows nothing,
-        // so the tabline stays as quiet as the nvim original until something is actually working.
-        if (tabs[i].busy)
-            cells.push_back(::ftxui::text("● ") | ::ftxui::color(pal.accent));
-        cells.push_back(active ? ::ftxui::text("[" + num + "] " + label)
-                                     | ::ftxui::color(pal.text) | ::ftxui::bold
-                               : ::ftxui::text(num + " " + label) | ::ftxui::color(pal.text_dim));
+            cells.push_back(::ftxui::text("▏") | ::ftxui::color(sep_fg));
+        const ::ftxui::Color bg = active ? selected_bg : inactive_bg;
+        const ::ftxui::Color fg = active ? pal.text : pal.text_dim;
+        cells.push_back(::ftxui::text(indicator) | ::ftxui::color(pal.accent) | ::ftxui::bgcolor(bg));
+        cells.push_back(::ftxui::text(glyph) | ::ftxui::color(pal.accent) | ::ftxui::bgcolor(bg));
+        cells.push_back((active ? ::ftxui::text(" " + label) | ::ftxui::bold
+                                : ::ftxui::text(" " + label)) |
+                        ::ftxui::color(fg) | ::ftxui::bgcolor(bg));
     }
+    // The rest of the row is the dimmest "fill", like bufferline's unused tail.
+    cells.push_back(::ftxui::text(" ") | ::ftxui::bgcolor(fill_bg) | ::ftxui::flex);
     return ::ftxui::hbox(std::move(cells));
 }
 
