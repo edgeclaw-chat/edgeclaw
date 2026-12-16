@@ -180,4 +180,10 @@ open/close/remove/rename 另发 `reason="sessions"` → 前端只刷新 tab 条�
 
 - 决策 1–6 与 R1 / R2 / R3 均已拍板确认（见第 0 节）。
 - R3 采用 vim 风格尖括号记法；R1 迁移只打开当前 active session。
-- 设计已定稿，按第 6 节步骤动代码。
+- **Phase 4 架构补充（用户拍板 A 方案）**：tab 列表跨线程走 actor 请求-响应（同 task snapshot），
+  **不用**设计稿 §3.3 的同步投影 `SessionTabs(out)`——那违反 `edc_state_store.h` 的
+  「only the scheduler actor thread touches the store」硬约束。新增 channel 消息类型
+  `SESSION_TABS`：AppFacade 请求 → scheduler 在 actor 线程读 `list_open_sessions()` 并序列化 →
+  回传 → dispatcher 更新 SessionModel 的 tab 列表。
+- Phase 3 的「分派收口」并入 Phase 4，与 tab UI / 快捷键一起接线验证。
+- Phase 0–3 已实施并推送（commits 8e46fbb / 35a1be9 / 0716872）；Phase 4 进行中。

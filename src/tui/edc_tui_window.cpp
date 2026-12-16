@@ -508,6 +508,8 @@ TUIWindow::TUIWindow(int sandbox_override, int memo_extract_override, int mcp_ov
     // session store: it belongs to the actor thread, and the snapshot already
     // names what we need.
     RequestTaskSnapshot();
+    // v23: learn the open-session tab strip the same way (actor read, no direct store access).
+    RequestSessionTabs();
 }
 
 void TUIWindow::Submit()
@@ -889,6 +891,19 @@ void TUIWindow::SaveInputHistory()
     }
     // Symlink-safe (the file sits in $EDC_HOME; still never follow a link).
     app_->WriteFile(path, out.data(), out.size(), /*append=*/false, /*under_workspace=*/false);
+}
+
+void TUIWindow::RequestSessionTabs()
+{
+    if (getenv("EDGECLAW_TUI_NO_PULL"))
+        return;
+    if (app_)
+        app_->RequestSessionTabs();
+}
+
+void TUIWindow::RefreshSessionTabs()
+{
+    RequestFrame();
 }
 
 void TUIWindow::RequestTaskSnapshot()

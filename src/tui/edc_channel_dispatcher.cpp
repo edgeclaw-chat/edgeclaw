@@ -2,6 +2,8 @@
 
 #include "edc_token_style.hpp"
 
+#include <cJSON.h>
+
 #include <map>
 #include <memory>
 #include <utility>
@@ -62,6 +64,38 @@ ChannelDispatcher::ChannelDispatcher(model::ChatModel &chat, model::SessionModel
 {
 }
 
+void ChannelDispatcher::OnSessionTabs(const std::string &payload_json)
+{
+    // JSON array of {session_id,name,is_active}, read on the scheduler thread. Replace the
+    // tab strip wholesale and repaint. displayed_id() is NOT touched here: the "active" flag
+    // is informational; the displayed session changes only via LoadSessionTranscript.
+    std::vector<model::SessionTab> tabs;
+    cJSON *root = cJSON_Parse(payload_json.c_str());
+    if (root && cJSON_IsArray(root))
+    {
+        const int n = cJSON_GetArraySize(root);
+        for (int i = 0; i < n; i++)
+        {
+            const cJSON *item = cJSON_GetArrayItem(root, i);
+            if (!cJSON_IsObject(item))
+                continue;
+            const cJSON *id = cJSON_GetObjectItemCaseSensitive(item, "session_id");
+            const cJSON *name = cJSON_GetObjectItemCaseSensitive(item, "name");
+            const cJSON *active = cJSON_GetObjectItemCaseSensitive(item, "is_active");
+            if (!cJSON_IsString(id) || !id->valuestring)
+                continue;
+            model::SessionTab tab;
+            tab.id = id->valuestring;
+            tab.name = cJSON_IsString(name) && name->valuestring ? name->valuestring : "";
+            tab.active = cJSON_IsBool(active) && cJSON_IsTrue(active);
+            tabs.push_back(std::move(tab));
+        }
+    }
+    cJSON_Delete(root);
+    session_.set_tabs(std::move(tabs));
+    host_.RefreshSessionTabs();
+}
+
 void ChannelDispatcher::OnMessagePayload(const std::string &mid, const std::string &payload_json)
 {
     host_.PresentMessagePayload(mid, payload_json);
@@ -83,6 +117,12 @@ void ChannelDispatcher::OnChatBubblePage(const std::string &session_id, const st
 
 void ChannelDispatcher::OnTreeChanged(const std::string &session_id, const std::string &reason)
 {
+    // A session structure change (open/close/rename/switch) may have changed the tab strip,
+    // even when it concerns a session we are not displaying. Refresh it before the early
+    // return below (which is about TREE pulling, not tab membership).
+    if (reason == "sessions" || reason == "active")
+        host_.RequestSessionTabs();
+
     // A tree-changed event (P3 ①b) is a control message: "session X's tree
     // changed", no tree attached. The frontend decides what to do:
     //   - reason "active"  → the user switched tabs: adopt X as displayed (its

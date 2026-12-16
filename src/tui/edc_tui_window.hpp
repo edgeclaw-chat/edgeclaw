@@ -120,6 +120,8 @@ class TUIWindow : public ::ftxui::ComponentBase, public control::IChannelHost, p
     // A payload pull came back: header = the mid it answers ("" = that message is gone).
     void PresentMessagePayload(const std::string &mid, const std::string &payload_json) override;
     void ApplyChatBubblePage(const std::string &session_id, const std::string &payload) override;
+    void RefreshSessionTabs() override;
+    void RequestSessionTabs() override;
     void RequestTaskSnapshot() override;
     void RequestFrame() override;
 

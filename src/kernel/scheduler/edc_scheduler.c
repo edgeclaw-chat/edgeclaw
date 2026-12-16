@@ -1921,6 +1921,44 @@ static void sched_handle_pull_chat_bubble_page(struct edc_scheduler *sched, cons
         sdsfree(payload);
 }
 
+/* v23/v24: answer the UI's request for the open-session tab strip. The store read happens
+ * here on the scheduler thread (store invariant); the payload is a JSON array of
+ * {session_id,name,is_active}. */
+static void sched_handle_pull_session_tabs(struct edc_scheduler *sched)
+{
+    if (!sched || !sched->session_tabs_reply)
+        return;
+
+    cJSON *reply = cJSON_CreateArray();
+    if (!reply)
+        return;
+    struct edc_session_row *rows = NULL;
+    int n = 0;
+    if (edc_state_store_list_open_sessions(&rows, &n))
+    {
+        for (int i = 0; i < n; i++)
+        {
+            cJSON *item = cJSON_CreateObject();
+            if (!item)
+                continue;
+            char idbuf[32];
+            snprintf(idbuf, sizeof idbuf, "%" PRId64, rows[i].session_id);
+            cJSON_AddStringToObject(item, "session_id", idbuf);
+            cJSON_AddStringToObject(item, "name", rows[i].name ? rows[i].name : "");
+            cJSON_AddBoolToObject(item, "is_active", rows[i].is_active);
+            cJSON_AddItemToArray(reply, item);
+        }
+        edc_session_rows_free(rows, n);
+    }
+    char *printed = cJSON_PrintUnformatted(reply);
+    cJSON_Delete(reply);
+    if (!printed)
+        return;
+    sds payload = sdsnew(printed);
+    cJSON_free(printed);
+    sched->session_tabs_reply(sched, payload);
+}
+
 void edc_scheduler_actor_handler(edc_actor_t *actor, edc_actor_msg_t *msg)
 {
     struct edc_scheduler *sched = actor->state;
@@ -1955,6 +1993,9 @@ void edc_scheduler_actor_handler(edc_actor_t *actor, edc_actor_msg_t *msg)
         break;
     case BC_ACTOR_MSG_CHAT_BUBBLE_PAGE:
         sched_handle_pull_chat_bubble_page(sched, (const char *)msg->data);
+        break;
+    case BC_ACTOR_MSG_SESSION_TABS:
+        sched_handle_pull_session_tabs(sched);
         break;
     case BC_ACTOR_MSG_APP_OP:
         /* data is owned by the app port; it consumes/frees the op. Do not let

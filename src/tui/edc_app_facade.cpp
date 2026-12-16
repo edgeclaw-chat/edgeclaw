@@ -442,6 +442,12 @@ void AppFacade::RequestTaskSnapshot(const std::string &session_id)
         edc_app_request_task_snapshot(app_, session_id.c_str());
 }
 
+void AppFacade::RequestSessionTabs()
+{
+    if (app_)
+        edc_app_request_session_tabs(app_);
+}
+
 bool AppFacade::HistoryPath(std::string *out) const
 {
     char buf[4096];
@@ -509,6 +515,15 @@ void AppFacade::TranslateAndDispatch(struct edc_channel_message *message)
         const std::string payload = content ? content : "";
         IChannelSink *sink = sink_;
         dispatcher_->Post([sink, sid, payload]() { sink->OnChatBubblePage(sid, payload); });
+        return;
+    }
+
+    // The open-session tab list (store read already done on the scheduler thread).
+    if (edc_app_message_is_session_tabs(message))
+    {
+        const std::string payload = content ? content : "";
+        IChannelSink *sink = sink_;
+        dispatcher_->Post([sink, payload]() { sink->OnSessionTabs(payload); });
         return;
     }
 
