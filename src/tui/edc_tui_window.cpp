@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cstring>
 #include <ctime>
 #include <fstream>
 #include <memory>
@@ -510,6 +511,8 @@ TUIWindow::TUIWindow(int sandbox_override, int memo_extract_override, int mcp_ov
     RequestTaskSnapshot();
     // v23: learn the open-session tab strip the same way (actor read, no direct store access).
     RequestSessionTabs();
+    // v24: load the persisted keymap (falls back to built-in defaults with no store).
+    keymap_.LoadFromStore();
 }
 
 void TUIWindow::Submit()
@@ -906,6 +909,81 @@ void TUIWindow::RefreshSessionTabs()
     RequestFrame();
 }
 
+bool TUIWindow::HandleKeymapAction(const std::string &action, const std::string &chord)
+{
+    (void)chord;
+    using edc::keymap::action::kSessionClose;
+    using edc::keymap::action::kSessionJumpPrefix;
+    using edc::keymap::action::kSessionNew;
+    using edc::keymap::action::kSessionNext;
+    using edc::keymap::action::kSessionPrev;
+
+    // Send a command through the actor (the store/manager belong to that thread). Bubbles are
+    // suppressed ("" content path is the command itself); the command layer's reply is the
+    // feedback. Same mechanism as StopForegroundTask.
+    const auto send = [this](const std::string &cmd) {
+        app_->SendUserMessage(session_model_->displayed_id(), cmd, "", "");
+        RequestFrame();
+    };
+
+    const auto &tabs = session_model_->tabs();
+    const std::string &displayed = session_model_->displayed_id();
+
+    if (action == kSessionNext || action == kSessionPrev)
+    {
+        if (tabs.size() < 2)
+            return true; // nothing to switch to, but consume the key
+        int cur = -1;
+        for (size_t i = 0; i < tabs.size(); i++)
+            if (tabs[i].id == displayed)
+            {
+                cur = (int)i;
+                break;
+            }
+        int target = action == kSessionNext ? (cur + 1) : (cur - 1);
+        if (target < 0)
+            target += (int)tabs.size();
+        if (target >= (int)tabs.size())
+            target -= (int)tabs.size();
+        send("/session switch " + tabs[target].id);
+        return true;
+    }
+
+    if (action.compare(0, strlen(kSessionJumpPrefix), kSessionJumpPrefix) == 0)
+    {
+        const std::string digit = action.substr(strlen(kSessionJumpPrefix));
+        if (digit.size() == 1 && digit[0] >= '1' && digit[0] <= '9')
+        {
+            const size_t idx = (size_t)(digit[0] - '1');
+            if (idx < tabs.size())
+                send("/session switch " + tabs[idx].id);
+            return true;
+        }
+    }
+
+    if (action == kSessionNew)
+    {
+        // Bind the new session to the current workdir when known; else let /session new use cwd.
+        const std::string wd = session_model_->workdir();
+        send(wd.empty() ? "/session new ." : ("/session new " + wd));
+        return true;
+    }
+
+    if (action == kSessionClose)
+    {
+        send("/session close");
+        return true;
+    }
+
+    if (action == edc::keymap::action::kHelp)
+    {
+        send("/keymap list");
+        return true;
+    }
+
+    return false; // not a window-level action we own; let the normal path handle it
+}
+
 void TUIWindow::RequestTaskSnapshot()
 {
     /* Test mode: do not pull the tree. Pulls from the constructor and from
@@ -1107,8 +1185,37 @@ void TUIWindow::TickAnimations()
                           ::ftxui::separator() | ::ftxui::flex | ::ftxui::color(rule)});
 }
 
+::ftxui::Element TUIWindow::RenderTabBar()
+{
+    const auto &pal = style::palette();
+    const auto &tabs = session_model_->tabs();
+    if (tabs.empty())
+        return ::ftxui::text("") | ::ftxui::color(pal.text_dim);
+
+    ::ftxui::Elements cells;
+    for (size_t i = 0; i < tabs.size(); i++)
+    {
+        if (i > 0)
+            cells.push_back(::ftxui::text(" │ ") | ::ftxui::color(pal.text_dim));
+        // The active tab is the displayed session (displayed_id, not the informational flag):
+        // it is the one whose transcript is on screen.
+        const bool active = tabs[i].id == session_model_->displayed_id();
+        const std::string label = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
+        auto cell = ::ftxui::text(" " + label + " ");
+        if (active)
+            cell = cell | ::ftxui::bold | ::ftxui::color(pal.accent) | ::ftxui::bgcolor(pal.pane_bg);
+        else
+            cell = cell | ::ftxui::color(pal.text_dim);
+        cells.push_back(std::move(cell));
+    }
+    return ::ftxui::hbox(std::move(cells));
+}
+
 ::ftxui::Element TUIWindow::RenderMain()
 {
+    // The tab strip is a pure render row: it is not part of container_ and never takes focus,
+    // so the caret in the input stays put (m232). Tab switching is a window-level keymap action.
+    auto tab_bar = RenderTabBar();
     auto input_row = ::ftxui::hbox({prompt_, input_->Render() | ::ftxui::flex});
 
     // The status row shares this pane's width (the input's), so the right-aligned
@@ -1166,6 +1273,8 @@ void TUIWindow::TickAnimations()
     // input block (rule / input / rule) keeps its exact place and height: the list never
     // looks like part of the input box.
     ::ftxui::Elements children;
+    if (!history_view_)
+        children.push_back(std::move(tab_bar));
     children.push_back(chat | ::ftxui::flex);
     if (!history_view_ && command_palette_.open() && !setup_dialog_->IsOpen())
         children.push_back(ui::CommandPaletteElement(command_palette_));
@@ -1663,6 +1772,21 @@ bool TUIWindow::HandleNormalEvent(::ftxui::Event event)
             // so clear the range here or the next Backspace would still walk it glyph by glyph.
             input_->ClearCompletingMention();
             return true;
+        }
+    }
+
+    // v24: window-level actions from the configurable keymap. Only the actions that change
+    // the WINDOW/session are consumed here; input-class bindings (backspace, arrows, ...) stay
+    // on their existing EdcInput path so their mention/history edge cases are untouched. The
+    // completion popup above owns its keys, so a session chord pressed while completing does
+    // not fire. Printable characters never reach this code (Normalize returns "" for them).
+    {
+        const std::string chord = edc::keymap::Normalize(event);
+        if (!chord.empty())
+        {
+            const std::string action = keymap_.Resolve(edc::keymap::Scope::Normal, chord);
+            if (!action.empty() && HandleKeymapAction(action, chord))
+                return true;
         }
     }
 

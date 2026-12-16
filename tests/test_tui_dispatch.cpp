@@ -321,6 +321,20 @@ void TestFirstSnapshotIsAdopted(edc::TUIWindow &win)
     Check(Has(frame, "HARNESS_FIRST_TASK"), "第一帧的树还在");
 }
 
+// v23 tab 条：喂一条 SESSION_TABS 回复（和真实 actor 回传同形），断言 tab 名上屏。
+// 这条盖住 SESSION_TABS → dispatcher → SessionModel.tabs → RenderTabBar 的整条渲染链。
+void TestSessionTabsRender(edc::TUIWindow &win)
+{
+    std::cout << "Session tab 条渲染\n";
+    const std::string payload =
+        std::string("[{\"session_id\":\"") + kShown + "\",\"name\":\"HARNESSTAB_ACTIVE\",\"is_active\":true}," +
+        "{\"session_id\":\"" + kOther + "\",\"name\":\"HARNESSTAB_OTHER\",\"is_active\":false}]";
+    Feed(win, MakeMsg(HARNESS_MSG_SESSION_TABS, payload.c_str(), nullptr));
+    const std::string frame = FrameOf(win);
+    Check(Has(frame, "HARNESSTAB_ACTIVE"), "active tab 名字上屏");
+    Check(Has(frame, "HARNESSTAB_OTHER"), "另一个 tab 名字也上屏");
+}
+
 // 快照 → 侧栏。**这条是 task 558 那个 M1 缺口的判据**：分类器坏掉时它必须红。
 void TestSnapshotReachesSidebar(edc::TUIWindow &win)
 {
@@ -1393,6 +1407,7 @@ int main()
     TestFirstSnapshotIsAdopted(win);
     AdoptDisplayedSession(win, kShown);
 
+    TestSessionTabsRender(win);
     TestSnapshotReachesSidebar(win);
     TestForeignSnapshotDropped(win);
     TestLiveOutputRouting(win);

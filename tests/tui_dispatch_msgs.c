@@ -18,6 +18,8 @@ _Static_assert(HARNESS_MSG_MESSAGE_PAYLOAD == EDC_CHANNEL_MESSAGE_MESSAGE_PAYLOA
                "HARNESS_MSG_MESSAGE_PAYLOAD 镜像");
 _Static_assert(HARNESS_MSG_CHAT_BUBBLE_PAGE == EDC_CHANNEL_MESSAGE_CHAT_BUBBLE_PAGE_TYPE,
                "HARNESS_MSG_CHAT_BUBBLE_PAGE 镜像");
+_Static_assert(HARNESS_MSG_SESSION_TABS == EDC_CHANNEL_MESSAGE_SESSION_TABS_TYPE,
+               "HARNESS_MSG_SESSION_TABS 镜像");
 
 struct edc_channel_message *harness_msg_new(int message_type, const char *content, const char *session_id,
                                             const char *header, int from_active_task,

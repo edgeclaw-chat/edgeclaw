@@ -2,6 +2,7 @@
 
 #include "edc_app_facade.hpp"
 #include "edc_channel_dispatcher.hpp"
+#include "edc_keymap.hpp"
 #include "edc_clipboard.hpp"
 #include "edc_colorscheme_palette.hpp"
 #include "edc_ports.hpp"
@@ -195,6 +196,10 @@ class TUIWindow : public ::ftxui::ComponentBase, public control::IChannelHost, p
     // Switch the log to |session_id|: the log is cleared and that session's
     // messages re-derived, so it always belongs to the displayed session.
     ::ftxui::Element RenderMain();
+    // The open-session tab strip (v23). Rendered above the chat, never in the focus chain.
+    ::ftxui::Element RenderTabBar();
+    // Execute a keymap-resolved window action; returns true when handled.
+    bool HandleKeymapAction(const std::string &action, const std::string &chord);
     // The input box's top rule, which doubles as the "how will this line be read" label
     // ("──── shell ────") when the line is anything but a plain message. Reads the live
     // draft through the facade (the same predicate the dispatch uses), so it is
@@ -320,6 +325,8 @@ class TUIWindow : public ::ftxui::ComponentBase, public control::IChannelHost, p
     // session's identity. Widgets render them; the dispatcher writes them.
     std::shared_ptr<model::ChatModel> chat_model_;
     std::shared_ptr<model::SessionModel> session_model_;
+    // v24: configurable key bindings; loaded once at construction, reloaded on /keymap changes.
+    edc::keymap::Keymap keymap_;
 
     // App port: owns the edc_app (assembly + the only C boundary).
     std::unique_ptr<port::AppFacade> app_;
