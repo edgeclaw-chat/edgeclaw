@@ -140,9 +140,15 @@ int main(void)
     printf("\n── /keymap list ──\n");
     {
         sds r = say(cfg, sm, sched, "/keymap list");
-        CHECK(HAS(r, "Keymap"), "list shows a keymap header");
+        CHECK(HAS(r, "## Keymap"), "list shows a markdown header");
         CHECK(HAS(r, "session.next"), "list includes the next-tab action");
+        CHECK(HAS(r, "### normal"), "list groups bindings by scope (markdown sections)");
+        CHECK(HAS(r, "- `"), "list uses markdown bullets so rows do not collapse into a paragraph");
         sdsfree(r);
+        sds r2 = say(cfg, sm, sched, "/keymap list palette");
+        CHECK(HAS(r2, "### palette"), "scope filter shows the requested section");
+        CHECK(!HAS(r2, "session.next"), "scope filter hides other sections");
+        sdsfree(r2);
     }
 
     printf("\n── /keymap set / unset / reset ──\n");

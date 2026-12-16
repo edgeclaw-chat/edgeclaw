@@ -4756,26 +4756,49 @@ static bool edc_commands_handle_keymap(struct edc_config *cfg, struct edc_sessio
 
     if (*sub == '\0' || strcmp(sub, "list") == 0)
     {
+        /* Markdown bullet list: each row starts with "- ", so the renderer keeps one row per
+         * line and does not fold the whitespace. A padded plain-text table used to collapse
+         * into one paragraph. The optional scope arg filters the sections. */
+        const char *want_scope = cmd->argc >= 2 ? cmd->argv[1] : NULL;
+        if (want_scope && *want_scope && strcmp(want_scope, "normal") != 0 && strcmp(want_scope, "palette") != 0 &&
+            strcmp(want_scope, "history") != 0 && strcmp(want_scope, "modal") != 0)
+        {
+            edc_commands_reply(to, "**Keymap** — scope must be normal, palette, history or modal.");
+            return true;
+        }
+
         int n = 0;
         const struct edc_keybinding_default *defs = edc_keybinding_defaults(&n);
         struct edc_keybinding_row *rows = NULL;
         int rn = 0;
         edc_state_store_keybinding_list(&rows, &rn);
-        reply = sdsnew("**Keymap** — `<chord>  action (scope)`\n\n");
+        reply = sdsnew("## Keymap\n");
+        const char *section = NULL;
         for (int i = 0; i < n; i++)
         {
-            const char *chord = defs[i].chord;
             const char *scope = defs[i].scope;
+            if (want_scope && strcmp(scope, want_scope) != 0)
+                continue;
+            if (!section || strcmp(section, scope) != 0)
+            {
+                section = scope;
+                reply = sdscatprintf(reply, "\n### %s\n", scope);
+            }
+            const char *chord = defs[i].chord;
+            bool enabled = true;
             for (int j = 0; j < rn; j++)
                 if (strcmp(rows[j].action_id, defs[i].action_id) == 0 && strcmp(rows[j].scope, scope) == 0)
                 {
                     chord = rows[j].chord;
+                    enabled = rows[j].enabled;
                     break;
                 }
-            reply = sdscatprintf(reply, "  %-14s %s (%s)\n", chord, defs[i].action_id, scope);
+            reply = sdscatprintf(reply, "- `%s` — `%s`%s\n", chord, defs[i].action_id,
+                                 enabled ? "" : " (disabled)");
         }
         edc_keybinding_rows_free(rows, rn);
-        reply = sdscat(reply, "\n`/keymap set|unset|reset`");
+        reply = sdscat(reply, "\n`/keymap set|unset|reset` · only the window-level bindings "
+                              "(session / help) are currently applied by the TUI.");
         edc_commands_reply(to, reply);
         sdsfree(reply);
         return true;
