@@ -1192,12 +1192,12 @@ void TUIWindow::TickAnimations()
     // Brightness, not chrome, marks the active tab: the displayed one wears the same filled
     // badge as the input's mode label (bright ink on accent fill); the rest are dim text. No
     // rule runs and no separators -- a couple of spaces between tabs is the only structure.
-    const ::ftxui::Color badge = style::input_frame_color(pal);
-    const ::ftxui::Color ink = style::input_frame_ink();
-
     if (tabs.empty())
         return ::ftxui::text("");
 
+    // A plain text tabline: no filled blocks, no separator glyphs. The active tab is bold and
+    // underlined; the rest are normal text. Same foreground for all -- weight/mark mark the
+    // current one, which stays legible instead of dimming inactive tabs into unreadable grey.
     ::ftxui::Elements cells;
     for (size_t i = 0; i < tabs.size(); i++)
     {
@@ -1205,19 +1205,12 @@ void TUIWindow::TickAnimations()
         // it is the one whose transcript is on screen.
         const bool active = tabs[i].id == session_model_->displayed_id();
         const std::string label = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
-        // A dim "·" between tabs: same three-cell gap as a plain space, but the middle cell is
-        // a faint marker rather than a transparent hole, so the blocks read as distinct yet
-        // connected. Each block keeps one space of padding on either side.
         if (i > 0)
-            cells.push_back(::ftxui::text("·") | ::ftxui::color(pal.text_dim));
+            cells.push_back(::ftxui::text("  "));
+        auto cell = ::ftxui::text(label) | ::ftxui::color(pal.text);
         if (active)
-            cells.push_back(::ftxui::text(" " + label + " ") | ::ftxui::bgcolor(badge) | ::ftxui::color(ink) |
-                            ::ftxui::bold);
-        else
-            // The "off" state of the very same badge: same accent hue mixed much darker, with
-            // dim ink -- brightness of the block AND its text marks which tab is active.
-            cells.push_back(::ftxui::text(" " + label + " ") |
-                            ::ftxui::bgcolor(style::input_frame_color_dim(pal)) | ::ftxui::color(pal.text_dim));
+            cell = cell | ::ftxui::bold | ::ftxui::underlined;
+        cells.push_back(std::move(cell));
     }
     return ::ftxui::hbox(std::move(cells));
 }

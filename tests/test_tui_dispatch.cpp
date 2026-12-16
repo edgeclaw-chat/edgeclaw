@@ -334,56 +334,46 @@ void TestSessionTabsRender(edc::TUIWindow &win)
     Check(Has(frame, "HARNESSTAB_ACTIVE"), "active tab 名字上屏");
     Check(Has(frame, "HARNESSTAB_OTHER"), "另一个 tab 名字也上屏");
 
-    // The active tab wears the SAME filled badge as the input's mode label: its glyph cells
-    // carry the badge fill as their background (m153: read colors from a real Screen).
-    const ftxui::Color badge = edc::style::input_frame_color(edc::style::palette());
+    // Plain-text tabline: no filled blocks, no separator glyphs. The active tab is bold +
+    // underlined in the normal foreground; inactive tabs are normal foreground (NOT dimmed).
     auto screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
     for (int pass = 0; pass < 3; pass++)
     {
         screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
         ::ftxui::Render(screen, win.OnRender());
     }
-    int badge_cells = 0;
-    for (int x = 0; x < screen.dimx(); ++x)
-        if (screen.CellAt(x, 0).background_color == badge)
-            badge_cells++;
-    Check(badge_cells > 0, "active tab 用输入框徽标同款的填充色 (背景=badge)");
-
-    // Inactive tabs are the SAME badge at a darker brightness, with DIM ink -- both the block
-    // and its text are quieter than the active one.
-    const ftxui::Color dim_fill = edc::style::input_frame_color_dim(edc::style::palette());
-    const ftxui::Color dim_ink = edc::style::palette().text_dim;
-    const size_t ib = frame.find("HARNESSTAB_OTHER");
-    bool inactive_filled = false;
-    bool inactive_dim_ink = false;
-    if (ib != std::string::npos)
-        for (size_t x = ib; x < ib + std::string("HARNESSTAB_OTHER").size() && x < (size_t)screen.dimx(); ++x)
-        {
-            if (screen.CellAt((int)x, 0).background_color == dim_fill)
-                inactive_filled = true;
-            if (screen.CellAt((int)x, 0).foreground_color == dim_ink)
-                inactive_dim_ink = true;
-        }
-    Check(inactive_filled, "inactive tab 是同色系暗版填充块 (背景亮度区分 active)");
-    Check(inactive_dim_ink, "inactive tab 字用暗色 (text_dim)");
-
-    // Only the gap BETWEEN the two tab names is ours; a "|" further right belongs to a chat
-    // overlay on row 0, not to the tab strip.
+    const ftxui::Color text = edc::style::palette().text;
+    const ftxui::Color dim = edc::style::palette().text_dim;
     const size_t a = frame.find("HARNESSTAB_ACTIVE");
     const size_t b = frame.find("HARNESSTAB_OTHER");
+    bool active_bold = false, active_under = false, active_normal_ink = false;
+    bool inactive_bold = false, inactive_under = false, inactive_normal_ink = false;
+    if (a != std::string::npos)
+        for (size_t x = a; x < a + std::string("HARNESSTAB_ACTIVE").size() && x < (size_t)screen.dimx(); ++x)
+        {
+            const auto &c = screen.CellAt((int)x, 0);
+            if (c.bold) active_bold = true;
+            if (c.underlined) active_under = true;
+            if (c.foreground_color == text && c.foreground_color != dim) active_normal_ink = true;
+        }
+    if (b != std::string::npos)
+        for (size_t x = b; x < b + std::string("HARNESSTAB_OTHER").size() && x < (size_t)screen.dimx(); ++x)
+        {
+            const auto &c = screen.CellAt((int)x, 0);
+            if (c.bold) inactive_bold = true;
+            if (c.underlined) inactive_under = true;
+            if (c.foreground_color == text) inactive_normal_ink = true;
+        }
+    Check(active_bold && active_under, "active tab 加粗 + 下划线");
+    Check(active_normal_ink, "active tab 用正常前景色");
+    Check(inactive_normal_ink, "inactive tab 也用正常前景色 (不发灰)");
+    Check(!inactive_bold && !inactive_under, "inactive tab 不加粗、无下划线");
     const std::string gap = (a != std::string::npos && b != std::string::npos && b > a)
                                 ? frame.substr(a + std::string("HARNESSTAB_ACTIVE").size(),
                                                b - a - std::string("HARNESSTAB_ACTIVE").size())
                                 : std::string();
-    Check(gap.find("│") == std::string::npos, "tab 之间没有 │ 分隔符");
-    // gap = active trailing pad + dim separator + inactive leading pad = " · ".
-    const size_t spaces = static_cast<size_t>(std::count(gap.begin(), gap.end(), ' '));
-    Check(gap.find("·") != std::string::npos, "tab 中点分隔符是 ·");
-    Check(spaces == 2, "tab 名字间 2 格 + 中点, 实测 " + std::to_string(spaces));
-    // The separator glyph is dim (text_dim), not bright.
-    const size_t dot_x = a + std::string("HARNESSTAB_ACTIVE").size() + 1;
-    Check(dot_x < (size_t)screen.dimx() && screen.CellAt((int)dot_x, 0).foreground_color == dim_ink,
-          "中点分隔符用 text_dim 淡色");
+    Check(gap.find("│") == std::string::npos && gap.find("·") == std::string::npos,
+          "tab 之间没有色块分隔符 (| 或 ·)");
 }
 
 // 快照 → 侧栏。**这条是 task 558 那个 M1 缺口的判据**：分类器坏掉时它必须红。
