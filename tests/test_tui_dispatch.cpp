@@ -377,7 +377,7 @@ void TestSessionTabsRender(edc::TUIWindow &win)
         if (c.character == "▏") thin_sep = true;
     }
     Check(indicator && indicator_accent, "选中 tab 左侧有 accent 色 ▐ 指示符");
-    Check(!thin_sep, "tab 之间不再有 ▏ 分隔符 (nvim 靠亮块自身分区)");
+    Check(thin_sep, "tab 之间有 ▏ thin 分隔 (bufferline separator_style=thin)");
 
     // Equal width: count the run of selected_bg columns starting at the accent indicator.
     int active_cols = 0;
@@ -391,16 +391,11 @@ void TestSessionTabsRender(edc::TUIWindow &win)
     }
     Check(active_cols == 18, "每个 tab 等宽 18 列 (实测 " + std::to_string(active_cols) + ")");
 
-    // The rule under the band: row 1 is overwhelmingly horizontal-line glyphs in line_dim,
-    // not just an incidental line_dim cell from chat chrome.
+    // nvim draws no rule beneath the tabline; row 1 is chat content, not a full-width line.
     int rule_cells = 0;
     for (int x = 0; x < screen.dimx(); ++x)
-    {
-        const auto &c = screen.CellAt(x, 1);
-        if (c.foreground_color == pal.line_dim && c.character == "─") rule_cells++;
-    }
-    Check(rule_cells > kW / 2, "tab 带下方有整行分隔线，与聊天正文物理分开 (实测 " +
-                                   std::to_string(rule_cells) + " 格)");
+        if (screen.CellAt(x, 1).character == "─") rule_cells++;
+    Check(rule_cells < kW / 2, "tab 带下方没有分隔横线 (实测 " + std::to_string(rule_cells) + " 格)");
 }
 
 // 快照 → 侧栏。**这条是 task 558 那个 M1 缺口的判据**：分类器坏掉时它必须红。
