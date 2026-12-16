@@ -119,10 +119,14 @@ void ChannelDispatcher::OnChatBubblePage(const std::string &session_id, const st
 
 void ChannelDispatcher::OnTreeChanged(const std::string &session_id, const std::string &reason)
 {
-    // A session structure change (open/close/rename/switch) may have changed the tab strip,
-    // even when it concerns a session we are not displaying. Refresh it before the early
-    // return below (which is about TREE pulling, not tab membership).
-    if (reason == "sessions" || reason == "active")
+    // The tab strip reflects both structure (open/close/switch) and each session's running
+    // status. Any tree-change reason may alter either -- a task starting/ending in a BACKGROUND
+    // session flips that tab's busy dot even though we are not showing its tree. Refresh the tab
+    // list before the early return below (which is only about TREE pulling).
+    const bool tab_relevant = reason == "sessions" || reason == "active" || reason == "task" ||
+                              reason == "state" || reason == "complete" || reason == "foreground" ||
+                              reason == "todo" || reason == "system-task";
+    if (tab_relevant)
         host_.RequestSessionTabs();
 
     // A tree-changed event (P3 ①b) is a control message: "session X's tree

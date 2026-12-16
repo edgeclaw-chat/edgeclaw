@@ -268,6 +268,11 @@ void TestSessionTabs()
     // sessions 结构变化事件即便来自非显示 session，也要重新请求 tab 列表。
     d.OnTreeChanged("1", "sessions");
     Check(host.tab_requests == 1, "reason=sessions → 请求一次新 tab 列表");
+
+    // A task starting/ending in a background session flips that tab's busy dot; it must also
+    // refresh the tab strip, not be filtered out by WantsPull (the tree is not ours).
+    d.OnTreeChanged("1", "task");
+    Check(host.tab_requests == 2, "reason=task (后台) → 也刷新 tab 列表以更新 busy 图标");
 }
 
 } // namespace
