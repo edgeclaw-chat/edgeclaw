@@ -1171,13 +1171,20 @@ void TUIWindow::TickAnimations()
     const std::string label = InputModeLabel(mode);
     const std::string icon = InputModeIcon(mode);
 
-    // The rule stays the toned-down accent (it runs across a hundred columns); the badge itself
-    // is inverted: a deep accent-tinted block with a bright accent-coloured label. Deep fill +
-    // bright text keeps contrast on both the dark and light palettes, and the label now reads as
-    // colour rather than punched-out black ink.
+    // One colour for the whole frame: the rules and the badge's fill are the same mid-tone
+    // accent, so the line runs straight into the badge. The label is black ink on that fill
+    // (the contrast that works on both palettes); only the icon carries a semantic hue.
     const auto &pal = style::palette();
     const ::ftxui::Color rule = style::input_frame_color(pal);
-    const ::ftxui::Color badge = style::input_frame_color_dim(pal);
+    const ::ftxui::Color badge = rule;
+    const ::ftxui::Color ink = style::input_frame_ink();
+    // The icon's hue says what the line will be read as: a plain message stays neutral (black),
+    // while command / local shell / shell-like / syntax error each get their own signal colour.
+    const ::ftxui::Color icon_col = mode == EDC_INPUT_REJECTED ? pal.error
+                                    : mode == EDC_INPUT_SHELL ? pal.warn
+                                    : mode == EDC_INPUT_LOCALSHELL ? pal.accent
+                                    : mode == EDC_INPUT_COMMAND ? pal.ok
+                                                                : ink;
 
     // The empty box is the one state with no label: nothing is being read yet, and an
     // untouched input should not look decorated.
@@ -1194,13 +1201,13 @@ void TUIWindow::TickAnimations()
     // draws "─". The leading run is a fixed 3 columns, which is what keeps the label at the
     // left instead of floating to the middle of the row.
     //
-    // A filled badge with a bright accent label (icon + word) on a deep accent fill. The rule
-    // runs into it; the block is what the eye lands on. Every mode wears the same fill/colour --
-    // the icon and word say which mode it is.
+    // A filled badge on the rule line: black bold label, with just the icon in its signal hue.
     return ::ftxui::hbox({::ftxui::separator() | ::ftxui::size(::ftxui::WIDTH, ::ftxui::EQUAL, 3) |
                               ::ftxui::color(rule),
-                          ::ftxui::text(" " + icon + " " + label + " ") | ::ftxui::bgcolor(badge) |
-                              ::ftxui::color(pal.accent) | ::ftxui::bold,
+                          ::ftxui::text(" " + icon) | ::ftxui::bgcolor(badge) |
+                              ::ftxui::color(icon_col) | ::ftxui::bold,
+                          ::ftxui::text(" " + label + " ") | ::ftxui::bgcolor(badge) |
+                              ::ftxui::color(ink) | ::ftxui::bold,
                           ::ftxui::separator() | ::ftxui::flex | ::ftxui::color(rule)});
 }
 
