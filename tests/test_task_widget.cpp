@@ -38,7 +38,7 @@ void Check(bool ok, const std::string &what)
 constexpr int kW = 40;
 constexpr int kH = 20;
 constexpr const char *kDot = "●";
-constexpr const char *kBlock = edc::style::kBlockGlyph; // the working bar's own block
+constexpr const char *kBlock = "󰐌";                    // the active task's marker (U+F040C)
 constexpr const char *kHollow = "󰅙";                    // INTERRUPTED's marker (U+F0159)
 constexpr const char *kStopped = "󰙦";                   // the user stopped it (U+F0666)
 constexpr const char *kSkipped = "";                   // `||` said this branch is not taken (U+F517)
@@ -348,7 +348,7 @@ void TestSystemGroupGetsItsOwnBlock(void)
 
 void TestActiveTaskWearsTheBlock(void)
 {
-    std::cout << "the active task's marker is a block, every other one a dot\n";
+    std::cout << "the active task's marker is its nerd-font glyph, every other one a dot\n";
 
     const std::vector<TaskSpec> specs = {
         {"1", "IDLE", "first"}, {"2", "IDLE", "second"}, {"3", "IDLE", "third"},
@@ -372,17 +372,17 @@ void TestActiveTaskWearsTheBlock(void)
     }
     Check(FrameText(screen).find(kBlock) != std::string::npos, "exactly the one block is drawn");
 
-    // The block is not a second, similar-looking glyph: it is the very one the
-    // working bar is built from (WorkingIndicatorElement), so the row the session
-    // works on and the bar that says it is working speak the same language.
+    // The active marker is its own nerd-font glyph; the working bar keeps the
+    // plain block (WorkingIndicatorElement). They are distinct now, but the bar
+    // must still be drawn from style::kBlockGlyph.
     {
         auto bar = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(1));
         ::ftxui::Render(bar, edc::WorkingIndicatorElement(0));
         bool bar_uses_block = false;
         for (int x = 0; x < kW; x++)
-            if (bar.CellAt(x, 0).character == kBlock)
+            if (bar.CellAt(x, 0).character == edc::style::kBlockGlyph)
                 bar_uses_block = true;
-        Check(bar_uses_block, "and it is the working bar's own block glyph");
+        Check(bar_uses_block, "the working bar still uses its own block glyph");
     }
 }
 

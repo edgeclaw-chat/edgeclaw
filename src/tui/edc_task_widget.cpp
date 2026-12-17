@@ -26,7 +26,7 @@ bool StateIsProcessing(const std::string &state)
 // shapes keep a stop, a `||` skip and a dependency cascade from looking alike.
 // style::kBlockGlyph is the same glyph the working bar is made of.
 constexpr const char *kStateDot = "●";
-constexpr const char *kActiveMarker = style::kBlockGlyph;
+constexpr const char *kActiveMarker = "󰐌";      /* U+F040C: the active task */
 constexpr const char *kInterruptedMarker = "󰅙"; /* U+F0159: the process went down underneath it */
 constexpr const char *kStoppedMarker = "󰙦";     /* U+F0666: the user stopped it */
 constexpr const char *kSkippedMarker = "";     /* U+F517: `||`: the branch is not taken */
@@ -34,7 +34,7 @@ constexpr const char *kBlockedMarker = "󰌾";     /* U+F033E: a dependency ende
 /* Finished while the user was not looking at it. A glyph of its own rather than a
  * colour change: the colour already says which state the task is in, and two signals
  * in one cell would overwrite each other. */
-constexpr const char *kUnreadMarker = "*";
+constexpr const char *kUnreadMarker = ""; /* U+F52B: finished while the user was not looking */
 constexpr int kMarkerCells = 1; // any of the markers is a single terminal cell
 
 /* The shape for a task that has ENDED, by WHY (nullptr = no reason-specific shape). An
