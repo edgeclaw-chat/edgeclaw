@@ -1173,14 +1173,13 @@ void TUIWindow::TickAnimations()
 
     // The rule stays the mid-tone accent, but the badge is deep (accent dimmed toward black) so
     // a bright label reads on both palettes. The WHOLE label -- icon and word -- takes a signal
-    // hue for the mode: message accent, command ok/green, local shell accent, shell-like warn,
-    // syntax error error/red. Dark fill lifts the colour so it actually conveys meaning.
+    // hue for the mode: ordinary inputs (message/command/local shell) use accent; only the
+    // exceptional states differ -- shell-like warn, syntax error error. Dark fill lifts the colour.
     const auto &pal = style::palette();
     const ::ftxui::Color rule = style::input_frame_color(pal);
     const ::ftxui::Color badge = style::input_frame_color_dim(pal);
     const ::ftxui::Color mode_col = mode == EDC_INPUT_REJECTED ? pal.error
                                     : mode == EDC_INPUT_SHELL ? pal.warn
-                                    : mode == EDC_INPUT_COMMAND ? pal.ok
                                                                 : pal.accent;
 
     // The empty box is the one state with no label: nothing is being read yet, and an
