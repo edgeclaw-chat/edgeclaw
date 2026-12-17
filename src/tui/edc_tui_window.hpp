@@ -406,6 +406,11 @@ class TUIWindow : public ::ftxui::ComponentBase, public control::IChannelHost, p
     // Whether the sidebar is currently breathing, and when that run started.
     bool dot_breathing_ = false;
     std::chrono::steady_clock::time_point breath_started_;
+    // Busy session-tab icons breathe on their own clock; when the first busy tab appears the
+    // breath starts at its dim end. Frames are paced by last_tab_breath_frame_ in TickAnimations.
+    bool tabs_breathing_ = false;
+    std::chrono::steady_clock::time_point tab_breath_started_;
+    std::chrono::steady_clock::time_point last_tab_breath_frame_;
     // Throttles the periodic snapshot refresh (which is what catches background
     // task-state changes, since they send no channel message).
     std::chrono::steady_clock::time_point last_snapshot_request_;

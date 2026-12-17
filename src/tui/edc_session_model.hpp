@@ -13,6 +13,8 @@ struct SessionTab
     std::string id;
     std::string name;
     bool active = false;
+    /* Any task in this session currently running -- drives the breathing busy icon. */
+    bool busy = false;
 };
 
 // The frontend's "which session is being displayed" state.

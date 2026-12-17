@@ -82,12 +82,14 @@ void ChannelDispatcher::OnSessionTabs(const std::string &payload_json)
             const cJSON *id = cJSON_GetObjectItemCaseSensitive(item, "session_id");
             const cJSON *name = cJSON_GetObjectItemCaseSensitive(item, "name");
             const cJSON *active = cJSON_GetObjectItemCaseSensitive(item, "is_active");
+            const cJSON *busy = cJSON_GetObjectItemCaseSensitive(item, "busy");
             if (!cJSON_IsString(id) || !id->valuestring)
                 continue;
             model::SessionTab tab;
             tab.id = id->valuestring;
             tab.name = cJSON_IsString(name) && name->valuestring ? name->valuestring : "";
             tab.active = cJSON_IsBool(active) && cJSON_IsTrue(active);
+            tab.busy = cJSON_IsBool(busy) && cJSON_IsTrue(busy);
             tabs.push_back(std::move(tab));
         }
     }
@@ -117,10 +119,14 @@ void ChannelDispatcher::OnChatBubblePage(const std::string &session_id, const st
 
 void ChannelDispatcher::OnTreeChanged(const std::string &session_id, const std::string &reason)
 {
-    // A session structure change (open/close/switch) may change the tab strip, even for a
-    // session we are not displaying. Refresh it before the early return below (which is only
-    // about TREE pulling).
-    if (reason == "sessions" || reason == "active")
+    // The tab strip reflects both structure (open/close/switch) and each session's running
+    // status. A task starting/ending in a BACKGROUND session flips its busy icon even though we
+    // are not showing its tree, so refresh on those reasons too -- before the early return below
+    // (which is only about TREE pulling).
+    const bool tab_relevant = reason == "sessions" || reason == "active" || reason == "task" ||
+                              reason == "state" || reason == "complete" || reason == "foreground" ||
+                              reason == "todo" || reason == "system-task";
+    if (tab_relevant)
         host_.RequestSessionTabs();
 
     // A tree-changed event (P3 ①b) is a control message: "session X's tree

@@ -1119,6 +1119,20 @@ void TUIWindow::TickAnimations()
     if (task_widget_)
         task_widget_->SetBreath(breath_ms);
 
+    // Busy session-tab icons breathe too. A busy tab can be in a BACKGROUND session (no working
+    // bar, no sidebar processing), so drive its frames here independently. When the first busy
+    // tab appears, restart the breath at its dim end.
+    bool any_tab_busy = false;
+    for (const auto &tab : session_model_->tabs())
+        if (tab.busy)
+        {
+            any_tab_busy = true;
+            break;
+        }
+    if (any_tab_busy && !tabs_breathing_)
+        tab_breath_started_ = now;
+    tabs_breathing_ = any_tab_busy;
+
     // The chat log is the other thing that finishes work off the render path: a
     // sidebar drag re-measures only the rows on screen and leaves the rest as
     // estimates (see MessageList). Keep a throttled frame coming until that
@@ -1137,7 +1151,7 @@ void TUIWindow::TickAnimations()
 
     // A background task can process while the foreground process is idle, so the
     // sidebar's breathing, not just the spinner, keeps requesting frames.
-    if (!working_ && !processing)
+    if (!working_ && !processing && !tabs_breathing_)
         return;
 
     const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_spinner_frame_).count();
@@ -1203,9 +1217,14 @@ void TUIWindow::TickAnimations()
         return ::ftxui::text("") | ::ftxui::bgcolor(pal.window_bg);
 
     constexpr int kTabWidth = 18;
-    // Nerd Font "tmux" glyph (U+EBC8): a session is a persistent, multi-task terminal. ftxui
-    // counts private-use glyphs as one column, so it fits the fixed-width block exactly.
-    constexpr const char *kSessionIcon = "";
+    // Nerd Font session icons: idle (U+F167A) and running (U+F169E). ftxui counts private-use
+    // glyphs as one column, so they fit the fixed-width block exactly. A busy icon breathes.
+    constexpr const char *kIdleIcon = "󱙺";
+    constexpr const char *kBusyIcon = "󱚞";
+    const long long tab_breath_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                              tab_breath_started_)
+            .count();
     const ::ftxui::Color band_bg = pal.window_bg;                          // darker than the chat surface
     const ::ftxui::Color selected_bg = ::ftxui::Color::Interpolate(0.34f, pal.window_bg, pal.text);
     const ::ftxui::Color inactive_fg = pal.text_dim;                       // grey on the dark band
@@ -1237,8 +1256,14 @@ void TUIWindow::TickAnimations()
         // blue-white on tokyonight). The shell icon takes a distinct theme colour (md_h5 -- a
         // vivid purple on tokyonight) breaking the sea of yellow/green/blue. Inactive stays grey.
         const ::ftxui::Color fg = active ? ::ftxui::Color::RGB(255, 255, 255) : inactive_fg;
-        const ::ftxui::Color icon_fg = active ? pal.md_h5 : inactive_fg;
-        cells.push_back(::ftxui::text(kSessionIcon) | ::ftxui::color(icon_fg) | ::ftxui::bgcolor(bg));
+        // A running session shows the busy glyph with a breathing accent; an idle one shows the
+        // normal session glyph in the tab's accent (active) or grey (inactive).
+        if (tabs[i].busy)
+            cells.push_back(::ftxui::text(kBusyIcon) | ::ftxui::color(style::breath_accent(tab_breath_ms)) |
+                            ::ftxui::bgcolor(bg));
+        else
+            cells.push_back(::ftxui::text(kIdleIcon) |
+                            ::ftxui::color(active ? pal.md_h5 : inactive_fg) | ::ftxui::bgcolor(bg));
         cells.push_back((active ? ::ftxui::text(" " + label) | ::ftxui::bold
                                 : ::ftxui::text(" " + label)) |
                         ::ftxui::color(fg) | ::ftxui::bgcolor(bg));
