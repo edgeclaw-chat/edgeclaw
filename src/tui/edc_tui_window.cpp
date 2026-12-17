@@ -1215,9 +1215,16 @@ void TUIWindow::TickAnimations()
     {
         const bool active = tabs[i].id == session_model_->displayed_id();
         const std::string name = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
-        const int name_budget = kTabWidth - 2; // icon + one space
-        std::string label = name.substr(0, (size_t)name_budget);
-        label.append((size_t)(name_budget - (int)label.size()), ' ');
+        // Show the session id next to the name: it is what `/session switch <id>` takes, and the
+        // name alone (often just "default") does not identify the session. The id gets a small
+        // fixed field; the real ids are short numbers, so 4 columns is enough (longer ids clip).
+        constexpr int kIdWidth = 4;
+        const int name_budget = kTabWidth - 1 - kIdWidth - 1 - 1; // icon + id + gap + leading space
+        std::string id = tabs[i].id.substr(0, (size_t)kIdWidth);
+        id.append((size_t)(kIdWidth - (int)id.size()), ' ');
+        std::string short_name = name.substr(0, (size_t)name_budget);
+        short_name.append((size_t)(name_budget - (int)short_name.size()), ' ');
+        const std::string label = id + " " + short_name;
 
         const ::ftxui::Color bg = active ? selected_bg : band_bg;
         // bufferline's thin separator between tabs. Its background follows the tab on its RIGHT:

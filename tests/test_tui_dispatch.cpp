@@ -347,6 +347,15 @@ void TestSessionTabsRender(edc::TUIWindow &win)
         screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
         ::ftxui::Render(screen, win.OnRender());
     }
+    // The session id is shown in the tab row itself (ids here start with "harn", clipped to the
+    // 4-col field). Read row 0 only -- other rows contain "harness" from earlier test messages.
+    std::string tab_row;
+    for (int x = 0; x < screen.dimx(); ++x)
+    {
+        const std::string &ch = screen.CellAt(x, 0).character;
+        tab_row += ch.empty() ? " " : ch;
+    }
+    Check(tab_row.find("harn") != std::string::npos, "tab 行上显示 session id (可配合 /session switch <id>)");
     const auto &pal = edc::style::palette();
     const ftxui::Color selected_bg = ftxui::Color::Interpolate(0.34f, pal.window_bg, pal.text);
     const size_t a = frame.find("BTAB_ACT");
