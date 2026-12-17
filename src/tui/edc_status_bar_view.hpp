@@ -19,6 +19,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace edc::ui
 {
@@ -69,6 +70,21 @@ class StatusBarView : public Widget
 
     // "ctx 45k/128k" (with "~" when the size is an estimate); "" when |used| is 0. Pure.
     static std::string ContextText(long long used, bool estimated, int window);
+
+    // One footer field: its nerd icon (semantically coloured) and its text (always normal ink).
+    struct Field
+    {
+        std::string icon;
+        std::string text;
+        bool warn = false; // ctx near fold water line
+        bool good = false; // sandbox on
+        bool bad = false;  // sandbox off
+    };
+
+    // The visible right-end fields after the width-based drop policy (model first, then ctx,
+    // sandbox kept). Pure, so both the string form and the coloured elements come from one list.
+    static std::vector<Field> RightFields(int pane_width, const std::string &left, const std::string &model,
+                                          const std::string &ctx, bool sandbox_on);
 
   protected:
     ::ftxui::Element Draw(const Frame &frame) override;

@@ -150,6 +150,22 @@ void TestWithRecovery()
           "no marker when env is absent");
 }
 
+void TestRightFields()
+{
+    std::cout << "right fields split icon from text and carry semantic flags for colouring\n";
+    const std::string high_ctx = std::string(kCtxHighIcon) + " 113k/128k";
+    const auto fields = edc::ui::StatusBarView::RightFields(80, kLeft, kModel, high_ctx, /*sandbox_on=*/false);
+    Check(fields.size() == 3, "three fields (got " + std::to_string(fields.size()) + ")");
+    Check(fields[0].icon == kModelIcon && fields[0].text == kModel, "model icon/text split");
+    Check(fields[1].icon == kCtxHighIcon && fields[1].text == "113k/128k" && fields[1].warn,
+          "ctx high-water icon/text split + warn flag");
+    Check(fields[2].icon == kSbOff && fields[2].bad && !fields[2].good, "sandbox-off -> bad flag");
+
+    const auto ok_fields = edc::ui::StatusBarView::RightFields(80, kLeft, kModel, kCtx, /*sandbox_on=*/true);
+    Check(!ok_fields[1].warn, "normal ctx -> no warn flag");
+    Check(ok_fields[2].good && !ok_fields[2].bad, "sandbox-on -> good flag");
+}
+
 } // namespace
 
 int main()
@@ -161,6 +177,7 @@ int main()
     TestNarrowestKeepsTheSandboxState();
     TestEmptyModelNeverShowsAModelField();
     TestContextText();
+    TestRightFields();
     TestLeftText();
     TestWithRecovery();
 
