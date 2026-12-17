@@ -446,7 +446,9 @@ int TaskWidget::RowWidth() const
                     FormatGroupUsage(g.tokens_prompt, g.tokens_completion, g.tokens_cached, g.ctx_tokens,
                                      g.ctx_estimated);
                 !usage.empty())
-                lines.push_back(text(TruncateToWidth("  " + usage, row_width - kRightPad)) |
+                // Normal text colour, dimmed one step: less harsh than plain
+                // text, but not the grey text_dim used for secondary hints.
+                lines.push_back(text(TruncateToWidth("  " + usage, row_width - kRightPad)) | dim |
                                 color(pal.text));
         }
     }

@@ -597,23 +597,24 @@ void TestGroupUsageLine(void)
     Check(header >= 0, "the group header is drawn");
     Check(task_row > header, "the member row sits under the header");
     Check(usage == task_row + 1, "the usage line closes the group's block (a footer under its members)");
-    // The footer is normal foreground ink, not dim grey -- it is live usage data,
-    // not a secondary hint. Check the glyph cell itself (not a blank padding cell).
+    // The footer is normal foreground ink, dimmed one step: less bright than the
+    // task rows, but not the grey text_dim used for secondary hints. Check the
+    // glyph cell itself (not a blank padding cell).
     {
         const auto &pal = edc::style::palette();
         bool glyph_seen = false;
-        bool all_plain = true;
+        bool all_text_dimmed = true;
         for (int x = 0; x < 40; x++)
         {
             const auto &cell = screen.CellAt(x, usage);
             if (cell.character == kUpload)
             {
                 glyph_seen = true;
-                if (cell.foreground_color != pal.text || cell.dim)
-                    all_plain = false;
+                if (cell.foreground_color != pal.text || !cell.dim)
+                    all_text_dimmed = false;
             }
         }
-        Check(glyph_seen && all_plain, "the footer wears normal text colour, not grey/dim");
+        Check(glyph_seen && all_text_dimmed, "the footer is dimmed text colour, not grey text_dim");
     }
     Check(RowText(screen, header).find("tok") == std::string::npos,
           "the header carries no total (the footer under the members is where the cost lives)");
