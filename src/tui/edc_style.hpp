@@ -468,5 +468,20 @@ inline ::ftxui::Color breath_accent(long long elapsed_ms)
     return ::ftxui::Color::Interpolate(phase, breath_dim(pal), pal.accent);
 }
 
+// Breathe |base| itself: dim end is |base| faded kBreathDimFade toward the pane, bright end is
+// |base| unchanged. Same curve/period as breath_accent, but keyed off any colour -- used by the
+// busy session icon so it pulses in its own hue rather than switching to the accent hue.
+inline ::ftxui::Color breath(const ::ftxui::Color &base, long long elapsed_ms)
+{
+    const Palette &pal = palette();
+    const float phase = breath_phase(elapsed_ms);
+    const ::ftxui::Color dim = ::ftxui::Color::Interpolate(kBreathDimFade, base, pal.pane_bg);
+    if (phase <= 0.0f)
+        return dim;
+    if (phase >= 1.0f)
+        return base;
+    return ::ftxui::Color::Interpolate(phase, dim, base);
+}
+
 } // namespace style
 } // namespace edc

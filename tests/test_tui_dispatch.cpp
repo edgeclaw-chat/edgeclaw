@@ -448,10 +448,10 @@ void TestBusyTabIcon(edc::TUIWindow &win)
         screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
         ::ftxui::Render(screen, win.OnRender());
     }
-    // Both states use the same glyph, so the state is carried by COLOUR: the busy icon wears the
-    // breathing accent (neither the idle purple nor the dim grey), the idle one is dim grey.
+    // Both states use the same glyph and the same base hue (md_h5); the busy one breathes in that
+    // hue (md_h5 <-> its dim version), the idle one is plain dim grey. So busy is simply NOT grey.
     int glyph_count = 0;
-    bool busy_breath_colour = false;
+    bool busy_non_grey = false;
     bool idle_dim_colour = false;
     const auto &pal = edc::style::palette();
     for (int x = 0; x < screen.dimx(); ++x)
@@ -459,12 +459,12 @@ void TestBusyTabIcon(edc::TUIWindow &win)
         const auto &c = screen.CellAt(x, 0);
         if (c.character != "󰬚") continue;
         glyph_count++;
-        if (c.foreground_color != pal.md_h5 && c.foreground_color != pal.text_dim) busy_breath_colour = true;
+        if (c.foreground_color != pal.text_dim) busy_non_grey = true;
         if (c.foreground_color == pal.text_dim) idle_dim_colour = true;
     }
     Check(glyph_count == 2, "两个 tab 都用同一 session 图标 (实测 " + std::to_string(glyph_count) + ")");
     Check(idle_dim_colour, "空闲 tab 图标用暗色");
-    Check(busy_breath_colour, "运行中 tab 图标用呼吸色 (保留呼吸灯)");
+    Check(busy_non_grey, "运行中 tab 图标用自己的颜色呼吸 (非灰)");
 
     // Clean up: restore an all-idle tab list so later cases are unaffected.
     Feed(win, MakeMsg(HARNESS_MSG_SESSION_TABS,

@@ -1257,10 +1257,11 @@ void TUIWindow::TickAnimations()
         // vivid purple on tokyonight) breaking the sea of yellow/green/blue. Inactive stays grey.
         const ::ftxui::Color fg = active ? ::ftxui::Color::RGB(255, 255, 255) : inactive_fg;
         // Icon colours come straight from the active colourscheme -- no local blending -- so a
-        // theme switch recolours them consistently with the rest of the UI. Busy breathes with
-        // the raw accent; idle-active uses md_h5; inactive stays grey.
+        // theme switch recolours them consistently. The busy icon breathes in the ICON's own hue
+        // (md_h5) rather than switching to the accent hue; idle-active is md_h5, inactive grey.
         if (tabs[i].busy)
-            cells.push_back(::ftxui::text(kBusyIcon) | ::ftxui::color(style::breath_accent(tab_breath_ms)) |
+            cells.push_back(::ftxui::text(kBusyIcon) |
+                            ::ftxui::color(style::breath(pal.md_h5, tab_breath_ms)) |
                             ::ftxui::bgcolor(bg));
         else
             cells.push_back(::ftxui::text(kIdleIcon) |

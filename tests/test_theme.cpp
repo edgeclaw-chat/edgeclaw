@@ -710,6 +710,23 @@ void test_init_color_support(void)
     ftxui::Terminal::SetColorSupport(ftxui::Terminal::Color::TrueColor);
 }
 
+// breath(base) must pulse between |base| and a dimmed version of THAT SAME hue -- the busy icon
+// needs to breathe in its own colour, not jump to the accent hue.
+static void test_breath_base_hue(void)
+{
+    TEST("breath(base) pulses in the base hue");
+    const auto &pal = edc::style::palette();
+    const ftxui::Color base = pal.md_h5;
+    const long long period = edc::style::kBreathPeriodMs;
+
+    const ftxui::Color dim = edc::style::breath(base, 0);                 // phase 0 -> dim end
+    const ftxui::Color bright = edc::style::breath(base, period / 2);      // phase 1 -> base
+    const ftxui::Color expected_dim =
+        ftxui::Color::Interpolate(edc::style::kBreathDimFade, base, pal.pane_bg);
+    CHECK(bright == base, "breath peak is exactly the base colour (icon hue)");
+    CHECK(dim == expected_dim, "breath trough is the base dimmed toward the pane");
+}
+
 int main(void)
 {
     // Pin truecolor before anything builds a palette (the palette's statics take
@@ -723,6 +740,7 @@ int main(void)
     test_parse_osc11();
     test_light_background();
     test_palette_selection();
+    test_breath_base_hue();
     test_palette_provider();
     test_light_palette_contrast();
     test_surface_separation();
