@@ -1219,13 +1219,13 @@ void TUIWindow::TickAnimations()
         // `/session switch <id>` takes; the name alone (often just "default") does not identify
         // it. Brackets are a fixed 4-column field ("[NN]"), enough for real numeric ids.
         constexpr int kIdField = 4; // "[NN]"
-        const int name_budget = kTabWidth - 1 - kIdField - 1 - 1; // icon + [id] + gap + leading space
+        const int name_budget = kTabWidth - 1 - kIdField - 1; // icon + [id] + leading space; no gap
         std::string id = tabs[i].id.substr(0, (size_t)(kIdField - 2)); // clip inside brackets
         std::string id_field = "[" + id + "]";
         id_field.append((size_t)(kIdField - (int)id_field.size()), ' ');
         std::string short_name = name.substr(0, (size_t)name_budget);
         short_name.append((size_t)(name_budget - (int)short_name.size()), ' ');
-        const std::string label = id_field + " " + short_name;
+        const std::string label = id_field + short_name;
 
         const ::ftxui::Color bg = active ? selected_bg : band_bg;
         // bufferline's thin separator between tabs. Its background follows the tab on its RIGHT:
