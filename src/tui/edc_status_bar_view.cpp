@@ -215,7 +215,9 @@ std::string StatusBarView::CurrentDir() const
     const std::string ctx = ContextText(ctx_tokens_, ctx_estimated_, context_window_ ? context_window_() : 0);
     const auto fields = RightFields(pane_w, left_text, model_, ctx, sandbox_on);
 
-    // Icons carry semantic colour; the text beside them is always normal foreground ink.
+    // Regular chrome icons share the session-tab hue (md_h5); only real state changes (sandbox
+    // on/off, ctx near fold) use their semantic colours. Text stays normal foreground ink.
+    const ::ftxui::Color &chrome_icon = pal.md_h5;
     ::ftxui::Elements out;
     if (recovery)
         out.push_back(::ftxui::text(" RECOVERY") | ::ftxui::color(pal.warn));
@@ -223,14 +225,14 @@ std::string StatusBarView::CurrentDir() const
         out.push_back(::ftxui::text(" " + hint_) | ::ftxui::color(pal.text));
     else
     {
-        out.push_back(::ftxui::text(std::string(" ") + kFolderIcon) | ::ftxui::color(pal.accent));
+        out.push_back(::ftxui::text(std::string(" ") + kFolderIcon) | ::ftxui::color(chrome_icon));
         out.push_back(::ftxui::text(" " + dir) | ::ftxui::color(pal.text));
     }
     out.push_back(::ftxui::filler());
 
     for (const auto &f : fields)
     {
-        const ::ftxui::Color icon_col = f.bad ? pal.error : f.warn ? pal.warn : f.good ? pal.ok : pal.accent;
+        const ::ftxui::Color icon_col = f.bad ? pal.error : f.warn ? pal.warn : f.good ? pal.ok : chrome_icon;
         out.push_back(::ftxui::text("  " + f.icon) | ::ftxui::color(icon_col));
         if (!f.text.empty())
             out.push_back(::ftxui::text(" " + f.text) | ::ftxui::color(pal.text));
