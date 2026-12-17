@@ -1256,14 +1256,18 @@ void TUIWindow::TickAnimations()
         // blue-white on tokyonight). The shell icon takes a distinct theme colour (md_h5 -- a
         // vivid purple on tokyonight) breaking the sea of yellow/green/blue. Inactive stays grey.
         const ::ftxui::Color fg = active ? ::ftxui::Color::RGB(255, 255, 255) : inactive_fg;
-        // A running session shows the busy glyph with a breathing accent; an idle one shows the
-        // normal session glyph in the tab's accent (active) or grey (inactive).
+        // The icon colours are softened toward the band surface: the raw accent purple/cyan is
+        // too vivid against the bright selected block. Busy still breathes, just at a gentler
+        // brightness; idle-active is a muted purple; inactive stays grey.
+        const ::ftxui::Color soft_purple = ::ftxui::Color::Interpolate(0.25f, pal.md_h5, pal.window_bg);
         if (tabs[i].busy)
-            cells.push_back(::ftxui::text(kBusyIcon) | ::ftxui::color(style::breath_accent(tab_breath_ms)) |
+            cells.push_back(::ftxui::text(kBusyIcon) |
+                            ::ftxui::color(::ftxui::Color::Interpolate(0.2f, style::breath_accent(tab_breath_ms),
+                                                                       pal.window_bg)) |
                             ::ftxui::bgcolor(bg));
         else
             cells.push_back(::ftxui::text(kIdleIcon) |
-                            ::ftxui::color(active ? pal.md_h5 : inactive_fg) | ::ftxui::bgcolor(bg));
+                            ::ftxui::color(active ? soft_purple : inactive_fg) | ::ftxui::bgcolor(bg));
         cells.push_back((active ? ::ftxui::text(" " + label) | ::ftxui::bold
                                 : ::ftxui::text(" " + label)) |
                         ::ftxui::color(fg) | ::ftxui::bgcolor(bg));
