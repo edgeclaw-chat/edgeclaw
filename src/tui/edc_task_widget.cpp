@@ -139,9 +139,9 @@ std::string FormatGroupUsage(long long prompt, long long completion, long long c
         s += part;
     };
     if (prompt > 0)
-        add("", std::string("↑") + FormatTokens(prompt));
+        add("", std::string("") + FormatTokens(prompt)); // U+F093 upload
     if (completion > 0)
-        add(" ", std::string("↓") + FormatTokens(completion));
+        add(" ", std::string("") + FormatTokens(completion)); // U+F019 download
     if (prompt > 0 && cached > 0)
     {
         char rate[32];
