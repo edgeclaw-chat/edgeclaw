@@ -123,34 +123,42 @@ std::string FormatTokens(long long n)
     return s;
 }
 
-// The group's usage line: ↑ input, ↓ output, cache hit rate, current context.
-// Fields with nothing to say are dropped. The context is marked "~" when it
-// carries an estimate (the provider's own count is the anchor, the tail is ours).
+// Nerd-font glyphs for the usage footer. The ctx icon is the same one the status
+// bar uses for its context field (U+F01BC); cache hits use U+F49B. Keep them local
+// -- the status bar's copies sit in an anonymous namespace.
+constexpr const char *kCacheHitIcon = "";  // U+F49B
+constexpr const char *kCtxIcon = "󰆼";        // U+F01BC
+
+// The group's usage line: upload input, download output, cache hit rate, current
+// context. Fields with nothing to say are dropped. Fields are separated by two
+// spaces (like the status bar's right end) rather than a middot. The context uses
+// the status bar's ctx icon and keeps "~" when the count is an estimate (the
+// provider's own count is the anchor, the tail is ours).
 std::string FormatGroupUsage(long long prompt, long long completion, long long cached, long long ctx,
                              bool ctx_estimated)
 {
     std::string s;
-    // Appends |part| (separated by |sep|) unless there is nothing to say.
-    auto add = [&s](const char *sep, const std::string &part) {
+    // Appends |part| (separated by two spaces) unless there is nothing to say.
+    auto add = [&s](const std::string &part) {
         if (part.empty())
             return;
         if (!s.empty())
-            s += sep;
+            s += "  ";
         s += part;
     };
     if (prompt > 0)
-        add("", std::string("") + FormatTokens(prompt)); // U+F093 upload
+        add(std::string("") + FormatTokens(prompt)); // U+F093 upload
     if (completion > 0)
-        add(" ", std::string("") + FormatTokens(completion)); // U+F019 download
+        add(std::string("") + FormatTokens(completion)); // U+F019 download
     if (prompt > 0 && cached > 0)
     {
         char rate[32];
         std::snprintf(rate, sizeof(rate), "%.1f%%",
                       100.0 * static_cast<double>(cached) / static_cast<double>(prompt));
-        add(" · ", rate);
+        add(std::string(kCacheHitIcon) + " " + rate);
     }
     if (ctx > 0)
-        add(" · ", std::string("ctx ") + (ctx_estimated ? "~" : "") + FormatTokens(ctx));
+        add(std::string(kCtxIcon) + " " + (ctx_estimated ? "~" : "") + FormatTokens(ctx));
     return s;
 }
 

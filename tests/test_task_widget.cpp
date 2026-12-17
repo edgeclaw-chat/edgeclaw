@@ -53,6 +53,8 @@ constexpr const char *kError = "";                      // ERROR (U+E654)
 constexpr const char *kCancelled = "󰜺";                  // CANCELLED (U+F073A)
 constexpr const char *kUpload = "";                     // prompt/input tokens (U+F093)
 constexpr const char *kDownload = "";                   // completion tokens (U+F019)
+constexpr const char *kCacheHit = "";                   // cache hit rate (U+F49B)
+constexpr const char *kCtx = "󰆼";                        // context (U+F01BC)
 
 bool IsMarker(const std::string &s)
 {
@@ -590,7 +592,8 @@ void TestGroupUsageLine(void)
 
     const int header = RowWith(screen, "Group 5");
     const int task_row = RowWith(screen, "work");
-    const int usage = RowWith(screen, std::string(kUpload) + "8.2k " + kDownload + "1k · 75.0% · ctx 65.5k");
+    const int usage = RowWith(screen, std::string(kUpload) + "8.2k  " + kDownload + "1k  " + kCacheHit +
+                                          " 75.0%  " + kCtx + " 65.5k");
     Check(header >= 0, "the group header is drawn");
     Check(task_row > header, "the member row sits under the header");
     Check(usage == task_row + 1, "the usage line closes the group's block (a footer under its members)");
@@ -625,7 +628,8 @@ void TestGroupUsageLine(void)
     edc::TaskWidget decimal;
     decimal.SetSnapshot(&snap);
     const std::string decimal_frame = FrameText(Render(decimal));
-    Check(decimal_frame.find("12.2%") != std::string::npos, "the hit rate keeps one decimal");
+    Check(decimal_frame.find(std::string(kCacheHit) + " 12.2%") != std::string::npos,
+          "the hit rate keeps one decimal");
 
     // The context is marked when it carries an estimate: a number with an
     // estimate inside must not pass for the provider's own count. An anchored
@@ -634,12 +638,12 @@ void TestGroupUsageLine(void)
     snap.groups[0].ctx_estimated = true;
     edc::TaskWidget estimated;
     estimated.SetSnapshot(&snap);
-    Check(FrameText(Render(estimated)).find("ctx ~65.5k") != std::string::npos,
+    Check(FrameText(Render(estimated)).find(std::string(kCtx) + " ~65.5k") != std::string::npos,
           "an estimated context is drawn with ~");
     snap.groups[0].ctx_estimated = false;
     edc::TaskWidget anchored;
     anchored.SetSnapshot(&snap);
-    Check(FrameText(Render(anchored)).find("ctx 65.5k") != std::string::npos,
+    Check(FrameText(Render(anchored)).find(std::string(kCtx) + " 65.5k") != std::string::npos,
           "an anchored context is drawn plain");
 
     // A group that has spent nothing draws no footer at all (and no "0 tok" in
@@ -661,7 +665,7 @@ void TestGroupUsageLine(void)
     edc::TaskWidget w2;
     w2.SetSnapshot(&fresh);
     const std::string fresh_frame = FrameText(Render(w2));
-    Check(fresh_frame.find(kUpload) == std::string::npos && fresh_frame.find("ctx ") == std::string::npos,
+    Check(fresh_frame.find(kUpload) == std::string::npos && fresh_frame.find(kCtx) == std::string::npos,
           "a group that has not spent anything draws no footer");
 }
 
