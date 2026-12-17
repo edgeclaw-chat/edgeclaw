@@ -1171,20 +1171,17 @@ void TUIWindow::TickAnimations()
     const std::string label = InputModeLabel(mode);
     const std::string icon = InputModeIcon(mode);
 
-    // One colour for the whole frame: the rules and the badge's fill are the same mid-tone
-    // accent, so the line runs straight into the badge. The label is black ink on that fill
-    // (the contrast that works on both palettes); only the icon carries a semantic hue.
+    // The rule stays the mid-tone accent, but the badge is deep (accent dimmed toward black) so
+    // a bright label reads on both palettes. The WHOLE label -- icon and word -- takes a signal
+    // hue for the mode: message accent, command ok/green, local shell accent, shell-like warn,
+    // syntax error error/red. Dark fill lifts the colour so it actually conveys meaning.
     const auto &pal = style::palette();
     const ::ftxui::Color rule = style::input_frame_color(pal);
-    const ::ftxui::Color badge = rule;
-    const ::ftxui::Color ink = style::input_frame_ink();
-    // The icon's hue says what the line will be read as: a plain message stays neutral (black),
-    // while command / local shell / shell-like / syntax error each get their own signal colour.
-    const ::ftxui::Color icon_col = mode == EDC_INPUT_REJECTED ? pal.error
+    const ::ftxui::Color badge = style::input_frame_color_dim(pal);
+    const ::ftxui::Color mode_col = mode == EDC_INPUT_REJECTED ? pal.error
                                     : mode == EDC_INPUT_SHELL ? pal.warn
-                                    : mode == EDC_INPUT_LOCALSHELL ? pal.accent
                                     : mode == EDC_INPUT_COMMAND ? pal.ok
-                                                                : ink;
+                                                                : pal.accent;
 
     // The empty box is the one state with no label: nothing is being read yet, and an
     // untouched input should not look decorated.
@@ -1201,13 +1198,13 @@ void TUIWindow::TickAnimations()
     // draws "─". The leading run is a fixed 3 columns, which is what keeps the label at the
     // left instead of floating to the middle of the row.
     //
-    // A filled badge on the rule line: black bold label, with just the icon in its signal hue.
+    // A deep filled badge on the rule line: icon and word share the mode's signal hue.
     return ::ftxui::hbox({::ftxui::separator() | ::ftxui::size(::ftxui::WIDTH, ::ftxui::EQUAL, 3) |
                               ::ftxui::color(rule),
                           ::ftxui::text(" " + icon) | ::ftxui::bgcolor(badge) |
-                              ::ftxui::color(icon_col) | ::ftxui::bold,
+                              ::ftxui::color(mode_col) | ::ftxui::bold,
                           ::ftxui::text(" " + label + " ") | ::ftxui::bgcolor(badge) |
-                              ::ftxui::color(ink) | ::ftxui::bold,
+                              ::ftxui::color(mode_col) | ::ftxui::bold,
                           ::ftxui::separator() | ::ftxui::flex | ::ftxui::color(rule)});
 }
 
