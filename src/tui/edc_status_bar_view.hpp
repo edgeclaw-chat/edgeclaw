@@ -48,6 +48,11 @@ class StatusBarView : public Widget
     // "ctx 45k/128k" (ctx 45k when the window is unknown).
     void SetContextUsage(long long tokens, bool estimated);
 
+    // The foreground group's cumulative prompt/cached tokens; the cache hit rate
+    // is derived from the two (cached / prompt), the same number the sidebar's
+    // group footer shows. Both must be > 0 for the field to appear.
+    void SetCacheUsage(long long prompt_tokens, long long cached_tokens);
+
     // A transient hint shown at the LEFT end, after the working directory (e.g.
     // "Ctrl+C again to quit"). Empty hides it.
     void SetHint(std::string hint);
@@ -62,14 +67,18 @@ class StatusBarView : public Widget
     static std::string WithRecovery(const std::string &left);
 
     // The right-hand text for |pane_width| columns with |left| already drawn:
-    // "model · ctx · sandbox:on|off", dropping fields from the front outward as the pane
-    // narrows (the model first, then ctx), leaving the sandbox state alone. Pure, so the
+    // "model · cache · ctx · sandbox:on|off", dropping fields from the front outward as the pane
+    // narrows (the model first, then cache, then ctx), leaving the sandbox state alone. Pure, so the
     // drop policy is unit-testable.
     static std::string RightText(int pane_width, const std::string &left, const std::string &model,
-                                 const std::string &ctx, bool sandbox_on);
+                                 const std::string &cache, const std::string &ctx, bool sandbox_on);
 
     // "ctx 45k/128k" (with "~" when the size is an estimate); "" when |used| is 0. Pure.
     static std::string ContextText(long long used, bool estimated, int window);
+
+    // "cache 75%" (the cache-hit glyph + the hit rate); "" when |prompt| or |cached| is 0.
+    // |cached| is clamped to |prompt| so a provider over-reporting cache cannot show >100%. Pure.
+    static std::string CacheText(long long prompt, long long cached);
 
     // One footer field: its nerd icon (semantically coloured) and its text (always normal ink).
     struct Field
@@ -81,10 +90,11 @@ class StatusBarView : public Widget
         bool bad = false;  // sandbox off
     };
 
-    // The visible right-end fields after the width-based drop policy (model first, then ctx,
-    // sandbox kept). Pure, so both the string form and the coloured elements come from one list.
+    // The visible right-end fields after the width-based drop policy (model first, then cache,
+    // then ctx, sandbox kept). Pure, so both the string form and the coloured elements come from
+    // one list.
     static std::vector<Field> RightFields(int pane_width, const std::string &left, const std::string &model,
-                                          const std::string &ctx, bool sandbox_on);
+                                          const std::string &cache, const std::string &ctx, bool sandbox_on);
 
   protected:
     ::ftxui::Element Draw(const Frame &frame) override;
@@ -103,6 +113,8 @@ class StatusBarView : public Widget
     std::string hint_;
     long long ctx_tokens_ = 0;
     bool ctx_estimated_ = false;
+    long long cache_prompt_ = 0;
+    long long cache_hit_ = 0;
 };
 
 } // namespace edc::ui

@@ -2337,15 +2337,20 @@ void TUIWindow::SetTaskTree(const TaskSnapshot &snap)
     // number the sidebar shows for that group.
     long long ctx = 0;
     bool estimated = false;
+    long long cache_prompt = 0;
+    long long cache_hit = 0;
     for (const TaskGroup &g : snap.groups)
     {
         if (!g.fg)
             continue;
         ctx = g.ctx_tokens;
         estimated = g.ctx_estimated;
+        cache_prompt = g.tokens_prompt;
+        cache_hit = g.tokens_cached;
         break;
     }
     status_bar_->SetContextUsage(ctx, estimated);
+    status_bar_->SetCacheUsage(cache_prompt, cache_hit);
 }
 
 void TUIWindow::SyncWorking(const TaskSnapshot &snap)

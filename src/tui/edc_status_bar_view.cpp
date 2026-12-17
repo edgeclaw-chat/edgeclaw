@@ -26,6 +26,7 @@ constexpr const char *kSandboxOffIcon = "󰦞";      // U+F099E
 constexpr const char *kCtxIcon = "󰆼";              // U+F01BC
 constexpr const char *kCtxHighIcon = "󱘺";          // U+F163A
 constexpr const char *kModelIcon = "";              // U+F0E7
+constexpr const char *kCacheIcon = "";            // U+F49B cache hit rate
 
 // A group folds when its context exceeds context_window - reserve. Mirror the kernel's
 // EDC_FOLD_RESERVE_TOKENS here (the TUI must not include kernel headers) so the ctx field can
@@ -96,6 +97,12 @@ void StatusBarView::SetContextUsage(long long tokens, bool estimated)
     ctx_estimated_ = estimated;
 }
 
+void StatusBarView::SetCacheUsage(long long prompt_tokens, long long cached_tokens)
+{
+    cache_prompt_ = prompt_tokens;
+    cache_hit_ = cached_tokens;
+}
+
 void StatusBarView::SetHint(std::string hint)
 {
     hint_ = std::move(hint);
@@ -132,16 +139,36 @@ std::string StatusBarView::ContextText(long long used, bool estimated, int windo
     return s;
 }
 
-std::vector<StatusBarView::Field> StatusBarView::RightFields(int pane_width, const std::string &left,
-                                                             const std::string &model, const std::string &ctx,
-                                                             bool sandbox_on)
+std::string StatusBarView::CacheText(long long prompt, long long cached)
 {
-    // Right end: model, context, sandbox. Each field has an icon (semantically coloured) and
-    // text (normal ink). As the pane narrows, drop fields from the front -- model first, then
-    // ctx -- and never drop the sandbox (the one safety report).
+    if (prompt <= 0 || cached <= 0)
+        return "";
+    // A provider may over-report cached tokens; clamp so the rate never exceeds 100%.
+    if (cached > prompt)
+        cached = prompt;
+    const double rate = 100.0 * static_cast<double>(cached) / static_cast<double>(prompt);
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.1f%%", rate);
+    return std::string(kCacheIcon) + " " + buf;
+}
+
+std::vector<StatusBarView::Field> StatusBarView::RightFields(int pane_width, const std::string &left,
+                                                             const std::string &model, const std::string &cache,
+                                                             const std::string &ctx, bool sandbox_on)
+{
+    // Right end: model, cache, context, sandbox. Each field has an icon (semantically coloured)
+    // and text (normal ink). As the pane narrows, drop fields from the front -- model first, then
+    // cache, then ctx -- and never drop the sandbox (the one safety report).
     std::vector<Field> fields;
     if (!model.empty())
         fields.push_back({kModelIcon, model});
+    if (!cache.empty())
+    {
+        std::string text = cache.substr(std::string(kCacheIcon).size()); // drop the glyph
+        if (!text.empty() && text[0] == ' ')
+            text.erase(text.begin());
+        fields.push_back({kCacheIcon, text});
+    }
     if (!ctx.empty())
     {
         const bool warn = ctx.find(kCtxHighIcon) != std::string::npos;
@@ -166,15 +193,15 @@ std::vector<StatusBarView::Field> StatusBarView::RightFields(int pane_width, con
         }
         if (width <= budget)
             break;
-        fields.erase(fields.begin()); // drop the front field (model, then ctx)
+        fields.erase(fields.begin()); // drop the front field (model, then cache, then ctx)
     }
     return fields;
 }
 
 std::string StatusBarView::RightText(int pane_width, const std::string &left, const std::string &model,
-                                     const std::string &ctx, bool sandbox_on)
+                                     const std::string &cache, const std::string &ctx, bool sandbox_on)
 {
-    const auto fields = RightFields(pane_width, left, model, ctx, sandbox_on);
+    const auto fields = RightFields(pane_width, left, model, cache, ctx, sandbox_on);
     std::string out;
     for (size_t i = 0; i < fields.size(); i++)
     {
@@ -212,8 +239,9 @@ std::string StatusBarView::CurrentDir() const
     const std::string left_text = recovery ? " RECOVERY ·" + LeftText(dir, hint_) : LeftText(dir, hint_);
     const int pane_w = terminal_->width() - sidebar_width_() - 2;
     const bool sandbox_on = sandbox_enabled_();
+    const std::string cache = CacheText(cache_prompt_, cache_hit_);
     const std::string ctx = ContextText(ctx_tokens_, ctx_estimated_, context_window_ ? context_window_() : 0);
-    const auto fields = RightFields(pane_w, left_text, model_, ctx, sandbox_on);
+    const auto fields = RightFields(pane_w, left_text, model_, cache, ctx, sandbox_on);
 
     // Regular footer icons use the theme accent; only real state changes (sandbox on/off, ctx
     // near fold) use their semantic colours. Text stays normal foreground ink.
