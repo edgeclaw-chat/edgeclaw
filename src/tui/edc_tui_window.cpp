@@ -1203,9 +1203,9 @@ void TUIWindow::TickAnimations()
         return ::ftxui::text("") | ::ftxui::bgcolor(pal.window_bg);
 
     constexpr int kTabWidth = 18;
-    // Nerd Font "shell" glyph (U+E795): a session is a persistent shell. ftxui counts private-use
-    // glyphs as one column, so it fits the fixed-width block exactly.
-    constexpr const char *kSessionIcon = "";
+    // Nerd Font "tmux" glyph (U+EBC8): a session is a persistent, multi-task terminal. ftxui
+    // counts private-use glyphs as one column, so it fits the fixed-width block exactly.
+    constexpr const char *kSessionIcon = "";
     const ::ftxui::Color band_bg = pal.window_bg;                          // darker than the chat surface
     const ::ftxui::Color selected_bg = ::ftxui::Color::Interpolate(0.34f, pal.window_bg, pal.text);
     const ::ftxui::Color inactive_fg = pal.text_dim;                       // grey on the dark band
