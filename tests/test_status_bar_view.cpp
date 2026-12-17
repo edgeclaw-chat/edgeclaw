@@ -1,6 +1,6 @@
 // StatusBarView 的右段丢弃策略单测 (纯函数, 无需终端/屏幕)。
 //
-// 页脚右端只留三样: "model · ctx 45k/128k · sandbox:on|off"; 窄屏时从最前面往外丢
+// 页脚右端只留三样: "model · <ctx icon> 45k/128k · <sandbox icon>"; 窄屏时从最前面往外丢
 // 字段: 先丢 model, 再丢 ctx, 永远保留 sandbox。这里**不出现** shell:on|off 与 /help:
 // 开关状态不是常驻信息（它的效果在输入行上体现），/help 挪进了输入框的 placeholder。
 // 这条策略原来藏在 TUIWindow::RenderFooter() 里, 只能靠渲染整个窗口验证; 现在它是
@@ -32,10 +32,16 @@ void Check(bool ok, const std::string &what)
     g_failures++;
 }
 
-const char *kLeft = " /home/user/project";
+const char *kFolder = "";
+const char *kSbOn = "󰕥";
+const char *kSbOff = "󰦞";
+const char *kCtxIcon = "󰆼";
+const char *kCtxHighIcon = "󱘺";
+
+const char *kLeft = "  /home/user/project";
 const char *kModel = "gpt-x";
-const char *kCtx = "ctx 45k/128k";
-const int kLeftW = static_cast<int>(std::string(kLeft).size());
+const std::string kCtx = std::string(kCtxIcon) + " 45k/128k";
+const int kLeftW = static_cast<int>(::ftxui::string_width(kLeft));
 
 void TestWideShowsEverything()
 {
@@ -43,9 +49,9 @@ void TestWideShowsEverything()
     // No context yet: the field is simply absent. Both sandbox states have to render.
     const std::string r =
         edc::ui::StatusBarView::RightText(80, kLeft, kModel, /*ctx=*/"", /*sandbox_on=*/true);
-    Check(r == std::string(kModel) + " · sandbox:on", "all fields present (got: " + r + ")");
+    Check(r == std::string(kModel) + " · " + kSbOn, "all fields present (got: " + r + ")");
     Check(edc::ui::StatusBarView::RightText(80, kLeft, kModel, "", /*sandbox_on=*/false) ==
-              std::string(kModel) + " · sandbox:off",
+              std::string(kModel) + " · " + kSbOff,
           "the sandbox field reflects its flag");
     Check(r.find("shell:") == std::string::npos, "no shell switch cell (it is not a footer field)");
     Check(r.find("/help") == std::string::npos, "/help is not a footer field (it moved to the input)");
@@ -55,38 +61,34 @@ void TestWideWithContext()
 {
     std::cout << "wide pane: the context field sits between model and the sandbox state\n";
     const std::string r = edc::ui::StatusBarView::RightText(80, kLeft, kModel, kCtx, true);
-    Check(r == std::string(kModel) + " · " + kCtx + " · sandbox:on", "ctx shown (got: " + r + ")");
+    Check(r == std::string(kModel) + " · " + kCtx + " · " + kSbOn, "ctx shown (got: " + r + ")");
 }
 
 void TestNarrowDropsModelFirst()
 {
     std::cout << "narrow pane: drop model, keep the sandbox state\n";
-    const int pane = kLeftW + 1 + ::ftxui::string_width(std::string("sandbox:on"));
+    const int pane = kLeftW + 1 + ::ftxui::string_width(kSbOn);
     const std::string r = edc::ui::StatusBarView::RightText(pane, kLeft, kModel, "", true);
-    Check(r == "sandbox:on", "model dropped, the sandbox state kept (got: " + r + ")");
+    Check(r == kSbOn, "model dropped, the sandbox state kept (got: " + r + ")");
 }
 
 void TestContextDroppedBeforeSandbox()
 {
     std::cout << "narrower pane: drop model then ctx, keep the sandbox state\n";
-    // One column short of "ctx 45k/128k · sandbox:on": the model goes first, then ctx.
-    // (string_width, not size(): the "·" is two bytes but one cell.)
-    const std::string cand = std::string(kCtx) + " · sandbox:on";
+    const std::string cand = kCtx + " · " + kSbOn;
     const int pane = kLeftW + 1 + ::ftxui::string_width(cand) - 1;
     const std::string r = edc::ui::StatusBarView::RightText(pane, kLeft, kModel, kCtx, true);
-    Check(r == "sandbox:on", "model + ctx dropped (got: " + r + ")");
+    Check(r == kSbOn, "model + ctx dropped (got: " + r + ")");
 }
 
 void TestNarrowestKeepsTheSandboxState()
 {
     std::cout << "narrowest pane: the sandbox state is the last thing to go (it never does)\n";
-    // Room for "sandbox:on" alone; one column less and the field is still returned
-    // (the loop floors at the last field rather than dropping everything).
     for (int extra = 0; extra >= -4; extra--)
     {
-        const int pane = kLeftW + 1 + ::ftxui::string_width(std::string("sandbox:on")) + extra;
+        const int pane = kLeftW + 1 + ::ftxui::string_width(kSbOn) + extra;
         const std::string r = edc::ui::StatusBarView::RightText(pane, kLeft, kModel, kCtx, true);
-        Check(r == "sandbox:on", "still just the sandbox state (pane " + std::to_string(pane) + ", got: " + r + ")");
+        Check(r == kSbOn, "still just the sandbox state (pane " + std::to_string(pane) + ", got: " + r + ")");
     }
 }
 
@@ -94,23 +96,32 @@ void TestEmptyModelNeverShowsAModelField()
 {
     std::cout << "no model name: the sandbox state only\n";
     const std::string r = edc::ui::StatusBarView::RightText(80, kLeft, /*model=*/"", "", true);
-    Check(r == "sandbox:on", "empty model -> no leading field (got: " + r + ")");
+    Check(r == kSbOn, "empty model -> no leading field (got: " + r + ")");
 }
 
 void TestContextText()
 {
-    std::cout << "the context field reads as used/window\n";
-    Check(edc::ui::StatusBarView::ContextText(45000, false, 128000) == "ctx 45k/128k", "used + window");
-    Check(edc::ui::StatusBarView::ContextText(45000, true, 128000) == "ctx ~45k/128k",
+    std::cout << "the context field reads as used/window, with a warning glyph near the fold line\n";
+    Check(edc::ui::StatusBarView::ContextText(45000, false, 128000) == kCtx, "used + window");
+    Check(edc::ui::StatusBarView::ContextText(45000, true, 128000) ==
+              std::string(kCtxIcon) + " ~45k/128k",
           "an estimate wears a tilde");
-    Check(edc::ui::StatusBarView::ContextText(45000, false, 0) == "ctx 45k", "no window -> used only");
+    Check(edc::ui::StatusBarView::ContextText(45000, false, 0) == std::string(kCtxIcon) + " 45k",
+          "no window -> used only");
     Check(edc::ui::StatusBarView::ContextText(0, false, 128000) == "", "nothing used -> hidden");
+    // Near fold water line: used >= window - 16384 -> the warning glyph.
+    Check(edc::ui::StatusBarView::ContextText(113000, false, 128000) ==
+              std::string(kCtxHighIcon) + " 113k/128k",
+          "near fold line -> warning glyph");
+    Check(edc::ui::StatusBarView::ContextText(45000, false, 128000).find(kCtxHighIcon) == std::string::npos,
+          "far from fold line -> normal glyph");
 }
 
 void TestLeftText()
 {
-    std::cout << "the left end is the dir, or the hint in its place\n";
-    Check(edc::ui::StatusBarView::LeftText("/home/x", "") == " /home/x", "no hint -> just the dir");
+    std::cout << "the left end is the folder icon + dir, or the hint in its place\n";
+    Check(edc::ui::StatusBarView::LeftText("/home/x", "") == std::string(" ") + kFolder + " /home/x",
+          "no hint -> folder icon + dir");
     Check(edc::ui::StatusBarView::LeftText("/home/x", "Ctrl+C again to quit") ==
               " Ctrl+C again to quit",
           "the hint replaces the dir (same corner)");

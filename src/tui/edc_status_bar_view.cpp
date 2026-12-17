@@ -18,6 +18,19 @@ namespace edc::ui
 namespace
 {
 
+// Nerd Font glyphs for the footer fields. f4d4 (the requested folder glyph) is absent from
+// MesloLGS NF, so use the universally-present nf-fa-folder. The others were verified present.
+constexpr const char *kFolderIcon = "";          // U+F07B
+constexpr const char *kSandboxOnIcon = "󰕥";       // U+F0565
+constexpr const char *kSandboxOffIcon = "󰦞";      // U+F099E
+constexpr const char *kCtxIcon = "󰆼";              // U+F01BC
+constexpr const char *kCtxHighIcon = "󱘺";          // U+F163A
+
+// A group folds when its context exceeds context_window - reserve. Mirror the kernel's
+// EDC_FOLD_RESERVE_TOKENS here (the TUI must not include kernel headers) so the ctx field can
+// warn when the context is near that water line.
+constexpr long long kFoldReserveTokens = 16384;
+
 // Replace a leading $HOME with "~" so a deep directory stays readable in the
 // one-line footer. Falls back to the raw path when HOME is unset or the path is
 // not under it.
@@ -93,7 +106,7 @@ std::string StatusBarView::LeftText(const std::string &dir, const std::string &h
     // run), so the footer keeps exactly the same shape.
     if (!hint.empty())
         return " " + hint;
-    return " " + dir;
+    return std::string(" ") + kFolderIcon + " " + dir;
 }
 
 std::string StatusBarView::WithRecovery(const std::string &left)
@@ -108,7 +121,11 @@ std::string StatusBarView::ContextText(long long used, bool estimated, int windo
 {
     if (used <= 0)
         return "";
-    std::string s = std::string("ctx ") + (estimated ? "~" : "") + CompactTokens(used);
+    // Near the fold water line (context_window - reserve), use the warning glyph; otherwise the
+    // normal context glyph. A non-positive/unknown window never warns.
+    const bool near_fold = window > 0 && used >= static_cast<long long>(window) - kFoldReserveTokens;
+    std::string s = std::string(near_fold ? kCtxHighIcon : kCtxIcon) + " " + (estimated ? "~" : "") +
+                    CompactTokens(used);
     if (window > 0)
         s += "/" + CompactTokens(window);
     return s;
@@ -124,7 +141,7 @@ std::string StatusBarView::RightText(int pane_width, const std::string &left, co
     // input's placeholder, where the reader is about to type.
     // Flush to the pane's right edge with the filler; as the pane narrows, drop fields
     // from the front outward -- the model first, then ctx -- and never drop the sandbox.
-    const std::string sandbox = std::string("sandbox:") + (sandbox_on ? "on" : "off");
+    const std::string sandbox = std::string(sandbox_on ? kSandboxOnIcon : kSandboxOffIcon);
 
     std::vector<std::string> fields;
     if (!model.empty())
