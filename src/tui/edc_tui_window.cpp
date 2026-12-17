@@ -1234,14 +1234,13 @@ void TUIWindow::TickAnimations()
     {
         const bool active = tabs[i].id == session_model_->displayed_id();
         const std::string name = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
-        // Show the session id in nvim style -- "[3]dev" -- immediately followed by the name, no
-        // space in between. The id is what `/session switch <id>` takes; the name alone (often
-        // just "default") does not identify it. The id field is as wide as the id needs (clipped
-        // to 2 chars); the name absorbs the rest of the fixed-width block.
+        // Show the session id followed by a dash and the name -- "3-dev". The id is what
+        // `/session switch <id>` takes; the name alone (often just "default") does not identify
+        // it. The id is clipped to 2 digits; the name absorbs the rest of the fixed-width block.
         constexpr int kMaxIdDigits = 2;
         std::string id = tabs[i].id.substr(0, (size_t)kMaxIdDigits);
-        const std::string id_field = "[" + id + "]";
-        const int name_budget = kTabWidth - 1 - 1 - (int)id_field.size(); // icon + icon gap + [id]
+        const std::string id_field = id + "-";
+        const int name_budget = kTabWidth - 1 - 1 - (int)id_field.size(); // icon + icon gap + id-
         std::string short_name = name.substr(0, (size_t)name_budget);
         short_name.append((size_t)(name_budget - (int)short_name.size()), ' ');
         const std::string label = id_field + short_name;
