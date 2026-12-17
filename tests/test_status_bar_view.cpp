@@ -37,7 +37,7 @@ const char *kSbOn = "󰕥";
 const char *kSbOff = "󰦞";
 const char *kCtxIcon = "󰆼";
 const char *kCtxHighIcon = "󱘺";
-const char *kModelIcon = "󰬔";
+const char *kModelIcon = "";
 const char *kSep = "  "; // two spaces between fields
 
 const char *kLeft = "  /home/user/project";

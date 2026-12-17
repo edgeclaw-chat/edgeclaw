@@ -25,7 +25,7 @@ constexpr const char *kSandboxOnIcon = "󰕥";       // U+F0565
 constexpr const char *kSandboxOffIcon = "󰦞";      // U+F099E
 constexpr const char *kCtxIcon = "󰆼";              // U+F01BC
 constexpr const char *kCtxHighIcon = "󱘺";          // U+F163A
-constexpr const char *kModelIcon = "󰬔";            // U+F0B14
+constexpr const char *kModelIcon = "";              // U+F0E7
 
 // A group folds when its context exceeds context_window - reserve. Mirror the kernel's
 // EDC_FOLD_RESERVE_TOKENS here (the TUI must not include kernel headers) so the ctx field can
