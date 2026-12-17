@@ -215,9 +215,9 @@ std::string StatusBarView::CurrentDir() const
     const std::string ctx = ContextText(ctx_tokens_, ctx_estimated_, context_window_ ? context_window_() : 0);
     const auto fields = RightFields(pane_w, left_text, model_, ctx, sandbox_on);
 
-    // Regular chrome icons share the session-tab hue (md_h5); only real state changes (sandbox
-    // on/off, ctx near fold) use their semantic colours. Text stays normal foreground ink.
-    const ::ftxui::Color &chrome_icon = pal.md_h5;
+    // Regular footer icons use the theme accent; only real state changes (sandbox on/off, ctx
+    // near fold) use their semantic colours. Text stays normal foreground ink.
+    const ::ftxui::Color &chrome_icon = pal.accent;
     ::ftxui::Elements out;
     if (recovery)
         out.push_back(::ftxui::text(" RECOVERY") | ::ftxui::color(pal.warn));
