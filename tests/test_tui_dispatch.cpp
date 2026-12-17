@@ -356,6 +356,8 @@ void TestSessionTabsRender(edc::TUIWindow &win)
         tab_row += ch.empty() ? " " : ch;
     }
     Check(tab_row.find("[ha") != std::string::npos, "tab 行上用 [id] 显示 session id (nvim 风格)");
+    // No gap between the bracketed id and the name: "[ha]BTAB..." not "[ha] BTAB...".
+    Check(tab_row.find("[ha]B") != std::string::npos, "[id] 和 name 紧贴无空格 ([3]dev)");
     const auto &pal = edc::style::palette();
     const ftxui::Color selected_bg = ftxui::Color::Interpolate(0.34f, pal.window_bg, pal.text);
     const size_t a = frame.find("BTAB_ACT");
