@@ -2637,6 +2637,8 @@ cc_test(
     name = "test_commands_theme",
     srcs = ["test_commands_theme.c", "test_ws.h"],
     deps = [
+        "//src/actor:actors",
+        "//src/common:common",
         "//src/shell:shell",
     ],
     linkopts = LINK_OPTS,

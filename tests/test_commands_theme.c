@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <uv.h>
 
 volatile int _run_loop = 1; /* the symbol edc_commands pulls in */
 
@@ -29,6 +30,51 @@ static int passed = 0, failed = 0;
 #define TEST(n) do { printf("  -- %s\n", n); } while (0)
 #define CHECK(c, m) do { if (c) { printf("    ok: %s\n", m); passed++; } \
     else { printf("    FAIL: %s\n", m); failed++; } } while (0)
+#define HAS(hay, needle) ((hay) != NULL && strstr((hay), (needle)) != NULL)
+
+/* Capture command replies so /theme list output can be asserted on directly. */
+static uv_mutex_t g_lock;
+static uv_cond_t g_cond;
+static sds g_all = NULL;
+static int g_replies = 0;
+
+static void on_channel_send(void *instance, struct edc_channel_message *msg)
+{
+    (void)instance;
+    if (!msg || !msg->content)
+        return;
+    uv_mutex_lock(&g_lock);
+    if (!g_all)
+        g_all = sdsempty();
+    g_all = sdscatsds(g_all, msg->content);
+    g_replies++;
+    uv_cond_signal(&g_cond);
+    uv_mutex_unlock(&g_lock);
+}
+
+static bool wait_replies(int want, int timeout_ms)
+{
+    uv_mutex_lock(&g_lock);
+    uint64_t deadline = uv_now(uv_default_loop()) + (uint64_t)timeout_ms;
+    while (g_replies < want)
+    {
+        if (uv_cond_timedwait(&g_cond, &g_lock, 50ULL * 1000000ULL) != 0 && uv_now(uv_default_loop()) >= deadline)
+            break;
+    }
+    bool ok = g_replies >= want;
+    uv_mutex_unlock(&g_lock);
+    return ok;
+}
+
+static void reset_replies(void)
+{
+    uv_mutex_lock(&g_lock);
+    if (g_all)
+        sdsfree(g_all);
+    g_all = NULL;
+    g_replies = 0;
+    uv_mutex_unlock(&g_lock);
+}
 
 static void install_resolver(struct edc_scheduler *sched, struct edc_session *sess)
 {
@@ -41,13 +87,16 @@ static void install_resolver(struct edc_scheduler *sched, struct edc_session *se
     sched->sessions = sm; /* not freed: lives as long as the test */
 }
 
+static edc_actor_t *g_chan = NULL;
+
 static void drive_command(struct edc_config *cfg, struct edc_session_manager *sm,
                           struct edc_scheduler *sched, const char *content)
 {
     struct edc_channel_message *cm =
         edc_channel_message_new(edc_channel_adapter, (edc_channel_message_type)EDC_CHANNEL_MESSAGE_USER_TYPE,
                                 sdsnew(content));
-    edc_commands_handler(cfg, sm, sched, (struct edc_reply_to){.type = cm->type}, cm);
+    edc_commands_handler(cfg, sm, sched,
+                         (struct edc_reply_to){.channel_actor = g_chan, .type = cm->type}, cm);
     edc_scheduler_schedule(sched);
 }
 
@@ -64,6 +113,14 @@ int main(void)
 {
     const char *ws = edc_test_workspace();
     (void)ws;
+
+    uv_mutex_init(&g_lock);
+    uv_cond_init(&g_cond);
+    g_chan = edc_channel_actor_new();
+    edc_actor_runner_t *runner = edc_actor_runner_new();
+    edc_actor_runner_add(runner, g_chan);
+    edc_actor_runner_start(runner);
+    edc_channel_adapter_init(g_chan, NULL, on_channel_send);
 
     /* A private home under TEST_TMPDIR so /theme use|off touch a real config.json. */
     char home[1024];
@@ -95,12 +152,27 @@ int main(void)
     install_resolver(sched, sess);
 
     seed_theme(home, "demo", "hi Normal guifg=#ffffff guibg=#101010\nhi Keyword guifg=#abcdef\n");
+    seed_theme(home, "other", "hi Normal guifg=#000000 guibg=#101010\n");
 
     TEST("bare /theme and /theme list do not change state");
+    reset_replies();
     drive_command(cfg, sm, sched, "/theme");
     drive_command(cfg, sm, sched, "/theme list");
     CHECK(cfg->theme == NULL, "listing leaves no theme selected");
     CHECK(cfg->theme_rev == 0, "listing does not bump theme_rev");
+
+    TEST("/theme list puts one colorscheme per line (markdown bullets)");
+    CHECK(wait_replies(2, 5000), "both list invocations replied");
+    {
+        uv_mutex_lock(&g_lock);
+        sds reply = sdsdup(g_all ? g_all : sdsempty());
+        uv_mutex_unlock(&g_lock);
+        CHECK(HAS(reply, "- `demo`"), "demo listed as a markdown bullet");
+        CHECK(HAS(reply, "- `other`"), "other listed as a markdown bullet");
+        CHECK(!HAS(reply, "`demo`, `other`") && !HAS(reply, "`other`, `demo`"),
+              "themes are not comma-joined into a single paragraph");
+        sdsfree(reply);
+    }
 
     TEST("/theme use applies an installed theme, persists, and bumps rev");
     drive_command(cfg, sm, sched, "/theme use demo");
@@ -130,6 +202,9 @@ int main(void)
     CHECK(cfg->theme == NULL && cfg->theme_rev == rev, "invalid commands are no-ops");
 
     printf("test_commands_theme: %d passed, %d failed\n", passed, failed);
+    edc_actor_runner_free(runner);
+    uv_mutex_destroy(&g_lock);
+    uv_cond_destroy(&g_cond);
     edc_test_store_down(NULL);
     return failed ? 1 : 0;
 }

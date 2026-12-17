@@ -4485,9 +4485,9 @@ struct cs_list_sds
 static void cs_list_append(const char *name, void *ud)
 {
     struct cs_list_sds *ctx = ud;
-    if (!ctx->first)
-        ctx->text = sdscat(ctx->text, ", ");
-    ctx->text = sdscat(ctx->text, name);
+    /* One markdown bullet per theme: replies render through md4c, which collapses
+     * bare newlines, so `- ` is what actually yields one theme per line. */
+    ctx->text = sdscatprintf(ctx->text, "%s- `%s`\n", ctx->first ? "\n" : "", name);
     ctx->first = false;
 }
 
@@ -4549,10 +4549,10 @@ static bool edc_commands_handle_theme(struct edc_config *cfg, struct edc_session
 
     if (*sub == '\0' || strcmp(sub, "list") == 0)
     {
-        struct cs_list_sds ctx = {sdsnew("## Themes\n\nInstalled: "), true};
+        struct cs_list_sds ctx = {sdsnew("## Themes\n\nInstalled:"), true};
         size_t n = edc_colorscheme_list(cfg->edc_home, cs_list_append, &ctx);
         if (n == 0)
-            ctx.text = sdscat(ctx.text, "(none)");
+            ctx.text = sdscat(ctx.text, "\n\n(none)");
         const char *active = cfg->theme ? cfg->theme : "";
         reply = sdscatprintf(ctx.text, "\n\nActive: `%s`\n\n"
                                        "`/theme use <name>` · `/theme off` · `/theme reload`",
