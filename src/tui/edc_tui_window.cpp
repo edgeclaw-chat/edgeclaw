@@ -1203,9 +1203,9 @@ void TUIWindow::TickAnimations()
         return ::ftxui::text("") | ::ftxui::bgcolor(pal.window_bg);
 
     constexpr int kTabWidth = 18;
-    // Nerd Font "tmux" glyph (U+EBC8): a fuller, more visible mark for a session (a persistent,
-    // multi-task terminal). ftxui counts private-use glyphs as one column, so it fits the block.
-    constexpr const char *kSessionIcon = "";
+    // Nerd Font "shell" glyph (U+E795): a session is a persistent shell. ftxui counts private-use
+    // glyphs as one column, so it fits the fixed-width block exactly.
+    constexpr const char *kSessionIcon = "";
     const ::ftxui::Color band_bg = pal.window_bg;                          // darker than the chat surface
     const ::ftxui::Color selected_bg = ::ftxui::Color::Interpolate(0.34f, pal.window_bg, pal.text);
     const ::ftxui::Color inactive_fg = pal.text_dim;                       // grey on the dark band
@@ -1224,10 +1224,12 @@ void TUIWindow::TickAnimations()
         if (i > 0)
             cells.push_back(::ftxui::text("▏") | ::ftxui::color(pal.line_dim) | ::ftxui::bgcolor(band_bg));
         const ::ftxui::Color bg = active ? selected_bg : band_bg;
-        // The icon carries the "current" signal now (accent + bright bold label on a brighter
-        // block), so no separate indicator bar is needed. Inactive tabs stay grey.
-        const ::ftxui::Color fg = active ? pal.accent : inactive_fg;
-        cells.push_back(::ftxui::text(kSessionIcon) | ::ftxui::color(fg) | ::ftxui::bgcolor(bg));
+        // Like nvim's TabLineSel: the active label is bold bright white. The shell icon carries
+        // its own accent colour (green, as nvim devicons colour shells) so the icon stands apart
+        // from the text; inactive tabs are grey throughout. No separate indicator bar needed.
+        const ::ftxui::Color fg = active ? pal.text : inactive_fg;
+        const ::ftxui::Color icon_fg = active ? pal.ok : inactive_fg;
+        cells.push_back(::ftxui::text(kSessionIcon) | ::ftxui::color(icon_fg) | ::ftxui::bgcolor(bg));
         cells.push_back((active ? ::ftxui::text(" " + label) | ::ftxui::bold
                                 : ::ftxui::text(" " + label)) |
                         ::ftxui::color(fg) | ::ftxui::bgcolor(bg));

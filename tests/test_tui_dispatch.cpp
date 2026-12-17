@@ -349,7 +349,7 @@ void TestSessionTabsRender(edc::TUIWindow &win)
     const ftxui::Color selected_bg = ftxui::Color::Interpolate(0.34f, pal.window_bg, pal.text);
     const size_t a = frame.find("BTAB_ACT");
     const size_t b = frame.find("BTAB_OTH");
-    bool active_filled = false, active_bold = false, active_accent_ink = false;
+    bool active_filled = false, active_bold = false, active_white_ink = false;
     bool inactive_on_band = false, inactive_dim_ink = false;
     if (a != std::string::npos)
         for (size_t x = a; x < a + std::string("BTAB_ACT").size() && x < (size_t)screen.dimx(); ++x)
@@ -357,7 +357,7 @@ void TestSessionTabsRender(edc::TUIWindow &win)
             const auto &c = screen.CellAt((int)x, 0);
             if (c.background_color == selected_bg) active_filled = true;
             if (c.bold) active_bold = true;
-            if (c.foreground_color == pal.accent) active_accent_ink = true;
+            if (c.foreground_color == pal.text) active_white_ink = true;
         }
     if (b != std::string::npos)
         for (size_t x = b; x < b + std::string("BTAB_OTH").size() && x < (size_t)screen.dimx(); ++x)
@@ -367,32 +367,32 @@ void TestSessionTabsRender(edc::TUIWindow &win)
             if (c.foreground_color == pal.text_dim) inactive_dim_ink = true;
         }
     Check(active_filled && active_bold, "active tab = 更亮底色块 + 加粗 (nvim TabLineSel)");
-    Check(active_accent_ink, "active tab 字用 accent 青色高亮");
+    Check(active_white_ink, "active tab 字用高亮白色 (nvim TabLineSel)");
     Check(inactive_on_band && inactive_dim_ink, "inactive tab = 深色带底 + 灰字 (nvim TabLine)");
     Check(pal.window_bg != pal.pane_bg, "tab 带底色(window_bg) 与 chat 底色(pane_bg) 有色差");
 
     bool stale_indicator = false, thin_sep = false;
     int icon_count = 0;
-    bool icon_accent = false;
+    bool icon_green = false;
     for (int x = 0; x < screen.dimx(); ++x)
     {
         const auto &c = screen.CellAt(x, 0);
         if (c.character == "▐") stale_indicator = true;
         if (c.character == "▏") thin_sep = true;
-        if (c.character == "") { icon_count++; if (c.foreground_color == pal.accent) icon_accent = true; }
+        if (c.character == "") { icon_count++; if (c.foreground_color == pal.ok) icon_green = true; }
     }
     Check(!stale_indicator, "去掉了冗余的 ▐ 竖光柱 (icon 已承担当前标记)");
-    Check(icon_count == 2, "每个 tab 有 session icon  (实测 " + std::to_string(icon_count) + ")");
-    Check(icon_accent, "active tab 的 icon 用 accent 色高亮");
+    Check(icon_count == 2, "每个 tab 有 shell icon  (实测 " + std::to_string(icon_count) + ")");
+    Check(icon_green, "active tab 的 icon 用绿色 (nvim shell devicon)");
     Check(thin_sep, "tab 之间有 ▏ thin 分隔 (bufferline separator_style=thin)");
 
-    // Equal width: count the run of selected_bg columns starting at the accent icon.
+    // Equal width: count the run of selected_bg columns starting at the active icon.
     int active_cols = 0;
     bool started = false;
     for (int x = 0; x < screen.dimx(); ++x)
     {
         const auto &c = screen.CellAt(x, 0);
-        if (!started && c.character == "" && c.foreground_color == pal.accent) started = true;
+        if (!started && c.character == "" && c.background_color == selected_bg) started = true;
         if (started && c.background_color != selected_bg) break;
         if (started) active_cols++;
     }
