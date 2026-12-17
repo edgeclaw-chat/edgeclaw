@@ -155,10 +155,10 @@ std::string FormatGroupUsage(long long prompt, long long completion, long long c
         char rate[32];
         std::snprintf(rate, sizeof(rate), "%.1f%%",
                       100.0 * static_cast<double>(cached) / static_cast<double>(prompt));
-        add(std::string(kCacheHitIcon) + " " + rate);
+        add(std::string(kCacheHitIcon) + rate);
     }
     if (ctx > 0)
-        add(std::string(kCtxIcon) + " " + (ctx_estimated ? "~" : "") + FormatTokens(ctx));
+        add(std::string(kCtxIcon) + (ctx_estimated ? "~" : "") + FormatTokens(ctx));
     return s;
 }
 
@@ -446,8 +446,8 @@ int TaskWidget::RowWidth() const
                     FormatGroupUsage(g.tokens_prompt, g.tokens_completion, g.tokens_cached, g.ctx_tokens,
                                      g.ctx_estimated);
                 !usage.empty())
-                lines.push_back(text(TruncateToWidth("  " + usage, row_width - kRightPad)) | dim |
-                                color(pal.text_dim));
+                lines.push_back(text(TruncateToWidth("  " + usage, row_width - kRightPad)) |
+                                color(pal.text));
         }
     }
 

@@ -593,10 +593,28 @@ void TestGroupUsageLine(void)
     const int header = RowWith(screen, "Group 5");
     const int task_row = RowWith(screen, "work");
     const int usage = RowWith(screen, std::string(kUpload) + "8.2k  " + kDownload + "1k  " + kCacheHit +
-                                          " 75.0%  " + kCtx + " 65.5k");
+                                          "75.0%  " + kCtx + "65.5k");
     Check(header >= 0, "the group header is drawn");
     Check(task_row > header, "the member row sits under the header");
     Check(usage == task_row + 1, "the usage line closes the group's block (a footer under its members)");
+    // The footer is normal foreground ink, not dim grey -- it is live usage data,
+    // not a secondary hint. Check the glyph cell itself (not a blank padding cell).
+    {
+        const auto &pal = edc::style::palette();
+        bool glyph_seen = false;
+        bool all_plain = true;
+        for (int x = 0; x < 40; x++)
+        {
+            const auto &cell = screen.CellAt(x, usage);
+            if (cell.character == kUpload)
+            {
+                glyph_seen = true;
+                if (cell.foreground_color != pal.text || cell.dim)
+                    all_plain = false;
+            }
+        }
+        Check(glyph_seen && all_plain, "the footer wears normal text colour, not grey/dim");
+    }
     Check(RowText(screen, header).find("tok") == std::string::npos,
           "the header carries no total (the footer under the members is where the cost lives)");
 
@@ -628,7 +646,7 @@ void TestGroupUsageLine(void)
     edc::TaskWidget decimal;
     decimal.SetSnapshot(&snap);
     const std::string decimal_frame = FrameText(Render(decimal));
-    Check(decimal_frame.find(std::string(kCacheHit) + " 12.2%") != std::string::npos,
+    Check(decimal_frame.find(std::string(kCacheHit) + "12.2%") != std::string::npos,
           "the hit rate keeps one decimal");
 
     // The context is marked when it carries an estimate: a number with an
@@ -638,12 +656,12 @@ void TestGroupUsageLine(void)
     snap.groups[0].ctx_estimated = true;
     edc::TaskWidget estimated;
     estimated.SetSnapshot(&snap);
-    Check(FrameText(Render(estimated)).find(std::string(kCtx) + " ~65.5k") != std::string::npos,
+    Check(FrameText(Render(estimated)).find(std::string(kCtx) + "~65.5k") != std::string::npos,
           "an estimated context is drawn with ~");
     snap.groups[0].ctx_estimated = false;
     edc::TaskWidget anchored;
     anchored.SetSnapshot(&snap);
-    Check(FrameText(Render(anchored)).find(std::string(kCtx) + " 65.5k") != std::string::npos,
+    Check(FrameText(Render(anchored)).find(std::string(kCtx) + "65.5k") != std::string::npos,
           "an anchored context is drawn plain");
 
     // A group that has spent nothing draws no footer at all (and no "0 tok" in
