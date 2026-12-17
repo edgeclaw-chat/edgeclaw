@@ -42,7 +42,7 @@ constexpr const char *kBlock = edc::style::kBlockGlyph; // the working bar's own
 constexpr const char *kHollow = "󰅙";                    // INTERRUPTED's marker (U+F0159)
 constexpr const char *kStopped = "󰙦";                   // the user stopped it (U+F0666)
 constexpr const char *kSkipped = "";                   // `||` said this branch is not taken (U+F517)
-constexpr const char *kBlocked = "󰂭";                   // a dependency ended without producing (U+F00AD)
+constexpr const char *kBlocked = "󰌾";                   // a dependency ended without producing (U+F033E)
 
 bool IsMarker(const std::string &s)
 {
