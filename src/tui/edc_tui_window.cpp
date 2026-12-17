@@ -1217,10 +1217,10 @@ void TUIWindow::TickAnimations()
         return ::ftxui::text("") | ::ftxui::bgcolor(pal.window_bg);
 
     constexpr int kTabWidth = 18;
-    // Nerd Font session icons: idle (U+F167A) and running (U+F169E). ftxui counts private-use
-    // glyphs as one column, so they fit the fixed-width block exactly. A busy icon breathes.
-    constexpr const char *kIdleIcon = "󱙺";
-    constexpr const char *kBusyIcon = "󱚞";
+    // Nerd Font session icons: idle (U+F06A9) and running/active (U+F169D). ftxui counts
+    // private-use glyphs as one column, so they fit the fixed-width block. A busy icon breathes.
+    constexpr const char *kIdleIcon = "󰚩";
+    constexpr const char *kBusyIcon = "󱚝";
     const long long tab_breath_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
                                                               tab_breath_started_)
