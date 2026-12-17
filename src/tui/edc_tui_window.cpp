@@ -1171,13 +1171,13 @@ void TUIWindow::TickAnimations()
     const std::string label = InputModeLabel(mode);
     const std::string icon = InputModeIcon(mode);
 
-    // One colour for the whole frame: the rules and the badge's fill are the SAME colour, so
-    // the line runs straight into the badge -- the badge is not a chip laid on top of the rule,
-    // it is a word written into it. That colour is the accent toned down (style::
-    // input_frame_color): at full strength it reads as neon across a hundred columns.
+    // The rule stays the toned-down accent (it runs across a hundred columns); the badge itself
+    // is inverted: a deep accent-tinted block with a bright accent-coloured label. Deep fill +
+    // bright text keeps contrast on both the dark and light palettes, and the label now reads as
+    // colour rather than punched-out black ink.
     const auto &pal = style::palette();
     const ::ftxui::Color rule = style::input_frame_color(pal);
-    const ::ftxui::Color badge = rule;
+    const ::ftxui::Color badge = style::input_frame_color_dim(pal);
 
     // The empty box is the one state with no label: nothing is being read yet, and an
     // untouched input should not look decorated.
@@ -1194,14 +1194,13 @@ void TUIWindow::TickAnimations()
     // draws "─". The leading run is a fixed 3 columns, which is what keeps the label at the
     // left instead of floating to the middle of the row.
     //
-    // A FILLED badge, not coloured text: the label sits IN the line as a block, its glyphs
-    // punched out in the frame ink, so the line runs into it and the badge is what the eye
-    // lands on. Which mode it is, the word says -- every mode wears the same fill; the kind
-    // is not a colour signal.
+    // A filled badge with a bright accent label (icon + word) on a deep accent fill. The rule
+    // runs into it; the block is what the eye lands on. Every mode wears the same fill/colour --
+    // the icon and word say which mode it is.
     return ::ftxui::hbox({::ftxui::separator() | ::ftxui::size(::ftxui::WIDTH, ::ftxui::EQUAL, 3) |
                               ::ftxui::color(rule),
                           ::ftxui::text(" " + icon + " " + label + " ") | ::ftxui::bgcolor(badge) |
-                              ::ftxui::color(style::input_frame_ink()) | ::ftxui::bold,
+                              ::ftxui::color(pal.accent) | ::ftxui::bold,
                           ::ftxui::separator() | ::ftxui::flex | ::ftxui::color(rule)});
 }
 
