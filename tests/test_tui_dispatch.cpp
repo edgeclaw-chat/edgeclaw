@@ -22,6 +22,7 @@
 //      runner 线程上（Post() 的 else 分支），会和本测试自己的断言抢同一个 widget。
 
 #include "edc_tui_window.hpp"
+#include "edc_state_store.h"
 #include "edc_chat_bubble_page.hpp"
 #include "edc_clipboard.hpp"
 #include "edc_compat.h"
@@ -321,6 +322,156 @@ void TestFirstSnapshotIsAdopted(edc::TUIWindow &win)
     Check(Has(frame, "HARNESS_FIRST_TASK"), "第一帧的树还在");
 }
 
+// v23 tab 条：喂一条 SESSION_TABS 回复（和真实 actor 回传同形），断言 tab 名上屏。
+// 这条盖住 SESSION_TABS → dispatcher → SessionModel.tabs → RenderTabBar 的整条渲染链。
+void TestSessionTabsRender(edc::TUIWindow &win)
+{
+    std::cout << "Session tab 条渲染 (nvim chrome 带)\n";
+    // Short names so they fit the fixed 18-column tab width (long names are truncated by design).
+    // The ACTIVE tab is the SECOND one (id=kShown == displayed): this exercises the separator
+    // on its left edge, which must be part of the highlight block.
+    const std::string payload =
+        std::string("[{\"session_id\":\"") + kOther +
+        "\",\"name\":\"BTAB_OTH\",\"is_active\":false}," +
+        "{\"session_id\":\"" + kShown + "\",\"name\":\"BTAB_ACT\",\"is_active\":true}]";
+    Feed(win, MakeMsg(HARNESS_MSG_SESSION_TABS, payload.c_str(), nullptr));
+    const std::string frame = FrameOf(win);
+    Check(Has(frame, "BTAB_ACT"), "active tab 名字上屏");
+    Check(Has(frame, "BTAB_OTH"), "另一个 tab 名字也上屏");
+
+    // Chrome band on the darker backdrop: the row stands apart from the chat's pane_bg by using
+    // window_bg, inactive labels are grey, and the selected tab is a clearly brighter block.
+    auto screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
+    for (int pass = 0; pass < 3; pass++)
+    {
+        screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
+        ::ftxui::Render(screen, win.OnRender());
+    }
+    // The session id is shown in the tab row itself (ids here start with "harn", clipped to the
+    // 4-col field). Read row 0 only -- other rows contain "harness" from earlier test messages.
+    std::string tab_row;
+    for (int x = 0; x < screen.dimx(); ++x)
+    {
+        const std::string &ch = screen.CellAt(x, 0).character;
+        tab_row += ch.empty() ? " " : ch;
+    }
+    Check(tab_row.find("ha-") != std::string::npos, "tab 行上显示 session id (id-name 格式)");
+    // No gap: "ha-BTAB..." (id dash name), not "ha- BTAB...".
+    Check(tab_row.find("ha-B") != std::string::npos, "id 和 name 用 - 连接且紧贴 (3-dev)");
+    const auto &pal = edc::style::palette();
+    const ftxui::Color selected_bg = ftxui::Color::Interpolate(0.34f, pal.window_bg, pal.text);
+    const size_t a = frame.find("BTAB_ACT");
+    const size_t b = frame.find("BTAB_OTH");
+    bool active_filled = false, active_bold = false, active_white_ink = false;
+    bool inactive_on_band = false, inactive_dim_ink = false;
+    if (a != std::string::npos)
+        for (size_t x = a; x < a + std::string("BTAB_ACT").size() && x < (size_t)screen.dimx(); ++x)
+        {
+            const auto &c = screen.CellAt((int)x, 0);
+            if (c.background_color == selected_bg) active_filled = true;
+            if (c.bold) active_bold = true;
+            if (c.foreground_color == ftxui::Color::RGB(255, 255, 255)) active_white_ink = true;
+        }
+    if (b != std::string::npos)
+        for (size_t x = b; x < b + std::string("BTAB_OTH").size() && x < (size_t)screen.dimx(); ++x)
+        {
+            const auto &c = screen.CellAt((int)x, 0);
+            if (c.background_color == pal.window_bg) inactive_on_band = true;
+            if (c.foreground_color == pal.text_dim) inactive_dim_ink = true;
+        }
+    Check(active_filled && active_bold, "active tab = 更亮底色块 + 加粗 (nvim TabLineSel)");
+    Check(active_white_ink, "active tab 字用高亮白色 (nvim TabLineSel)");
+    Check(inactive_on_band && inactive_dim_ink, "inactive tab = 深色带底 + 灰字 (nvim TabLine)");
+    Check(pal.window_bg != pal.pane_bg, "tab 带底色(window_bg) 与 chat 底色(pane_bg) 有色差");
+
+    bool stale_indicator = false, thin_sep = false;
+    int icon_count = 0;
+    bool icon_purple = false;
+    for (int x = 0; x < screen.dimx(); ++x)
+    {
+        const auto &c = screen.CellAt(x, 0);
+        if (c.character == "▐") stale_indicator = true;
+        if (c.character == "▏") thin_sep = true;
+        if (c.character == "󰬚")
+        {
+            icon_count++;
+            if (c.foreground_color == pal.md_h5) icon_purple = true;
+        }
+    }
+    Check(!stale_indicator, "去掉了冗余的 ▐ 竖光柱 (icon 已承担当前标记)");
+    Check(icon_count == 2, "每个 tab 有 session icon (实测 " + std::to_string(icon_count) + ")");
+    Check(icon_purple, "active tab 的 icon 直接用主题色 md_h5 (跟随 colorscheme)");
+    Check(thin_sep, "tab 之间有 ▏ thin 分隔 (bufferline separator_style=thin)");
+
+    // Equal width: count the run of selected_bg columns starting at the active icon.
+    int active_cols = 0;
+    bool started = false;
+    for (int x = 0; x < screen.dimx(); ++x)
+    {
+        const auto &c = screen.CellAt(x, 0);
+        if (!started && c.character == "󰬚" && c.background_color == selected_bg) started = true;
+        if (started && c.background_color != selected_bg) break;
+        if (started) active_cols++;
+    }
+    Check(active_cols == 18, "每个 tab 等宽 18 列 (实测 " + std::to_string(active_cols) + ")");
+
+    // The active tab is the second one: its left separator must also carry the highlight colour,
+    // otherwise a dark sliver appears on the left edge of the selected block.
+    bool sep_highlighted = false;
+    for (int x = 1; x < screen.dimx(); ++x)
+    {
+        const auto &sep = screen.CellAt(x, 0);
+        if (sep.character == "▏" && sep.background_color == selected_bg &&
+            screen.CellAt(x + 1, 0).background_color == selected_bg)
+            sep_highlighted = true;
+    }
+    Check(sep_highlighted, "active tab 左侧分隔也属于高亮块 (无暗缝)");
+
+    // nvim draws no rule beneath the tabline; row 1 is chat content, not a full-width line.
+    int rule_cells = 0;
+    for (int x = 0; x < screen.dimx(); ++x)
+        if (screen.CellAt(x, 1).character == "─") rule_cells++;
+    Check(rule_cells < kW / 2, "tab 带下方没有分隔横线 (实测 " + std::to_string(rule_cells) + " 格)");
+}
+
+// A running session uses the busy glyph with a breathing colour instead of the idle glyph.
+void TestBusyTabIcon(edc::TUIWindow &win)
+{
+    std::cout << "busy tab 图标 + 呼吸\n";
+    const std::string payload =
+        std::string("[{\"session_id\":\"") + kOther + "\",\"name\":\"BTAB_IDLE\",\"is_active\":false}," +
+        "{\"session_id\":\"" + kShown + "\",\"name\":\"BTAB_BUSY\",\"is_active\":true,\"busy\":true}]";
+    Feed(win, MakeMsg(HARNESS_MSG_SESSION_TABS, payload.c_str(), nullptr));
+    auto screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
+    for (int pass = 0; pass < 3; pass++)
+    {
+        screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
+        ::ftxui::Render(screen, win.OnRender());
+    }
+    // Both states use the same glyph and the same base hue (md_h5); the busy one breathes in that
+    // hue (md_h5 <-> its dim version), the idle one is plain dim grey. So busy is simply NOT grey.
+    int glyph_count = 0;
+    bool busy_non_grey = false;
+    bool idle_dim_colour = false;
+    const auto &pal = edc::style::palette();
+    for (int x = 0; x < screen.dimx(); ++x)
+    {
+        const auto &c = screen.CellAt(x, 0);
+        if (c.character != "󰬚") continue;
+        glyph_count++;
+        if (c.foreground_color != pal.text_dim) busy_non_grey = true;
+        if (c.foreground_color == pal.text_dim) idle_dim_colour = true;
+    }
+    Check(glyph_count == 2, "两个 tab 都用同一 session 图标 (实测 " + std::to_string(glyph_count) + ")");
+    Check(idle_dim_colour, "空闲 tab 图标用暗色");
+    Check(busy_non_grey, "运行中 tab 图标用自己的颜色呼吸 (非灰)");
+
+    // Clean up: restore an all-idle tab list so later cases are unaffected.
+    Feed(win, MakeMsg(HARNESS_MSG_SESSION_TABS,
+                      (std::string("[{\"session_id\":\"") + kShown + "\",\"name\":\"BTAB_ACT\",\"is_active\":true}]").c_str(),
+                      nullptr));
+}
+
 // 快照 → 侧栏。**这条是 task 558 那个 M1 缺口的判据**：分类器坏掉时它必须红。
 void TestSnapshotReachesSidebar(edc::TUIWindow &win)
 {
@@ -583,6 +734,35 @@ void TestAltEnterInsertsNewline(edc::TUIWindow &win)
     // 收尾：提交清掉最后一条草稿。
     win.OnEvent(::ftxui::Event::Return);
     Check(Has(FrameOf(win), "Type a message"), "最后一条用例提交后输入框清空");
+}
+
+// A re-bound input-class action must actually fire on its new key, and the old key must stop
+// firing it. Rebind submit from <CR> to <C-K>, reload, and drive real events through OnEvent.
+void TestRebindTakesEffect(edc::TUIWindow &win)
+{
+    std::cout << "输入类按键改绑后生效\n";
+    const bool set_ok = edc_state_store_keybinding_set("submit", "<C-K>", "normal", true);
+    Check(set_ok, "改绑 submit → <C-K> 写入 store");
+    win.ReloadKeymap();
+
+    // Type a draft, then press the NEW key: it must submit (input box cleared).
+    for (char c : std::string("REBIND_ONE"))
+        win.OnEvent(::ftxui::Event::Character(std::string(1, c)));
+    Check(!Has(FrameOf(win), "Type a message"), "草稿在输入框里");
+    win.OnEvent(::ftxui::Event::CtrlK);
+    Check(Has(FrameOf(win), "Type a message"), "新键 <C-K> 触发提交（输入框清空）");
+
+    // The OLD key <CR> must no longer submit: type another draft and press Enter, the draft stays.
+    for (char c : std::string("REBIND_TWO"))
+        win.OnEvent(::ftxui::Event::Character(std::string(1, c)));
+    Check(!Has(FrameOf(win), "Type a message"), "第二条草稿在输入框里");
+    win.OnEvent(::ftxui::Event::Return);
+    Check(!Has(FrameOf(win), "Type a message"), "旧键 <CR> 不再提交（草稿仍在）");
+
+    // Clean up: restore defaults so later cases see the original bindings.
+    win.OnEvent(::ftxui::Event::CtrlK); // submit the leftover draft via the still-bound key
+    edc_state_store_keybinding_reset("submit");
+    win.ReloadKeymap();
 }
 
 void TestUserInputIsEchoedImmediately(edc::TUIWindow &win)
@@ -1037,14 +1217,15 @@ void TestInputModeTag(edc::TUIWindow &win)
 
     // 普通消息：也标 message（空输入框是唯一不标的状态）。
     type("hello");
-    Check(Has(FrameOf(win), "─── message "), "普通消息也标 message");
+    Check(Has(FrameOf(win), "─── 󰍡 message "), "普通消息也标 message + icon");
     Check(Has(FrameOf(win), "❯ hello"), "提示符位置不动（❯ 仍贴左）");
     clear();
-    Check(!Has(FrameOf(win), "─── message ") && !Has(FrameOf(win), "─── command "), "清空后回到无标签");
+    Check(!Has(FrameOf(win), "─── 󰍡 message ") && !Has(FrameOf(win), "─── 󰘳 command "),
+          "清空后回到无标签");
 
     // `/` 命令：名字写进线里，靠左（不是居中 —— 居中看着像个装饰）。
     type("/task");
-    Check(Has(FrameOf(win), "─── command "), "命令行：线上靠左标 command");
+    Check(Has(FrameOf(win), "─── 󰘳 command "), "命令行：线上靠左标 command + icon");
     Check(Has(FrameOf(win), "❯ /task"), "提示符位置不动（❯ 仍贴左）");
     clear();
 }
@@ -1393,6 +1574,8 @@ int main()
     TestFirstSnapshotIsAdopted(win);
     AdoptDisplayedSession(win, kShown);
 
+    TestSessionTabsRender(win);
+    TestBusyTabIcon(win);
     TestSnapshotReachesSidebar(win);
     TestForeignSnapshotDropped(win);
     TestLiveOutputRouting(win);
@@ -1401,6 +1584,7 @@ int main()
     TestUnknownMessageIgnored(win);
     TestFocusInRestoresCaret(win);
     TestAltEnterInsertsNewline(win);
+    TestRebindTakesEffect(win);
     TestUserInputIsEchoedImmediately(win);
     TestTaskHistoryPayloadBecomesBubbles(win);
     TestHistoryMarksTaskRead(win);

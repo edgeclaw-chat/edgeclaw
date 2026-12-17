@@ -153,16 +153,17 @@ void TestNarrowPaneKeepsTheSummary()
     Check(row.find("#") != std::string::npos, "the id is still named, just shortened");
 }
 
-// The foreground color of the "•" in the in_progress marker after rendering the
+// The foreground color of the in_progress marker glyph after rendering the
 // widget with its owner task in |owner_state|; false when no such row is on
-// screen.
+// screen. U+F0856 replaced the old "•".
+constexpr const char *kInProgressGlyph = "󰡖";
 bool InProgressMarkerColor(edc::TodoWidget &widget, const std::string &owner_state, ::ftxui::Color *out)
 {
     widget.SetOwnerState(owner_state);
     const auto screen = RenderWidget(widget, 36);
     for (int y = 0; y < 6; y++)
         for (int x = 0; x < 36; x++)
-            if (screen.CellAt(x, y).character == "•")
+            if (screen.CellAt(x, y).character == kInProgressGlyph)
             {
                 *out = screen.CellAt(x, y).foreground_color;
                 return true;
@@ -262,7 +263,7 @@ std::vector<edc::TodoWidget::Item> TaggedItems()
 
 // The item rows are the three after the header and the separator.
 constexpr int kFirstItemRow = 3;
-constexpr int kContentColumn = 6; // 2 indent + "[x] " marker
+constexpr int kContentColumn = 6; // 2 indent + 3-cell marker slot (1 NF glyph + padding)
 
 
 // The section is built in two halves because the window pins the header above a
@@ -418,7 +419,7 @@ void TestFailedOwnerTurnsTheStepRed()
           "the pending row below stays neutral");
 
     // Red is the *only* thing failure changes: the item is still in_progress, so
-    // the marker is still the "•" and the row is not struck through -- a failed
+    // the marker is still the in_progress glyph and the row is not struck through -- a failed
     // run must read as failed, not as done.
     Check(screen.CellAt(kContentColumn, y).strikethrough == false, "the failed step is not struck through as done");
     Check(screen.CellAt(kContentColumn, y).dim == false, "and it keeps the highlight's weight");

@@ -2,6 +2,7 @@
 
 #include "edc_app_facade.hpp"
 #include "edc_channel_dispatcher.hpp"
+#include "edc_keymap.hpp"
 #include "edc_clipboard.hpp"
 #include "edc_colorscheme_palette.hpp"
 #include "edc_ports.hpp"
@@ -101,6 +102,10 @@ class TUIWindow : public ::ftxui::ComponentBase, public control::IChannelHost, p
     // by main()'s top-level CatchEvent -- Ctrl+C never reaches OnEvent.
     bool OnInterrupt();
 
+    // Reload key bindings from the store (after /keymap set; also used by tests to inject a
+    // rebind without restarting).
+    void ReloadKeymap();
+
     // ── IChannelHost hooks ───────────────────────────────────────
     // Called by ChannelDispatcher for the view actions that live outside the
     // models; events themselves are handled by the dispatcher (the AppFacade
@@ -120,6 +125,8 @@ class TUIWindow : public ::ftxui::ComponentBase, public control::IChannelHost, p
     // A payload pull came back: header = the mid it answers ("" = that message is gone).
     void PresentMessagePayload(const std::string &mid, const std::string &payload_json) override;
     void ApplyChatBubblePage(const std::string &session_id, const std::string &payload) override;
+    void RefreshSessionTabs() override;
+    void RequestSessionTabs() override;
     void RequestTaskSnapshot() override;
     void RequestFrame() override;
 
@@ -193,6 +200,10 @@ class TUIWindow : public ::ftxui::ComponentBase, public control::IChannelHost, p
     // Switch the log to |session_id|: the log is cleared and that session's
     // messages re-derived, so it always belongs to the displayed session.
     ::ftxui::Element RenderMain();
+    // The open-session tab strip (v23). Rendered above the chat, never in the focus chain.
+    ::ftxui::Element RenderTabBar();
+    // Execute a keymap-resolved window action; returns true when handled.
+    bool HandleKeymapAction(const std::string &action, const std::string &chord);
     // The input box's top rule, which doubles as the "how will this line be read" label
     // ("──── shell ────") when the line is anything but a plain message. Reads the live
     // draft through the facade (the same predicate the dispatch uses), so it is
@@ -318,6 +329,8 @@ class TUIWindow : public ::ftxui::ComponentBase, public control::IChannelHost, p
     // session's identity. Widgets render them; the dispatcher writes them.
     std::shared_ptr<model::ChatModel> chat_model_;
     std::shared_ptr<model::SessionModel> session_model_;
+    // v24: configurable key bindings; loaded once at construction, reloaded on /keymap changes.
+    edc::keymap::Keymap keymap_;
 
     // App port: owns the edc_app (assembly + the only C boundary).
     std::unique_ptr<port::AppFacade> app_;
@@ -393,6 +406,11 @@ class TUIWindow : public ::ftxui::ComponentBase, public control::IChannelHost, p
     // Whether the sidebar is currently breathing, and when that run started.
     bool dot_breathing_ = false;
     std::chrono::steady_clock::time_point breath_started_;
+    // Busy session-tab icons breathe on their own clock; when the first busy tab appears the
+    // breath starts at its dim end. Frames are paced by last_tab_breath_frame_ in TickAnimations.
+    bool tabs_breathing_ = false;
+    std::chrono::steady_clock::time_point tab_breath_started_;
+    std::chrono::steady_clock::time_point last_tab_breath_frame_;
     // Throttles the periodic snapshot refresh (which is what catches background
     // task-state changes, since they send no channel message).
     std::chrono::steady_clock::time_point last_snapshot_request_;

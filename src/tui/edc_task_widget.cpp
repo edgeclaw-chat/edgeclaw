@@ -20,21 +20,28 @@ bool StateIsProcessing(const std::string &state)
     return style::TaskStateProcessing(state);
 }
 
-// A task's marker in the tree: one shape per meaning. The block is the active task, the
-// dot is everything else, the star means "finished while you were not looking". The rest
-// answer "why is this one over?" -- the colour already says CANCELLED/ERROR, and these
-// shapes keep a stop, a `||` skip and a dependency cascade from looking alike.
-// style::kBlockGlyph is the same glyph the working bar is made of.
-constexpr const char *kStateDot = "●";
-constexpr const char *kActiveMarker = style::kBlockGlyph;
-constexpr const char *kInterruptedMarker = "□"; /* the process went down underneath it */
-constexpr const char *kStoppedMarker = "×";     /* the user stopped it */
-constexpr const char *kSkippedMarker = "–";     /* `||`: the branch is not taken */
-constexpr const char *kBlockedMarker = "⊘";     /* a dependency ended without producing */
-/* Finished while the user was not looking at it. A glyph of its own rather than a
- * colour change: the colour already says which state the task is in, and two signals
- * in one cell would overwrite each other. */
-constexpr const char *kUnreadMarker = "*";
+// A task's marker in the tree: one shape per meaning. Selection order:
+//   end reason (why it is over) > state glyph > active > unread > plain dot.
+// The tint (TaskStateColor / the breath for processing states) carries the mood;
+// the shape carries the meaning, so two states that share a colour still read apart.
+// Every glyph is one terminal cell (kMarkerCells), which the layout depends on.
+constexpr const char *kStateDot = "●";                 /* fallback: a state with no glyph of its own */
+constexpr const char *kActiveMarker = "󰐌";            /* U+F040C */
+constexpr const char *kUnreadMarker = "";             /* U+F52B: finished while the user was not looking */
+// End reasons -- "why is this one over?" (the colour already says CANCELLED/ERROR).
+constexpr const char *kInterruptedMarker = "󰅙";       /* U+F0159: the process went down underneath it */
+constexpr const char *kStoppedMarker = "󰙦";           /* U+F0666: the user stopped it */
+constexpr const char *kSkippedMarker = "";           /* U+F517: `||`: the branch is not taken */
+constexpr const char *kBlockedMarker = "󰌾";           /* U+F033E: a dependency ended without producing */
+// Per-state glyphs. INTERRUPTED is deliberately absent: EndMarker() owns it, so the
+// "process died" shape survives regardless of how the snapshot encodes the ending.
+constexpr const char *kIdleMarker = "󰝦";              /* U+F0766 */
+constexpr const char *kWaitingDepsMarker = "󰅐";       /* U+F0150 */
+constexpr const char *kProcessingMarker = "";        /* U+F51B: LLM_PROCESSING */
+constexpr const char *kToolCallingMarker = "󰖷";       /* U+F05B7 */
+constexpr const char *kCompletedMarker = "󰗡";         /* U+F05E1 */
+constexpr const char *kErrorMarker = "";             /* U+E654 */
+constexpr const char *kCancelledMarker = "󰜺";         /* U+F073A */
 constexpr int kMarkerCells = 1; // any of the markers is a single terminal cell
 
 /* The shape for a task that has ENDED, by WHY (nullptr = no reason-specific shape). An
@@ -50,6 +57,31 @@ const char *EndMarker(const std::string &end, const std::string &state)
         return kSkippedMarker;
     if (end == "BLOCKED")
         return kBlockedMarker;
+    return nullptr;
+}
+
+/* The shape for a state (what the task is doing / how it finished), independent of
+ * the tint. INTERRUPTED is absent on purpose: EndMarker() already owns it, and an
+ * old producer with no `end` still needs that shape. WAITING_INPUT is included for
+ * completeness though the scheduler never emits it today. */
+const char *StateMarker(const std::string &state)
+{
+    if (state == "IDLE")
+        return kIdleMarker;
+    if (state == "WAITING_DEPS" || state == "WAITING_INPUT")
+        return kWaitingDepsMarker;
+    if (state == "LLM_PROCESSING")
+        return kProcessingMarker;
+    if (state == "TOOL_CALLING")
+        return kToolCallingMarker;
+    if (state == "COMPLETED")
+        return kCompletedMarker;
+    if (state == "ERROR")
+        return kErrorMarker;
+    if (state == "CANCELLED")
+        return kCancelledMarker;
+    // INTERRUPTED: EndMarker handles it (see above); leaving it out keeps that
+    // shape authoritative whether `end` is set or only the state is.
     return nullptr;
 }
 
@@ -91,34 +123,42 @@ std::string FormatTokens(long long n)
     return s;
 }
 
-// The group's usage line: ↑ input, ↓ output, cache hit rate, current context.
-// Fields with nothing to say are dropped. The context is marked "~" when it
-// carries an estimate (the provider's own count is the anchor, the tail is ours).
+// Nerd-font glyphs for the usage footer. The ctx icon is the same one the status
+// bar uses for its context field (U+F01BC); cache hits use U+F49B. Keep them local
+// -- the status bar's copies sit in an anonymous namespace.
+constexpr const char *kCacheHitIcon = "";  // U+F49B
+constexpr const char *kCtxIcon = "󰆼";        // U+F01BC
+
+// The group's usage line: upload input, download output, cache hit rate, current
+// context. Fields with nothing to say are dropped. Fields are separated by two
+// spaces (like the status bar's right end) rather than a middot. The context uses
+// the status bar's ctx icon and keeps "~" when the count is an estimate (the
+// provider's own count is the anchor, the tail is ours).
 std::string FormatGroupUsage(long long prompt, long long completion, long long cached, long long ctx,
                              bool ctx_estimated)
 {
     std::string s;
-    // Appends |part| (separated by |sep|) unless there is nothing to say.
-    auto add = [&s](const char *sep, const std::string &part) {
+    // Appends |part| (separated by two spaces) unless there is nothing to say.
+    auto add = [&s](const std::string &part) {
         if (part.empty())
             return;
         if (!s.empty())
-            s += sep;
+            s += "  ";
         s += part;
     };
     if (prompt > 0)
-        add("", std::string("↑") + FormatTokens(prompt));
+        add(std::string("") + FormatTokens(prompt)); // U+F093 upload
     if (completion > 0)
-        add(" ", std::string("↓") + FormatTokens(completion));
+        add(std::string("") + FormatTokens(completion)); // U+F019 download
     if (prompt > 0 && cached > 0)
     {
         char rate[32];
         std::snprintf(rate, sizeof(rate), "%.1f%%",
                       100.0 * static_cast<double>(cached) / static_cast<double>(prompt));
-        add(" · ", rate);
+        add(std::string(kCacheHitIcon) + rate);
     }
     if (ctx > 0)
-        add(" · ", std::string("ctx ") + (ctx_estimated ? "~" : "") + FormatTokens(ctx));
+        add(std::string(kCtxIcon) + (ctx_estimated ? "~" : "") + FormatTokens(ctx));
     return s;
 }
 
@@ -372,6 +412,8 @@ int TaskWidget::RowWidth() const
                 // row width.
                 const char *marker = EndMarker(t.end, t.state);
                 if (!marker)
+                    marker = StateMarker(t.state);
+                if (!marker)
                     marker = t.is_active ? kActiveMarker : (t.unread ? kUnreadMarker : kStateDot);
                 const std::string head = " " + t.task_id;
                 std::string left = head;
@@ -404,8 +446,14 @@ int TaskWidget::RowWidth() const
                     FormatGroupUsage(g.tokens_prompt, g.tokens_completion, g.tokens_cached, g.ctx_tokens,
                                      g.ctx_estimated);
                 !usage.empty())
-                lines.push_back(text(TruncateToWidth("  " + usage, row_width - kRightPad)) | dim |
-                                color(pal.text_dim));
+                // Right-align the footer: filler() pushes it to the right edge,
+                // with kRightPad keeping the same inset as the rows above. Normal
+                // text colour, dimmed one step -- not the grey text_dim hints use.
+                lines.push_back(hbox({
+                    filler(),
+                    text(TruncateToWidth(usage, row_width - kRightPad)) | dim | color(pal.text),
+                    text(std::string(kRightPad, ' ')),
+                }));
         }
     }
 

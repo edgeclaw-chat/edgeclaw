@@ -317,6 +317,14 @@ inline ::ftxui::Color input_frame_color(const Palette &pal)
     return ::ftxui::Color::Interpolate(kInputFrameFade, pal.accent, ::ftxui::Color::RGB(0, 0, 0));
 }
 
+// The same accent mixed much further towards black: the "off" state of the input-frame badge.
+// Used for inactive session tabs so both states are the same hue at two brightnesses.
+constexpr float kFrameDimFade = 0.82f;
+inline ::ftxui::Color input_frame_color_dim(const Palette &pal)
+{
+    return ::ftxui::Color::Interpolate(kFrameDimFade, pal.accent, ::ftxui::Color::RGB(0, 0, 0));
+}
+
 // The prompt glyph sits one step darker again: a single cell at the badge's brightness reads as
 // a lamp next to dim body text, and the glyph only has to mark where typing starts.
 constexpr float kInputPromptFade = 0.72f;
@@ -458,6 +466,21 @@ inline ::ftxui::Color breath_accent(long long elapsed_ms)
     if (phase >= 1.0f)
         return pal.accent;
     return ::ftxui::Color::Interpolate(phase, breath_dim(pal), pal.accent);
+}
+
+// Breathe |base| itself: dim end is |base| faded kBreathDimFade toward the pane, bright end is
+// |base| unchanged. Same curve/period as breath_accent, but keyed off any colour -- used by the
+// busy session icon so it pulses in its own hue rather than switching to the accent hue.
+inline ::ftxui::Color breath(const ::ftxui::Color &base, long long elapsed_ms)
+{
+    const Palette &pal = palette();
+    const float phase = breath_phase(elapsed_ms);
+    const ::ftxui::Color dim = ::ftxui::Color::Interpolate(kBreathDimFade, base, pal.pane_bg);
+    if (phase <= 0.0f)
+        return dim;
+    if (phase >= 1.0f)
+        return base;
+    return ::ftxui::Color::Interpolate(phase, dim, base);
 }
 
 } // namespace style

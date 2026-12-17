@@ -159,6 +159,7 @@ extern const char *edc_app_message_mid(const struct edc_channel_message *message
 /* True for the MESSAGE_PAYLOAD reply above. */
 extern int edc_app_message_is_message_payload(const struct edc_channel_message *message);
 extern int edc_app_message_is_chat_bubble_page(const struct edc_channel_message *message);
+extern int edc_app_message_is_session_tabs(const struct edc_channel_message *message);
 extern int edc_app_message_is_interface_feedback(const struct edc_channel_message *message);
 
 /* Built on the scheduler thread; answered as TASK_SNAPSHOT through the adapter. */
@@ -166,6 +167,8 @@ extern void edc_app_request_task_snapshot(struct edc_app *app, const char *sessi
 
 /* |request_json| = {session_id, before_seq, limit}; answered as a CHAT_BUBBLE_PAGE message. */
 extern void edc_app_request_chat_bubble_page(struct edc_app *app, const char *request_json);
+/* Ask the scheduler actor for the open-session tab list; answered as SESSION_TABS. */
+extern void edc_app_request_session_tabs(struct edc_app *app);
 /* |under_workspace| requires the path to be under config.workspace and rejects symlink
  * targets (see edc_file_fopen_safe). */
 extern bool edc_app_write_file(struct edc_app *app, const char *path, const char *data, size_t len,

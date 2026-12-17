@@ -65,6 +65,8 @@ typedef void (*edc_scheduler_snapshot_changed_fn)(struct edc_scheduler *sched, c
  * renders. */
 typedef void (*edc_scheduler_chat_bubble_page_fn)(struct edc_scheduler *sched, const char *session_id,
                                                   sds payload);
+/* |payload| is the open-session tab list as JSON; read here on the scheduler thread. */
+typedef void (*edc_scheduler_session_tabs_fn)(struct edc_scheduler *sched, sds payload);
 /* Runs an app-level deferred operation on the runner thread (msg->data owns the op and is
  * consumed/freed by the port). Installed by the composition root for operations that must
  * touch a libuv loop handle on its owning thread (e.g. upgrade start/stop). */
@@ -121,6 +123,7 @@ struct edc_scheduler
     edc_scheduler_snapshot_fn snapshot_reply;
     edc_scheduler_message_payload_fn message_payload_reply;
     edc_scheduler_chat_bubble_page_fn chat_bubble_page_reply;
+    edc_scheduler_session_tabs_fn session_tabs_reply;
     edc_scheduler_snapshot_changed_fn snapshot_changed;
     edc_scheduler_app_op_fn app_op;
 

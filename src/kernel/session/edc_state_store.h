@@ -27,7 +27,7 @@ struct edc_scheduler;
 
 /* Schema version. Bump together with any DDL change. Deliberately a single number: there is
  * nothing to be compatible with. */
-#define EDC_DB_VERSION 22
+#define EDC_DB_VERSION 24
 
 /* Open <workspace>/edgeclaw.db for the lifetime of the process. Refuses, logging why, when: the
  * database, its -wal or -shm is a symlink (the workspace is model-writable); the resolved file is
@@ -158,10 +158,18 @@ struct edc_session_row
     uint64_t created_at;
     uint64_t last_active;
     bool is_active;
+    /* v23: whether the session occupies a tab. A closed session (0) keeps its data and can be
+     * reopened; it is simply not loaded into the in-memory tab strip. */
+    bool is_open;
 };
 
 bool edc_state_store_list_sessions(struct edc_session_row **out, int *n);
+/* Only the rows with is_open=1 (the tabs). Same row shape and same free function. */
+bool edc_state_store_list_open_sessions(struct edc_session_row **out, int *n);
 void edc_session_rows_free(struct edc_session_row *rows, int n);
+
+/* v23: open (1) or close (0) a session's tab without touching its data. */
+bool edc_state_store_set_session_open(int64_t session_id, bool open);
 
 /* Number of persisted messages in a session, straight from the store. The in-memory task tree is
  * empty until a session is opened (state_loaded), so presentation code listing ALL sessions must
@@ -256,6 +264,37 @@ struct cJSON *edc_state_store_jobs_json(void);
 bool edc_state_store_jobs_replace(const struct cJSON *db);
 
 bool edc_state_store_job_set_next_run(const char *job_id, int64_t next_run_at);
+
+/* ── key bindings (v24) ────────────────────────────────────────────────────────
+ * The single source of truth for default chords lives here in the store layer so the v24
+ * migration (which seeds the table) and the TUI keymap (which reads it) share one table. */
+struct edc_keybinding_row
+{
+    char *action_id;
+    char *chord;     /* canonical, vim-style: "<C-PageDown>", "<A-1>", "<Esc>", "<CR>" */
+    char *scope;     /* normal | palette | history | modal */
+    bool enabled;
+    bool is_default;
+};
+
+/* The built-in defaults. |out| points at static, borrowed strings -- never free them. */
+struct edc_keybinding_default
+{
+    const char *action_id;
+    const char *chord;
+    const char *scope;
+    const char *help; /* short human description, from which /keymap list is generated */
+};
+extern const struct edc_keybinding_default *edc_keybinding_defaults(int *count);
+
+bool edc_state_store_keybinding_list(struct edc_keybinding_row **out, int *n);
+void edc_keybinding_rows_free(struct edc_keybinding_row *rows, int n);
+/* Insert a user override (is_default=0). Fails on a (scope,chord) collision -- the DB
+ * UNIQUE index is the authority. */
+bool edc_state_store_keybinding_set(const char *action_id, const char *chord, const char *scope, bool enabled);
+/* Restore one action (or ALL when action_id is NULL) to its default chord; returns how many
+ * rows were changed (or -1 on failure). */
+int edc_state_store_keybinding_reset(const char *action_id);
 
 #ifdef __cplusplus
 }

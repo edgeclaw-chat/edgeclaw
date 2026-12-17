@@ -642,6 +642,10 @@ splits words, and nothing is expanded (no `$VAR`, globs or backticks):
 | Command | Description |
 |---------|-------------|
 | `/help` | Show the command list |
+| `/keymap list [scope]` | Show the current key bindings (scope: normal / palette / history / modal) |
+| `/keymap set <action> <chord> [scope]` | Bind an action to a key, e.g. `/keymap set session.next <C-PageDown>`; chords are vim-style bracketed names and are unique per scope |
+| `/keymap unset <action>` | Restore one action's default key |
+| `/keymap reset` | Restore all key bindings to their defaults |
 | `/whoami` | Show the current session, model, foreground group and active task |
 | `/model` | List the current provider's chat models (the current one marked) |
 | `/model <id>` | Switch model (persisted; the catalog's context window is applied too) |
@@ -676,7 +680,9 @@ splits words, and nothing is expanded (no `$VAR`, globs or backticks):
 | Command | Description |
 |---------|-------------|
 | `/session new [name] <dir>` | Start a new session bound to `<dir>` (the name is optional, the directory is not: an unusable directory fails the command and creates no session) |
-| `/session switch <name_or_id>` | Switch to another session |
+| `/session switch <name_or_id>` | Switch to another session; if the session exists but its tab is closed, this reopens it |
+| `/session open <name_or_id>` | Open a closed session again as a tab (its history is kept) |
+| `/session close [name_or_id]` | Close a session's tab (default: the current one) without deleting its history; reopen it with `open` or `switch` |
 | `/session list` | List all sessions |
 | `/session info` | Show current session details |
 | `/session status [id]` | Show a session's state (no id = the active session) |
@@ -688,6 +694,13 @@ splits words, and nothing is expanded (no `$VAR`, globs or backticks):
 | `/session memo search <q>` | Search the session memory |
 | `/session memo curate [focus]` | Curate durable entries out of the group memories now |
 | `/session memo compact` | Compact the session memory now (merge / condense / rebuild) |
+
+The top of the main pane shows one **tab per open session**, with the displayed one highlighted.
+Closing a tab (`/session close`, or `Ctrl+W`) keeps the session's history; `Ctrl+PgDn` / `Ctrl+PgUp`
+cycle tabs, `Ctrl+1`…`Ctrl+9` jump to a tab by position, and `Ctrl+N` opens a new session bound to
+the current directory. These are the defaults — all of them are rebindable with `/keymap set`
+(vim-style chord names, scoped to normal/palette/history/modal). Only open sessions get a tab;
+a new run opens just the session that was active when you left.
 
 ### Task Creation
 

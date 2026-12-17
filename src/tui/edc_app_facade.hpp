@@ -94,6 +94,12 @@ class IChannelSink
         (void)session_id;
         (void)payload_json;
     }
+    /* The open-session tab list as a JSON array ({session_id,name,is_active}), read on the
+     * scheduler thread. Default no-op so test sinks that do not drive tabs stay concrete. */
+    virtual void OnSessionTabs(const std::string &payload_json)
+    {
+        (void)payload_json;
+    }
 };
 
 // The config submitted by the first-run setup page (the wizard): the LLM settings plus
@@ -254,6 +260,10 @@ class IAppFacade
         (void)before_seq;
         (void)limit;
     }
+    /* Ask the scheduler actor for the open-session tab list; answered as OnSessionTabs. */
+    virtual void RequestSessionTabs()
+    {
+    }
 
     // ── paths / files the frontend owns ──────────────────────────
     virtual bool HistoryPath(std::string *out) const = 0;
@@ -387,6 +397,7 @@ class AppFacade : public IAppFacade
     void RequestTaskSnapshot(const std::string &session_id) override;
     void RequestMessagePayload(const std::string &mid) override;
     void RequestChatBubblePage(const std::string &session_id, int64_t before_seq, int limit) override;
+    void RequestSessionTabs() override;
 
     bool HistoryPath(std::string *out) const override;
     bool WriteFile(const std::string &path, const char *data, size_t len, bool append, bool under_workspace) override;

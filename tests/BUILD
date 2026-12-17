@@ -749,6 +749,21 @@ cc_test(
 )
 
 cc_test(
+    name = "test_commands_keymap",
+    srcs = ["test_commands_keymap.c", "test_ws.h", "test_fs_util.h"],
+    deps = [
+        "//src/actor:actors",
+        "//src/common:common",
+        "//src/common:utlist_fix",
+        "//src/kernel:kernel",
+        "//src/shell:shell",
+        "@log.c//:log.c",
+    ],
+    linkopts = LINK_OPTS,
+    timeout = "moderate",
+)
+
+cc_test(
     name = "test_state_probe",
     srcs = ["test_state_probe.c", "test_fs_util.h"],
     deps = [
@@ -1502,6 +1517,45 @@ cc_test(
     linkopts = LINK_OPTS,
 )
 
+# v23 tab lifecycle: is_open flag, close-keeps-data, B-scheme switch reopen.
+cc_test(
+    name = "test_session_tabs",
+    srcs = ["test_session_tabs.c", "test_fs_util.h"],
+    deps = [
+        "//src/common:common",
+        "//src/kernel:kernel",
+        "@log.c//:log.c",
+        "@sds//:sds",
+    ],
+    linkopts = LINK_OPTS,
+)
+
+# v24 keybindings table: seeding, override, UNIQUE(scope,chord), reset.
+cc_test(
+    name = "test_keybindings",
+    srcs = ["test_keybindings.c", "test_fs_util.h"],
+    deps = [
+        "//src/common:common",
+        "//src/kernel:kernel",
+        "@log.c//:log.c",
+        "@sds//:sds",
+        "@sqlite3//:sqlite3",
+    ],
+    linkopts = LINK_OPTS,
+)
+
+# Keymap: canonical chord normalization + configurable bindings (C++).
+cc_test(
+    name = "test_keymap",
+    srcs = ["test_keymap.cpp"],
+    deps = [
+        "//src/tui:tui",
+        "@ftxui//:component",
+    ],
+    linkstatic = True,
+    linkopts = TUI_TEST_LINK_OPTS,
+)
+
 # 一个 flush 报出的 I/O 成本（`edc_state_store_flush_measured` 的非 NULL out 分支）。
 # 其他测试都用 `edc_state_store_flush`（out = NULL），所以测量那一半此前从未执行。
 cc_test(
@@ -1743,6 +1797,34 @@ cc_test(
     ],
     linkopts = LINK_OPTS,
     target_compatible_with = POSIX_ONLY,
+)
+
+# Idempotence and ownership of the process-global caches that valgrind reported at exit:
+# g_wire_dropped (llm actor) and warned_keys[] (HTTPS client). Pins the subtle regression
+# where clearing the warning table on client free made "warn once per host" re-fire.
+cc_test(
+    name = "test_global_cleanup",
+    srcs = ["test_global_cleanup.c"],
+    deps = [
+        "//src/actor:actor",
+        "//src/actor:actors",
+        "//src/common:common",
+        "@log.c//:log.c",
+        "@sds//:sds",
+    ],
+    linkopts = LINK_OPTS,
+)
+
+# Process-lifetime memory leaks (stranded requests, global dedup caches) do not show up in
+# an ordinary unit test: the memory is only reported at process exit. Run the transport's
+# stress binary under valgrind and require ZERO definitely-lost bytes. Skips itself when
+# valgrind is unavailable (macOS CI). Linux-only: the script uses GNU sed -E and mktemp.
+sh_test(
+    name = "test_memcheck_leaks",
+    srcs = ["test_memcheck_leaks.sh"],
+    data = [":test_https_client_failures"],
+    target_compatible_with = POSIX_ONLY,
+    tags = ["manual"],  # memcheck is ~30x slower; run explicitly, not in the default gate
 )
 
 # Does ONE edc_https_client serve N simultaneous requests? MCP may have tools/list and
@@ -2555,6 +2637,8 @@ cc_test(
     name = "test_commands_theme",
     srcs = ["test_commands_theme.c", "test_ws.h"],
     deps = [
+        "//src/actor:actors",
+        "//src/common:common",
         "//src/shell:shell",
     ],
     linkopts = LINK_OPTS,

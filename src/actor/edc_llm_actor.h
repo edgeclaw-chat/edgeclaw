@@ -45,6 +45,10 @@ void edc_llm_api_conf_update_free(void *ptr);
 
 extern edc_actor_t *edc_llm_actor_new(struct edc_config *config);
 extern void edc_llm_actor_free(edc_actor_t *actor);
+/* Release process-lifetime scratch owned by the wire builder (g_wire_dropped). Idempotent;
+ * called by edc_llm_actor_free() and registered with atexit() so CLI/short-lived paths that
+ * never build an actor still clean up. */
+extern void edc_llm_actor_global_cleanup(void);
 extern struct edc_llm_actor_req *edc_llm_actor_req_new(cJSON *msg_lst, cJSON *tools);
 extern void edc_llm_actor_req_free(struct edc_llm_actor_req *req);
 extern struct edc_llm_actor_resp *edc_llm_actor_resp_new();

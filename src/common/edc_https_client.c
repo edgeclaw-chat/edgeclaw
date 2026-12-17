@@ -540,6 +540,35 @@ static void edc_https_warned_init(void)
     uv_mutex_init(&warned_lock);
 }
 
+/* warned_keys[] holds one sds per distinct (kind, host) pair for the life of the process.
+ * Nothing in a request's ordinary teardown frees it, so any entry still present at exit is
+ * reported by valgrind as possibly lost (record 17). Free the whole table, reset the count,
+ * and leave the entries NULL so a second call (atexit after an explicit free) is harmless.
+ * The mutex stays valid for the process lifetime -- once the count is zero, no further
+ * lookup touches these slots, and a later warn would simply re-add an entry. */
+void edc_https_client_global_cleanup(void)
+{
+    uv_once(&warned_once, edc_https_warned_init);
+    uv_mutex_lock(&warned_lock);
+    for (int i = 0; i < warned_count; i++)
+    {
+        sdsfree(warned_keys[i]);
+        warned_keys[i] = NULL;
+    }
+    warned_count = 0;
+    uv_mutex_unlock(&warned_lock);
+}
+
+static void edc_https_warned_register_atexit(void)
+{
+    static bool registered = false;
+    if (!registered)
+    {
+        atexit(edc_https_client_global_cleanup);
+        registered = true;
+    }
+}
+
 static bool edc_https_warn_first_time(const char *kind, const char *host)
 {
     uv_once(&warned_once, edc_https_warned_init);
@@ -558,7 +587,10 @@ static bool edc_https_warn_first_time(const char *kind, const char *host)
     {
         first = true; /* not seen before: this line is news */
         if (warned_count < EDC_HTTPS_WARNED_MAX)
+        {
+            edc_https_warned_register_atexit();
             warned_keys[warned_count++] = sdscatprintf(sdsempty(), "%s|%s", kind, h);
+        }
     }
     uv_mutex_unlock(&warned_lock);
     return first;
@@ -1739,6 +1771,14 @@ static void edc_https_on_resolved(uv_getaddrinfo_t *req, int status, struct addr
     http_req->addrs = res;
     http_req->try_addr = res;
     free(req);
+    /* The lookup held one |pending_closes| reference (added in on_work_async) solely to
+     * keep the request alive until this callback ran. Its job is over: release it here,
+     * exactly as the UV_ECANCELED and status<0 branches above already do. Missing this on
+     * the success path stranded every DNS-successful request at one reference forever --
+     * the socket and timer close callbacks alone could not bring the ledger to zero, so
+     * the request (with its mbedtls SSL context, ~20 KB each) survived process exit.
+     * valgrind: record 91, 14 requests / ~290 KB definitely lost. */
+    edc_https_request_release(http_req);
     try_next_address(http_req);
 }
 
@@ -1946,9 +1986,18 @@ void edc_https_client_free(struct edc_https_client *client)
      * segfault with no frame of ours in the stack. That is the shape m39 describes for
      * edc_actor_runner_free, which drains the same way for the same reason.
      *
-     * Bounded: a handle that refuses to close must not turn this into a hang. */
+     * A cancelled getaddrinfo completes from libuv's threadpool: uv_cancel() posts the
+     * completion back through the loop's wq_async, which can take tens of milliseconds
+     * under valgrind or on a loaded machine. UV_RUN_NOWAIT spins through 50 iterations in
+     * microseconds, so that callback never ran before the loop was declared stuck and the
+     * client (plus its in-flight requests) was left to leak. Give each iteration a small
+     * yield so resolver completions actually get delivered. Still bounded -- 50 * 10 ms =
+     * 0.5 s -- so a genuinely stuck handle cannot hang teardown. */
     for (int i = 0; i < 50 && uv_loop_alive(&client->loop); i++)
+    {
         uv_run(&client->loop, UV_RUN_NOWAIT);
+        uv_sleep(10);
+    }
 
     if (uv_loop_alive(&client->loop))
     {
@@ -1985,4 +2034,8 @@ void edc_https_client_free(struct edc_https_client *client)
     mbedtls_x509_crt_free(&client->cacert);
 
     free(client);
+
+    /* NOTE: the warning-dedup table is process-global and intentionally NOT cleared here.
+     * "Once per host" spans clients, and clearing it would re-emit warnings for a host seen
+     * by a previous client. It is released by the atexit handler only. */
 }

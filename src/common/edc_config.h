@@ -162,6 +162,9 @@ typedef enum
                                                   * JSON: before_seq, rows[{seq,line}],
                                                   * has_more). UI only renders; the store
                                                   * read happened on the scheduler thread. */
+    EDC_CHANNEL_MESSAGE_SESSION_TABS_TYPE,       /* A pull REPLY: the open session tabs
+                                                  * (content = JSON array of {session_id,name,
+                                                  * is_active}). Read on the scheduler thread. */
 } edc_channel_message_type;
 
 /* Render preference for message content: declared explicitly by the sender (tool/app);

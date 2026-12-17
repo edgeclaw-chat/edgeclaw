@@ -82,6 +82,10 @@ extern void edc_channel_publish_keyed(struct edc_reply_to to, const char *header
 /* "the active session became X", after a successful /session switch|new. */
 extern void edc_channel_notify_active_session(struct edc_actor *channel_actor, const char *session_id);
 
+/* "the open-tab set changed" (open/close/remove/rename), v23. The reason string is "sessions";
+ * the frontend refreshes its tab strip without touching the chat. */
+extern void edc_channel_notify_sessions_changed(struct edc_actor *channel_actor, const char *session_id);
+
 /* publish = ready-made content; send_task_reply = one round of a task's output;
  * send_task_tool_message = a task's tool output with a header. The latter two fill
  * task_id / session_id / from_active_task / render_pref, because that is the message shape.

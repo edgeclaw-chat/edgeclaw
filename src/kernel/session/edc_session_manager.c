@@ -60,7 +60,9 @@ bool edc_session_manager_load(struct edc_session_manager *sm)
 
     struct edc_session_row *rows = NULL;
     int n = 0;
-    if (!edc_state_store_list_sessions(&rows, &n))
+    /* v23: only open sessions become tabs. Closed sessions keep their data in the store and can
+     * be reopened with /session open (or the B-scheme /session switch). */
+    if (!edc_state_store_list_open_sessions(&rows, &n))
     {
         log_error("session manager: cannot read the session list");
         return false;
@@ -68,13 +70,39 @@ bool edc_session_manager_load(struct edc_session_manager *sm)
 
     if (n == 0)
     {
+        /* Either a genuinely fresh workspace, or a store whose sessions were all closed (should
+         * not happen: close() refuses the last tab). In both cases ensure one open session. On a
+         * fresh store create() allocates the default; on a store with closed rows, open the
+         * most recent one so the user is never stranded with zero tabs. */
         edc_session_rows_free(rows, 0);
-        struct edc_session *def = edc_session_manager_create(sm, "default");
-        if (!def)
-            return false;
-        sm->active_index = 0;
-        edc_sm_persist_active(sm);
-        return true;
+        struct edc_session_row *all = NULL;
+        int all_n = 0;
+        if (edc_state_store_list_sessions(&all, &all_n) && all_n > 0)
+        {
+            int64_t newest = all[0].session_id;
+            uint64_t newest_active = all[0].last_active;
+            for (int i = 1; i < all_n; i++)
+                if (all[i].last_active >= newest_active)
+                {
+                    newest = all[i].session_id;
+                    newest_active = all[i].last_active;
+                }
+            edc_session_rows_free(all, all_n);
+            edc_state_store_set_active_session(newest);
+            edc_state_store_set_session_open(newest, true);
+            if (!edc_state_store_list_open_sessions(&rows, &n))
+                return false;
+        }
+        else
+        {
+            edc_session_rows_free(all, all_n);
+            struct edc_session *def = edc_session_manager_create(sm, "default");
+            if (!def)
+                return false;
+            sm->active_index = 0;
+            edc_sm_persist_active(sm);
+            return true;
+        }
     }
 
     sm->sessions = g_new0(struct edc_session *, n);
@@ -361,6 +389,118 @@ struct edc_session *edc_session_manager_create_ex(struct edc_session_manager *sm
     return s;
 }
 
+struct edc_session *edc_session_manager_open(struct edc_session_manager *sm, const char *name_or_id)
+{
+    if (!sm || !name_or_id)
+        return NULL;
+
+    /* Already an open tab: nothing to do. */
+    struct edc_session *existing = edc_session_manager_find(sm, name_or_id);
+    if (existing)
+        return existing;
+
+    /* Not a tab: look in the store for a closed session with this name or numeric id. */
+    struct edc_session_row *rows = NULL;
+    int n = 0;
+    if (!edc_state_store_list_sessions(&rows, &n))
+        return NULL;
+    struct edc_session_row *hit = NULL;
+    char idbuf[32];
+    for (int i = 0; i < n; i++)
+    {
+        snprintf(idbuf, sizeof(idbuf), "%" PRId64, rows[i].session_id);
+        if (strcmp(rows[i].name, name_or_id) == 0 || strcmp(idbuf, name_or_id) == 0)
+        {
+            hit = &rows[i];
+            break;
+        }
+    }
+    if (!hit)
+    {
+        edc_session_rows_free(rows, n);
+        return NULL;
+    }
+    const int64_t id = hit->session_id;
+    sds name = sdsnew(hit->name);
+    edc_session_rows_free(rows, n);
+
+    if (!edc_state_store_set_session_open(id, true))
+    {
+        sdsfree(name);
+        return NULL;
+    }
+
+    struct edc_session *s = edc_session_new(sm->config, id, name);
+    sdsfree(name);
+    if (!s)
+        return NULL;
+
+    int new_count = sm->session_count + 1;
+    struct edc_session **new_arr = g_new0(struct edc_session *, new_count);
+    if (sm->sessions && sm->session_count > 0)
+        memcpy(new_arr, sm->sessions, (size_t)sm->session_count * sizeof(struct edc_session *));
+    new_arr[sm->session_count] = s;
+    free(sm->sessions);
+    sm->sessions = new_arr;
+    sm->session_count = new_count;
+    edc_session_manager_reset_task_index(sm);
+    log_info("opened session tab: id=%s name=%s", edc_id_str(id), s->name);
+    return s;
+}
+
+bool edc_session_manager_close(struct edc_session_manager *sm, const char *name_or_id)
+{
+    if (!sm || !name_or_id)
+        return false;
+    if (sm->session_count <= 1)
+    {
+        log_error("cannot close the last session tab");
+        return false;
+    }
+
+    int idx = edc_session_manager_index_of(sm, name_or_id);
+    if (idx < 0)
+    {
+        log_error("session not found: %s", name_or_id);
+        return false;
+    }
+
+    struct edc_session *to_close = sm->sessions[idx];
+    /* Persist this session's in-memory state before dropping the tab, so reopening restores it. */
+    edc_session_save_state_tagged(to_close, NULL, "sm:close");
+    if (!edc_state_store_set_session_open(to_close->session_id, false))
+    {
+        log_warn("session close: could not mark session %s closed in the store",
+                 edc_id_str(to_close->session_id));
+        return false;
+    }
+
+    /* Adjust the active tab: closing the active one selects its neighbour. */
+    const bool was_active = (idx == sm->active_index);
+    int new_count = sm->session_count - 1;
+    struct edc_session **new_arr = g_new0(struct edc_session *, new_count);
+    int write = 0;
+    for (int i = 0; i < sm->session_count; i++)
+        if (i != idx)
+            new_arr[write++] = sm->sessions[i];
+    free(sm->sessions);
+    sm->sessions = new_arr;
+    sm->session_count = new_count;
+    if (idx < sm->active_index)
+        sm->active_index--;
+    if (sm->active_index >= sm->session_count)
+        sm->active_index = sm->session_count - 1;
+    if (sm->active_index < 0)
+        sm->active_index = 0;
+
+    edc_session_free(to_close);
+    edc_session_manager_reset_task_index(sm);
+    if (was_active)
+        edc_sm_persist_active(sm);
+    log_info("closed session tab: %s (data preserved)", name_or_id);
+    return true;
+}
+
 bool edc_session_manager_switch(struct edc_session_manager *sm, const char *name_or_id)
 {
     if (!sm || !name_or_id)
@@ -369,8 +509,17 @@ bool edc_session_manager_switch(struct edc_session_manager *sm, const char *name
     int idx = edc_session_manager_index_of(sm, name_or_id);
     if (idx < 0)
     {
-        log_error("session not found: %s", name_or_id);
-        return false;
+        /* B scheme: not among the open tabs. If the session exists in the store but was closed,
+         * reopen it (adds a tab) and then switch to it. Only a name/id absent from BOTH the tabs
+         * and the store is a genuine "not found". */
+        if (!edc_session_manager_open(sm, name_or_id))
+        {
+            log_error("session not found: %s", name_or_id);
+            return false;
+        }
+        idx = edc_session_manager_index_of(sm, name_or_id);
+        if (idx < 0)
+            return false;
     }
 
     if (idx == sm->active_index)
@@ -492,33 +641,43 @@ sds edc_session_manager_list(struct edc_session_manager *sm)
     if (!sm)
         return sdsnew("**Sessions** — none.");
 
-    sds result = sdscatprintf(sdsempty(), "## Sessions (%d)\n\n", sm->session_count);
+    /* List from the STORE, not the in-memory tab strip. Since v23 only open sessions are loaded
+     * into sm->sessions, iterating that array would hide every closed session -- and the user
+     * could not discover what to /session open. The store is the authoritative full set. */
+    struct edc_session_row *rows = NULL;
+    int n = 0;
+    if (!edc_state_store_list_sessions(&rows, &n))
+        return sdsnew("**Sessions** — could not read the session list.");
 
-    for (int i = 0; i < sm->session_count; i++)
+    sds result = sdscatprintf(sdsempty(), "## Sessions (%d)\n\n", n);
+    for (int i = 0; i < n; i++)
     {
-        struct edc_session *s = sm->sessions[i];
-        /* An unopened session has an empty in-memory tree; its messages live only in the store.
-         * Use the persisted count there so /session list does not report a bogus 0. */
+        const struct edc_session_row *row = &rows[i];
+        /* Counts always come from the store: an open session may not have its tree loaded yet,
+         * and a closed one has no in-memory shell at all. */
         size_t msg_count = 0;
-        if (s && s->state_loaded)
-            msg_count = edc_session_get_message_count(s);
-        else if (s && !edc_state_store_session_message_count(s->session_id, &msg_count))
+        if (!edc_state_store_session_message_count(row->session_id, &msg_count))
             msg_count = 0;
-        bool active = (i == sm->active_index);
 
-        result = sdscatprintf(result, "- `[%s]` **%s**%s\n", edc_id_str(s->session_id),
-                              s->name ? s->name : "(unnamed)",
-                              active ? " · **current**" : "");
-        {
-            sds created = s->created_at ? edc_datetime_format((time_t)s->created_at) : NULL;
-            result = sdscatprintf(result, "  - messages: %zu · created: %s\n", msg_count,
-                                  created ? created : "unknown");
-            sdsfree(created);
-        }
+        /* Mark current (the active/open tab) and closed (a tab the user can reopen). */
+        sds markers = sdsempty();
+        if (row->is_active)
+            markers = sdscat(markers, " · **current**");
+        if (!row->is_open)
+            markers = sdscat(markers, " · _closed_ (open with `/session open`)");
+        result = sdscatprintf(result, "- `[%s]` **%s**%s\n", edc_id_str(row->session_id),
+                              row->name && *row->name ? row->name : "(unnamed)", markers);
+        sdsfree(markers);
+
+        sds created = row->created_at ? edc_datetime_format((time_t)row->created_at) : NULL;
+        result = sdscatprintf(result, "  - messages: %zu · created: %s\n", msg_count,
+                              created ? created : "unknown");
+        sdsfree(created);
     }
-    if (sm->session_count == 0)
+    if (n == 0)
         result = sdscat(result, "_No sessions._\n");
 
+    edc_session_rows_free(rows, n);
     return result;
 }
 

@@ -2,9 +2,20 @@
 
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace edc::model
 {
+
+// One open-session tab. Mirrors the {session_id,name,is_active} rows the scheduler sends.
+struct SessionTab
+{
+    std::string id;
+    std::string name;
+    bool active = false;
+    /* Any task in this session currently running -- drives the breathing busy icon. */
+    bool busy = false;
+};
 
 // The frontend's "which session is being displayed" state.
 //
@@ -35,6 +46,17 @@ class SessionModel
         workdir_ = std::move(workdir);
     }
 
+    // The open-session tab strip (v23). Replaced wholesale from the scheduler's SESSION_TABS
+    // reply; the active tab is also reflected in displayed_id().
+    const std::vector<SessionTab> &tabs() const
+    {
+        return tabs_;
+    }
+    void set_tabs(std::vector<SessionTab> tabs)
+    {
+        tabs_ = std::move(tabs);
+    }
+
     // Switch to another session. The old workdir is invalidated at once: rather
     // than show a known-wrong value, the caller falls back to the launch
     // directory until the next snapshot fills it.
@@ -47,6 +69,7 @@ class SessionModel
   private:
     std::string displayed_id_;
     std::string workdir_;
+    std::vector<SessionTab> tabs_;
 };
 
 } // namespace edc::model

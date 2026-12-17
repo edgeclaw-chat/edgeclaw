@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cstring>
 #include <ctime>
 #include <fstream>
 #include <memory>
@@ -508,6 +509,10 @@ TUIWindow::TUIWindow(int sandbox_override, int memo_extract_override, int mcp_ov
     // session store: it belongs to the actor thread, and the snapshot already
     // names what we need.
     RequestTaskSnapshot();
+    // v23: learn the open-session tab strip the same way (actor read, no direct store access).
+    RequestSessionTabs();
+    // v24: load the persisted keymap (falls back to built-in defaults with no store).
+    ReloadKeymap();
 }
 
 void TUIWindow::Submit()
@@ -891,6 +896,99 @@ void TUIWindow::SaveInputHistory()
     app_->WriteFile(path, out.data(), out.size(), /*append=*/false, /*under_workspace=*/false);
 }
 
+void TUIWindow::RequestSessionTabs()
+{
+    if (getenv("EDGECLAW_TUI_NO_PULL"))
+        return;
+    if (app_)
+        app_->RequestSessionTabs();
+}
+
+void TUIWindow::RefreshSessionTabs()
+{
+    RequestFrame();
+}
+
+void TUIWindow::ReloadKeymap()
+{
+    keymap_.LoadFromStore();
+}
+
+bool TUIWindow::HandleKeymapAction(const std::string &action, const std::string &chord)
+{
+    (void)chord;
+    using edc::keymap::action::kSessionClose;
+    using edc::keymap::action::kSessionJumpPrefix;
+    using edc::keymap::action::kSessionNew;
+    using edc::keymap::action::kSessionNext;
+    using edc::keymap::action::kSessionPrev;
+
+    // Send a command through the actor (the store/manager belong to that thread). Bubbles are
+    // suppressed ("" content path is the command itself); the command layer's reply is the
+    // feedback. Same mechanism as StopForegroundTask.
+    const auto send = [this](const std::string &cmd) {
+        app_->SendUserMessage(session_model_->displayed_id(), cmd, "", "");
+        RequestFrame();
+    };
+
+    const auto &tabs = session_model_->tabs();
+    const std::string &displayed = session_model_->displayed_id();
+
+    if (action == kSessionNext || action == kSessionPrev)
+    {
+        if (tabs.size() < 2)
+            return true; // nothing to switch to, but consume the key
+        int cur = -1;
+        for (size_t i = 0; i < tabs.size(); i++)
+            if (tabs[i].id == displayed)
+            {
+                cur = (int)i;
+                break;
+            }
+        int target = action == kSessionNext ? (cur + 1) : (cur - 1);
+        if (target < 0)
+            target += (int)tabs.size();
+        if (target >= (int)tabs.size())
+            target -= (int)tabs.size();
+        send("/session switch " + tabs[target].id);
+        return true;
+    }
+
+    if (action.compare(0, strlen(kSessionJumpPrefix), kSessionJumpPrefix) == 0)
+    {
+        const std::string digit = action.substr(strlen(kSessionJumpPrefix));
+        if (digit.size() == 1 && digit[0] >= '1' && digit[0] <= '9')
+        {
+            const size_t idx = (size_t)(digit[0] - '1');
+            if (idx < tabs.size())
+                send("/session switch " + tabs[idx].id);
+            return true;
+        }
+    }
+
+    if (action == kSessionNew)
+    {
+        // Bind the new session to the current workdir when known; else let /session new use cwd.
+        const std::string wd = session_model_->workdir();
+        send(wd.empty() ? "/session new ." : ("/session new " + wd));
+        return true;
+    }
+
+    if (action == kSessionClose)
+    {
+        send("/session close");
+        return true;
+    }
+
+    if (action == edc::keymap::action::kHelp)
+    {
+        send("/keymap list");
+        return true;
+    }
+
+    return false; // not a window-level action we own; let the normal path handle it
+}
+
 void TUIWindow::RequestTaskSnapshot()
 {
     /* Test mode: do not pull the tree. Pulls from the constructor and from
@@ -1021,6 +1119,20 @@ void TUIWindow::TickAnimations()
     if (task_widget_)
         task_widget_->SetBreath(breath_ms);
 
+    // Busy session-tab icons breathe too. A busy tab can be in a BACKGROUND session (no working
+    // bar, no sidebar processing), so drive its frames here independently. When the first busy
+    // tab appears, restart the breath at its dim end.
+    bool any_tab_busy = false;
+    for (const auto &tab : session_model_->tabs())
+        if (tab.busy)
+        {
+            any_tab_busy = true;
+            break;
+        }
+    if (any_tab_busy && !tabs_breathing_)
+        tab_breath_started_ = now;
+    tabs_breathing_ = any_tab_busy;
+
     // The chat log is the other thing that finishes work off the render path: a
     // sidebar drag re-measures only the rows on screen and leaves the rest as
     // estimates (see MessageList). Keep a throttled frame coming until that
@@ -1039,7 +1151,7 @@ void TUIWindow::TickAnimations()
 
     // A background task can process while the foreground process is idle, so the
     // sidebar's breathing, not just the spinner, keeps requesting frames.
-    if (!working_ && !processing)
+    if (!working_ && !processing && !tabs_breathing_)
         return;
 
     const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_spinner_frame_).count();
@@ -1057,14 +1169,18 @@ void TUIWindow::TickAnimations()
     // before the user presses Enter (m175: 逐行判定可见).
     const edc_input_mode mode = app_ ? app_->InputMode(input_->ExpandedDraft()) : EDC_INPUT_TEXT;
     const std::string label = InputModeLabel(mode);
+    const std::string icon = InputModeIcon(mode);
 
-    // One colour for the whole frame: the rules and the badge's fill are the SAME colour, so
-    // the line runs straight into the badge -- the badge is not a chip laid on top of the rule,
-    // it is a word written into it. That colour is the accent toned down (style::
-    // input_frame_color): at full strength it reads as neon across a hundred columns.
+    // The rule stays the mid-tone accent, but the badge is deep (accent dimmed toward black) so
+    // a bright label reads on both palettes. The WHOLE label -- icon and word -- takes a signal
+    // hue for the mode: ordinary inputs (message/command/local shell) use accent; only the
+    // exceptional states differ -- shell-like warn, syntax error error. Dark fill lifts the colour.
     const auto &pal = style::palette();
     const ::ftxui::Color rule = style::input_frame_color(pal);
-    const ::ftxui::Color badge = rule;
+    const ::ftxui::Color badge = style::input_frame_color_dim(pal);
+    const ::ftxui::Color mode_col = mode == EDC_INPUT_REJECTED ? pal.error
+                                    : mode == EDC_INPUT_SHELL ? pal.warn
+                                                                : pal.accent;
 
     // The empty box is the one state with no label: nothing is being read yet, and an
     // untouched input should not look decorated.
@@ -1081,19 +1197,92 @@ void TUIWindow::TickAnimations()
     // draws "─". The leading run is a fixed 3 columns, which is what keeps the label at the
     // left instead of floating to the middle of the row.
     //
-    // A FILLED badge, not coloured text: the label sits IN the line as a block, its glyphs
-    // punched out in the frame ink, so the line runs into it and the badge is what the eye
-    // lands on. Which mode it is, the word says -- every mode wears the same fill; the kind
-    // is not a colour signal.
+    // A deep filled badge on the rule line: icon and word share the mode's signal hue.
     return ::ftxui::hbox({::ftxui::separator() | ::ftxui::size(::ftxui::WIDTH, ::ftxui::EQUAL, 3) |
                               ::ftxui::color(rule),
+                          ::ftxui::text(" " + icon) | ::ftxui::bgcolor(badge) |
+                              ::ftxui::color(mode_col) | ::ftxui::bold,
                           ::ftxui::text(" " + label + " ") | ::ftxui::bgcolor(badge) |
-                              ::ftxui::color(style::input_frame_ink()) | ::ftxui::bold,
+                              ::ftxui::color(mode_col) | ::ftxui::bold,
                           ::ftxui::separator() | ::ftxui::flex | ::ftxui::color(rule)});
+}
+
+::ftxui::Element TUIWindow::RenderTabBar()
+{
+    const auto &pal = style::palette();
+    const auto &tabs = session_model_->tabs();
+    // A top "chrome" band in its own row. It uses the BACKDROP colour (window_bg), which is a
+    // visible step darker than the chat's pane_bg, so the band reads as navigation chrome rather
+    // than more conversation text -- this is the boundary nvim gets from the terminal edge.
+    // Inactive labels are grey, the selected tab is a clearly brighter block with bright bold
+    // text, and tabs are joined by a thin separator (bufferline's separator_style="thin").
+    if (tabs.empty())
+        return ::ftxui::text("") | ::ftxui::bgcolor(pal.window_bg);
+
+    constexpr int kTabWidth = 18;
+    // The same Nerd Font glyph (U+F0B1A, alpha-r-box-outline) marks every session; state is
+    // carried by colour alone -- idle is dim/grey, running breathes with the theme accent. ftxui
+    // counts private-use glyphs as one column, so it fits the fixed-width block.
+    constexpr const char *kIdleIcon = "󰬚";
+    constexpr const char *kBusyIcon = "󰬚";
+    const long long tab_breath_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                              tab_breath_started_)
+            .count();
+    const ::ftxui::Color band_bg = pal.window_bg;                          // darker than the chat surface
+    const ::ftxui::Color selected_bg = ::ftxui::Color::Interpolate(0.34f, pal.window_bg, pal.text);
+    const ::ftxui::Color inactive_fg = pal.text_dim;                       // grey on the dark band
+
+    ::ftxui::Elements cells;
+    for (size_t i = 0; i < tabs.size(); i++)
+    {
+        const bool active = tabs[i].id == session_model_->displayed_id();
+        const std::string name = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
+        // Show the session id followed by a dash and the name -- "3-dev". The id is what
+        // `/session switch <id>` takes; the name alone (often just "default") does not identify
+        // it. The id is clipped to 2 digits; the name absorbs the rest of the fixed-width block.
+        constexpr int kMaxIdDigits = 2;
+        std::string id = tabs[i].id.substr(0, (size_t)kMaxIdDigits);
+        const std::string id_field = id + "-";
+        const int name_budget = kTabWidth - 1 - 1 - (int)id_field.size(); // icon + icon gap + id-
+        std::string short_name = name.substr(0, (size_t)name_budget);
+        short_name.append((size_t)(name_budget - (int)short_name.size()), ' ');
+        const std::string label = id_field + short_name;
+
+        const ::ftxui::Color bg = active ? selected_bg : band_bg;
+        // bufferline's thin separator between tabs. Its background follows the tab on its RIGHT:
+        // when that tab is selected the separator is part of the bright block, so the highlight
+        // covers the tab's full width with no dark sliver on its left edge.
+        if (i > 0)
+            cells.push_back(::ftxui::text("▏") | ::ftxui::color(pal.line_dim) | ::ftxui::bgcolor(bg));
+        // Pure white + bold for the active label, brighter than the theme's normal text (a muted
+        // blue-white on tokyonight). The shell icon takes a distinct theme colour (md_h5 -- a
+        // vivid purple on tokyonight) breaking the sea of yellow/green/blue. Inactive stays grey.
+        const ::ftxui::Color fg = active ? ::ftxui::Color::RGB(255, 255, 255) : inactive_fg;
+        // Icon colours come straight from the active colourscheme -- no local blending -- so a
+        // theme switch recolours them consistently. The busy icon breathes in the ICON's own hue
+        // (md_h5) rather than switching to the accent hue; idle-active is md_h5, inactive grey.
+        if (tabs[i].busy)
+            cells.push_back(::ftxui::text(kBusyIcon) |
+                            ::ftxui::color(style::breath(pal.md_h5, tab_breath_ms)) |
+                            ::ftxui::bgcolor(bg));
+        else
+            cells.push_back(::ftxui::text(kIdleIcon) |
+                            ::ftxui::color(active ? pal.md_h5 : inactive_fg) | ::ftxui::bgcolor(bg));
+        cells.push_back((active ? ::ftxui::text(" " + label) | ::ftxui::bold
+                                : ::ftxui::text(" " + label)) |
+                        ::ftxui::color(fg) | ::ftxui::bgcolor(bg));
+    }
+    // The unused tail of the band keeps the same surface, like nvim's TabLineFill.
+    cells.push_back(::ftxui::text(" ") | ::ftxui::bgcolor(band_bg) | ::ftxui::flex);
+    return ::ftxui::hbox(std::move(cells));
 }
 
 ::ftxui::Element TUIWindow::RenderMain()
 {
+    // The tab strip is a pure render row: it is not part of container_ and never takes focus,
+    // so the caret in the input stays put (m232). Tab switching is a window-level keymap action.
+    auto tab_bar = RenderTabBar();
     auto input_row = ::ftxui::hbox({prompt_, input_->Render() | ::ftxui::flex});
 
     // The status row shares this pane's width (the input's), so the right-aligned
@@ -1151,6 +1340,10 @@ void TUIWindow::TickAnimations()
     // input block (rule / input / rule) keeps its exact place and height: the list never
     // looks like part of the input box.
     ::ftxui::Elements children;
+    if (!history_view_)
+    // The tab band occupies its own top row; like nvim there is no extra rule drawn beneath it.
+    if (!history_view_)
+        children.push_back(std::move(tab_bar));
     children.push_back(chat | ::ftxui::flex);
     if (!history_view_ && command_palette_.open() && !setup_dialog_->IsOpen())
         children.push_back(ui::CommandPaletteElement(command_palette_));
@@ -1651,6 +1844,41 @@ bool TUIWindow::HandleNormalEvent(::ftxui::Event event)
         }
     }
 
+    // v24: configurable keymap for input-class and window-level keys. Printable characters never
+    // reach this code (Normalize returns ""), and the completion popup above owns its keys.
+    // Two cases:
+    //   * window-level actions (session/help) are executed here;
+    //   * input-class actions are honoured by REWRITING a re-bound key to its default event and
+    //     then letting the existing logic below handle it. When the binding is still the default,
+    //     the rewrite is a no-op, so every mention/history/popup edge case behaves exactly as
+    //     before -- only a user rebind changes which physical key reaches a given action.
+    {
+        const std::string chord = edc::keymap::Normalize(event);
+        if (!chord.empty())
+        {
+            const auto scope = edc::keymap::Scope::Normal;
+            const std::string action = keymap_.Resolve(scope, chord);
+            if (!action.empty())
+            {
+                if (HandleKeymapAction(action, chord))
+                    return true;
+                // Not a window-level action: translate a re-bound input key back to the event
+                // the built-in logic expects.
+                const std::string def = keymap_.DefaultChordFor(action);
+                if (!def.empty() && def != chord)
+                {
+                    const ::ftxui::Event canonical = edc::keymap::FromChord(def);
+                    if (canonical != ::ftxui::Event())
+                        event = canonical;
+                }
+            }
+            else if (keymap_.IsStaleDefault(scope, chord))
+                // This key used to be an input action's default but that action moved away; the
+                // old hard-coded branch below must not fire it any more.
+                return true;
+        }
+    }
+
     // Esc stops the foreground group's running task. The completion popup owns Esc while
     // it is open (above), and the history view's Esc is handled before this handler is
     // reached; so here it means "stop what is running". When nothing is running there is
@@ -2109,15 +2337,20 @@ void TUIWindow::SetTaskTree(const TaskSnapshot &snap)
     // number the sidebar shows for that group.
     long long ctx = 0;
     bool estimated = false;
+    long long cache_prompt = 0;
+    long long cache_hit = 0;
     for (const TaskGroup &g : snap.groups)
     {
         if (!g.fg)
             continue;
         ctx = g.ctx_tokens;
         estimated = g.ctx_estimated;
+        cache_prompt = g.tokens_prompt;
+        cache_hit = g.tokens_cached;
         break;
     }
     status_bar_->SetContextUsage(ctx, estimated);
+    status_bar_->SetCacheUsage(cache_prompt, cache_hit);
 }
 
 void TUIWindow::SyncWorking(const TaskSnapshot &snap)
