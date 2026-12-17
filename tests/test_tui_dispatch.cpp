@@ -392,7 +392,7 @@ void TestSessionTabsRender(edc::TUIWindow &win)
         const auto &c = screen.CellAt(x, 0);
         if (c.character == "▐") stale_indicator = true;
         if (c.character == "▏") thin_sep = true;
-        if (c.character == "") { icon_count++; if (c.foreground_color == pal.md_h5) icon_purple = true; }
+        if (c.character == "󰬚") { icon_count++; if (c.foreground_color == pal.md_h5) icon_purple = true; }
     }
     Check(!stale_indicator, "去掉了冗余的 ▐ 竖光柱 (icon 已承担当前标记)");
     Check(icon_count == 2, "每个 tab 有 session icon (实测 " + std::to_string(icon_count) + ")");
@@ -405,7 +405,7 @@ void TestSessionTabsRender(edc::TUIWindow &win)
     for (int x = 0; x < screen.dimx(); ++x)
     {
         const auto &c = screen.CellAt(x, 0);
-        if (!started && c.character == "" && c.background_color == selected_bg) started = true;
+        if (!started && c.character == "󰬚" && c.background_color == selected_bg) started = true;
         if (started && c.background_color != selected_bg) break;
         if (started) active_cols++;
     }
@@ -453,7 +453,7 @@ void TestBusyTabIcon(edc::TUIWindow &win)
     for (int x = 0; x < screen.dimx(); ++x)
     {
         const auto &c = screen.CellAt(x, 0);
-        if (c.character != "") continue;
+        if (c.character != "󰬚") continue;
         glyph_count++;
         if (c.foreground_color != pal.md_h5 && c.foreground_color != pal.text_dim) busy_breath_colour = true;
         if (c.foreground_color == pal.text_dim) idle_dim_colour = true;
