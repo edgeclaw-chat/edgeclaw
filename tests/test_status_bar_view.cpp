@@ -37,9 +37,12 @@ const char *kSbOn = "󰕥";
 const char *kSbOff = "󰦞";
 const char *kCtxIcon = "󰆼";
 const char *kCtxHighIcon = "󱘺";
+const char *kModelIcon = "󰬔";
+const char *kSep = "  "; // two spaces between fields
 
 const char *kLeft = "  /home/user/project";
 const char *kModel = "gpt-x";
+const std::string kModelField = std::string(kModelIcon) + " " + kModel;
 const std::string kCtx = std::string(kCtxIcon) + " 45k/128k";
 const int kLeftW = static_cast<int>(::ftxui::string_width(kLeft));
 
@@ -49,9 +52,9 @@ void TestWideShowsEverything()
     // No context yet: the field is simply absent. Both sandbox states have to render.
     const std::string r =
         edc::ui::StatusBarView::RightText(80, kLeft, kModel, /*ctx=*/"", /*sandbox_on=*/true);
-    Check(r == std::string(kModel) + " " + kSbOn, "all fields present (got: " + r + ")");
+    Check(r == kModelField + kSep + kSbOn, "all fields present (got: " + r + ")");
     Check(edc::ui::StatusBarView::RightText(80, kLeft, kModel, "", /*sandbox_on=*/false) ==
-              std::string(kModel) + " " + kSbOff,
+              kModelField + kSep + kSbOff,
           "the sandbox field reflects its flag");
     Check(r.find("shell:") == std::string::npos, "no shell switch cell (it is not a footer field)");
     Check(r.find("/help") == std::string::npos, "/help is not a footer field (it moved to the input)");
@@ -61,7 +64,7 @@ void TestWideWithContext()
 {
     std::cout << "wide pane: the context field sits between model and the sandbox state\n";
     const std::string r = edc::ui::StatusBarView::RightText(80, kLeft, kModel, kCtx, true);
-    Check(r == std::string(kModel) + " " + kCtx + " " + kSbOn, "ctx shown (got: " + r + ")");
+    Check(r == kModelField + kSep + kCtx + kSep + kSbOn, "ctx shown (got: " + r + ")");
 }
 
 void TestNarrowDropsModelFirst()
@@ -75,7 +78,7 @@ void TestNarrowDropsModelFirst()
 void TestContextDroppedBeforeSandbox()
 {
     std::cout << "narrower pane: drop model then ctx, keep the sandbox state\n";
-    const std::string cand = kCtx + " " + kSbOn;
+    const std::string cand = kCtx + kSep + kSbOn;
     const int pane = kLeftW + 1 + ::ftxui::string_width(cand) - 1;
     const std::string r = edc::ui::StatusBarView::RightText(pane, kLeft, kModel, kCtx, true);
     Check(r == kSbOn, "model + ctx dropped (got: " + r + ")");

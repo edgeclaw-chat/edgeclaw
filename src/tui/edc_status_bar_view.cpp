@@ -25,6 +25,7 @@ constexpr const char *kSandboxOnIcon = "󰕥";       // U+F0565
 constexpr const char *kSandboxOffIcon = "󰦞";      // U+F099E
 constexpr const char *kCtxIcon = "󰆼";              // U+F01BC
 constexpr const char *kCtxHighIcon = "󱘺";          // U+F163A
+constexpr const char *kModelIcon = "󰬔";            // U+F0B14
 
 // A group folds when its context exceeds context_window - reserve. Mirror the kernel's
 // EDC_FOLD_RESERVE_TOKENS here (the TUI must not include kernel headers) so the ctx field can
@@ -145,7 +146,7 @@ std::string StatusBarView::RightText(int pane_width, const std::string &left, co
 
     std::vector<std::string> fields;
     if (!model.empty())
-        fields.push_back(model);
+        fields.push_back(std::string(kModelIcon) + " " + model);
     if (!ctx.empty())
         fields.push_back(ctx);
     fields.push_back(sandbox);
@@ -156,9 +157,9 @@ std::string StatusBarView::RightText(int pane_width, const std::string &left, co
         std::string cand;
         for (size_t i = first; i < fields.size(); i++)
         {
-            // The icon leading each field is its own separator; a single space is enough.
+            // Each field is preceded by its own icon; two spaces keep the fields distinct.
             if (!cand.empty())
-                cand += " ";
+                cand += "  ";
             cand += fields[i];
         }
         if (::ftxui::string_width(cand) <= budget || first + 1 == fields.size())
