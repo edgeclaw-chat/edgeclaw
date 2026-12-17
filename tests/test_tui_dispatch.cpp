@@ -371,28 +371,28 @@ void TestSessionTabsRender(edc::TUIWindow &win)
     Check(inactive_on_band && inactive_dim_ink, "inactive tab = 深色带底 + 灰字 (nvim TabLine)");
     Check(pal.window_bg != pal.pane_bg, "tab 带底色(window_bg) 与 chat 底色(pane_bg) 有色差");
 
-    bool indicator = false, indicator_accent = false, thin_sep = false;
+    bool stale_indicator = false, thin_sep = false;
     int icon_count = 0;
     bool icon_accent = false;
     for (int x = 0; x < screen.dimx(); ++x)
     {
         const auto &c = screen.CellAt(x, 0);
-        if (c.character == "▐") { indicator = true; if (c.foreground_color == pal.accent) indicator_accent = true; }
+        if (c.character == "▐") stale_indicator = true;
         if (c.character == "▏") thin_sep = true;
-        if (c.character == "") { icon_count++; if (c.foreground_color == pal.accent) icon_accent = true; }
+        if (c.character == "") { icon_count++; if (c.foreground_color == pal.accent) icon_accent = true; }
     }
-    Check(indicator && indicator_accent, "选中 tab 左侧有 accent 色 ▐ 指示符");
-    Check(icon_count == 2, "每个 tab 有 terminal icon  (实测 " + std::to_string(icon_count) + ")");
+    Check(!stale_indicator, "去掉了冗余的 ▐ 竖光柱 (icon 已承担当前标记)");
+    Check(icon_count == 2, "每个 tab 有 session icon  (实测 " + std::to_string(icon_count) + ")");
     Check(icon_accent, "active tab 的 icon 用 accent 色高亮");
     Check(thin_sep, "tab 之间有 ▏ thin 分隔 (bufferline separator_style=thin)");
 
-    // Equal width: count the run of selected_bg columns starting at the accent indicator.
+    // Equal width: count the run of selected_bg columns starting at the accent icon.
     int active_cols = 0;
     bool started = false;
     for (int x = 0; x < screen.dimx(); ++x)
     {
         const auto &c = screen.CellAt(x, 0);
-        if (!started && c.character == "▐") started = true;
+        if (!started && c.character == "" && c.foreground_color == pal.accent) started = true;
         if (started && c.background_color != selected_bg) break;
         if (started) active_cols++;
     }

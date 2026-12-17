@@ -1203,9 +1203,9 @@ void TUIWindow::TickAnimations()
         return ::ftxui::text("") | ::ftxui::bgcolor(pal.window_bg);
 
     constexpr int kTabWidth = 18;
-    // Nerd Font "terminal" glyph (U+F489): a session is a persistent terminal bound to a workdir.
-    // ftxui counts private-use glyphs as one column, so it fits the fixed-width block exactly.
-    constexpr const char *kSessionIcon = "";
+    // Nerd Font "tmux" glyph (U+EBC8): a fuller, more visible mark for a session (a persistent,
+    // multi-task terminal). ftxui counts private-use glyphs as one column, so it fits the block.
+    constexpr const char *kSessionIcon = "";
     const ::ftxui::Color band_bg = pal.window_bg;                          // darker than the chat surface
     const ::ftxui::Color selected_bg = ::ftxui::Color::Interpolate(0.34f, pal.window_bg, pal.text);
     const ::ftxui::Color inactive_fg = pal.text_dim;                       // grey on the dark band
@@ -1215,7 +1215,7 @@ void TUIWindow::TickAnimations()
     {
         const bool active = tabs[i].id == session_model_->displayed_id();
         const std::string name = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
-        const int name_budget = kTabWidth - 3; // indicator + icon + one space
+        const int name_budget = kTabWidth - 2; // icon + one space
         std::string label = name.substr(0, (size_t)name_budget);
         label.append((size_t)(name_budget - (int)label.size()), ' ');
 
@@ -1224,13 +1224,9 @@ void TUIWindow::TickAnimations()
         if (i > 0)
             cells.push_back(::ftxui::text("▏") | ::ftxui::color(pal.line_dim) | ::ftxui::bgcolor(band_bg));
         const ::ftxui::Color bg = active ? selected_bg : band_bg;
-        // The active tab is unambiguous: accent-coloured bold text and icon on a brighter block;
-        // inactive ones are grey. The terminal glyph marks every tab as a session.
+        // The icon carries the "current" signal now (accent + bright bold label on a brighter
+        // block), so no separate indicator bar is needed. Inactive tabs stay grey.
         const ::ftxui::Color fg = active ? pal.accent : inactive_fg;
-        if (active)
-            cells.push_back(::ftxui::text("▐") | ::ftxui::color(pal.accent) | ::ftxui::bgcolor(bg));
-        else
-            cells.push_back(::ftxui::text(" ") | ::ftxui::bgcolor(bg));
         cells.push_back(::ftxui::text(kSessionIcon) | ::ftxui::color(fg) | ::ftxui::bgcolor(bg));
         cells.push_back((active ? ::ftxui::text(" " + label) | ::ftxui::bold
                                 : ::ftxui::text(" " + label)) |
