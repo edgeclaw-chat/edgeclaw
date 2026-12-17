@@ -309,11 +309,6 @@ TUIWindow::TUIWindow(int sandbox_override, int memo_extract_override, int mcp_ov
         [this] { return sidebar_visible_ ? sidebar_width_ : 0; },
         [this] { return app_ ? app_->ContextWindow() : 0; });
 
-    const auto &pal = style::palette();
-    // The prompt glyph is a step darker than the input box's frame (style::input_prompt_color):
-    // a one-cell glyph at the badge's brightness reads as a lamp, not as punctuation.
-    prompt_ = ::ftxui::text("❯ ") | ::ftxui::color(style::input_prompt_color(pal)) | ::ftxui::bold;
-
     // Multiline chat draft with soft (visual) wrapping. Long unbroken lines
     // wrap onto following rows instead of overflowing the input width;
     // Alt+Enter / pasted newlines still create real '\n' in the content. The
@@ -1164,47 +1159,12 @@ void TUIWindow::TickAnimations()
 
 ::ftxui::Element TUIWindow::InputSeparatorElement()
 {
-    // The badge answers "how will this line be read", so it reads the EXPANDED draft: a
-    // folded block whose text starts with `/` is a command, and the badge must say so
-    // before the user presses Enter (m175: 逐行判定可见).
-    const edc_input_mode mode = app_ ? app_->InputMode(input_->ExpandedDraft()) : EDC_INPUT_TEXT;
-    const std::string label = InputModeLabel(mode);
-    const std::string icon = InputModeIcon(mode);
-
-    // The rule stays the mid-tone accent, but the badge is deep (accent dimmed toward black) so
-    // a bright label reads on both palettes. The WHOLE label -- icon and word -- takes a signal
-    // hue for the mode: ordinary inputs (message/command/local shell) use accent; only the
-    // exceptional states differ -- shell-like warn, syntax error error. Dark fill lifts the colour.
-    const auto &pal = style::palette();
-    const ::ftxui::Color rule = style::input_frame_color(pal);
-    const ::ftxui::Color badge = style::input_frame_color_dim(pal);
-    const ::ftxui::Color mode_col = mode == EDC_INPUT_REJECTED ? pal.error
-                                    : mode == EDC_INPUT_SHELL ? pal.warn
-                                                                : pal.accent;
-
-    // The empty box is the one state with no label: nothing is being read yet, and an
-    // untouched input should not look decorated.
-    if (input_text_.empty())
-        return ::ftxui::separator() | ::ftxui::color(rule);
-
-    // The exception writes its name INTO the rule, near its left end: a short run of the
-    // line, then the label, then the line running to the right edge. (Centred between two
-    // equal runs looked decorative and cost the eye a jump; the label belongs to the line
-    // the input box starts on, so it sits where reading starts.)
-    //
-    // `| flex` is load-bearing on the trailing run: a bare separator in an hbox gets one
-    // column and draws the VERTICAL glyph (│), while a stretched one sees a line box and
-    // draws "─". The leading run is a fixed 3 columns, which is what keeps the label at the
-    // left instead of floating to the middle of the row.
-    //
-    // A deep filled badge on the rule line: icon and word share the mode's signal hue.
-    return ::ftxui::hbox({::ftxui::separator() | ::ftxui::size(::ftxui::WIDTH, ::ftxui::EQUAL, 3) |
-                              ::ftxui::color(rule),
-                          ::ftxui::text(" " + icon) | ::ftxui::bgcolor(badge) |
-                              ::ftxui::color(mode_col) | ::ftxui::bold,
-                          ::ftxui::text(" " + label + " ") | ::ftxui::bgcolor(badge) |
-                              ::ftxui::color(mode_col) | ::ftxui::bold,
-                          ::ftxui::separator() | ::ftxui::flex | ::ftxui::color(rule)});
+    // The mode badge is gone: the prompt glyph below now carries the input's type (see
+    // RenderMain), so the rule is just a rule -- one clean line above the input box.
+    // The hbox is load-bearing: it gives the flex separator a horizontal span so it
+    // draws a run of "─"; a bare separator in the vbox gets one column and draws "│".
+    return ::ftxui::hbox({::ftxui::separator() | ::ftxui::flex |
+                          ::ftxui::color(style::input_frame_color(style::palette()))});
 }
 
 ::ftxui::Element TUIWindow::RenderTabBar()
@@ -1283,7 +1243,14 @@ void TUIWindow::TickAnimations()
     // The tab strip is a pure render row: it is not part of container_ and never takes focus,
     // so the caret in the input stays put (m232). Tab switching is a window-level keymap action.
     auto tab_bar = RenderTabBar();
-    auto input_row = ::ftxui::hbox({prompt_, input_->Render() | ::ftxui::flex});
+    // The prompt glyph carries the input's type: a nerd icon per mode in place of the
+    // old "❯" and the top-rule badge. It reads the EXPANDED draft so a folded block
+    // starting with `/` still shows as a command before Enter. Colour is unchanged
+    // (the theme's input_prompt_color); only the glyph is mode-dependent.
+    const auto mode = app_ ? app_->InputMode(input_->ExpandedDraft()) : EDC_INPUT_TEXT;
+    const auto prompt = ::ftxui::text(InputModeIcon(mode) + " ") |
+                        ::ftxui::color(style::input_prompt_color(style::palette())) | ::ftxui::bold;
+    auto input_row = ::ftxui::hbox({prompt, input_->Render() | ::ftxui::flex});
 
     // The status row shares this pane's width (the input's), so the right-aligned
     // model + "/help" stop at the input's right edge and never spill into the
@@ -1509,10 +1476,8 @@ void TUIWindow::SyncTheme()
     }
     applied_theme_rev_ = rev;
 
-    // prompt_ is a coloured Element built once in the constructor from the accent.
-    // ftxui bakes the colour into the Element, so rebuild it here or the glyph keeps
-    // the built-in hue after a theme switch.
-    prompt_ = ::ftxui::text("❯ ") | ::ftxui::color(style::input_prompt_color(style::palette())) | ::ftxui::bold;
+    // The prompt is now built per frame in RenderMain() from the live input mode and
+    // palette, so it needs no rebuild here on theme switch.
 
     if (screen_)
         screen_->RequestAnimationFrame();

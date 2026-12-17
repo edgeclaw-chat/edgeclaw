@@ -203,6 +203,12 @@ bool Has(const std::string &frame, const std::string &needle)
     return frame.find(needle) != std::string::npos;
 }
 
+// The input prompt is now a nerd icon per mode (the old "❯" is gone). Most drafts
+// in this file are commands, so kPromptCmd is the common locator; plain text uses
+// kPromptMsg.
+const char *kPromptMsg = "\xF3\xB0\x8D\xA1"; // 󰍡 U+F0361
+const char *kPromptCmd = "\xF3\xB0\x98\xB3"; // 󰘳 U+F0633
+
 /* 界面 chrome 不许夹中文。只查 CJK 区间 (CJK 统一表意 / 全角标点 / 中日韩符号),
  * 箱子与箭头 (● ▸ ▾ … ❯ ·) 不在其中, 所以这个谓词能直接用在整帧上。 */
 bool HasCJK(const std::string &frame)
@@ -952,7 +958,7 @@ void TestCommandPalette(edc::TUIWindow &win)
 
         // 面板是输入框**上方**的一块，而且在输入框的**上分割线之上**（中间正好隔着那条
         // 规则线）—— 不然它会看起来像输入框长高了。
-        const int input_row = RowOf(f, "❯");
+        const int input_row = RowOf(f, kPromptCmd);
         const int hint_row = RowOf(f, "Tab complete");
         Check(input_row >= 0 && hint_row >= 0 && hint_row < input_row, "补全列表在输入框上方");
         Check(input_row - hint_row == 2 && LineOf(f, input_row - 1).find("─") != std::string::npos,
@@ -970,7 +976,7 @@ void TestCommandPalette(edc::TUIWindow &win)
 
         // 同一件事在 10 行子的列表上也成立（面板最多 8 行 + 提示行）。
         const int hint_row = RowOf(f, "Tab complete");
-        const int prompt_row = RowOf(f, "❯");
+        const int prompt_row = RowOf(f, kPromptCmd);
         Check(hint_row >= 0 && prompt_row >= 0 && prompt_row - hint_row == 2 &&
                   LineOf(f, prompt_row - 1).find("─") != std::string::npos,
               "子命令列表在上分割线之上");
@@ -980,14 +986,14 @@ void TestCommandPalette(edc::TUIWindow &win)
     win.OnEvent(::ftxui::Event::Tab);
     {
         const std::string f = FrameOf(win);
-        Check(Has(f, "❯ /task "), "Tab 补成了一个词：'/task '");
+        Check(Has(f, std::string(kPromptCmd) + " /task "), "Tab 补成了一个词：'/task '");
         Check(Has(f, "Tab complete") && Has(f, "/task new"), "列表还在，继续列子命令");
     }
     // 再按一次才落到高亮那一行的下一个词；此时已无可补 -> 同一次 Tab 收起。
     win.OnEvent(::ftxui::Event::Tab);
     {
         const std::string f = FrameOf(win);
-        Check(Has(f, "❯ /task new"), "再一次 Tab 取高亮行的下一个词");
+        Check(Has(f, std::string(kPromptCmd) + " /task new"), "再一次 Tab 取高亮行的下一个词");
         Check(!Has(f, "Tab complete"), "无可再补 -> 同一次 Tab 收起列表");
     }
 
@@ -1011,7 +1017,7 @@ void TestCommandPalette(edc::TUIWindow &win)
     {
         const std::string f = FrameOf(win);
         Check(Has(f, "/model search"), "子命令 search 是独立的表行，能进补全列表");
-        Check(Has(f, "❯ /model search "), "Tab 补到了 '/model search '");
+        Check(Has(f, std::string(kPromptCmd) + " /model search "), "Tab 补到了 '/model search '");
         Check(!Has(f, "Tab complete"), "补到最后一个即收起（不再多按一次）");
     }
 
@@ -1028,7 +1034,7 @@ void TestCommandPalette(edc::TUIWindow &win)
               "/session memo 的子命令进入补全列表");
     }
     win.OnEvent(::ftxui::Event::Tab);
-    Check(Has(FrameOf(win), "❯ /session memo show"), "Tab 补到 '/session memo show '");
+    Check(Has(FrameOf(win), std::string(kPromptCmd) + " /session memo show"), "Tab 补到 '/session memo show '");
     win.OnEvent(::ftxui::Event::Escape);
     win.OnEvent(::ftxui::Event::Return); // 清空，别把脏输入留给后面的用例
 
@@ -1038,14 +1044,14 @@ void TestCommandPalette(edc::TUIWindow &win)
     Check(Has(FrameOf(win), "/prompt review"), "只打到 /prompt（还没空格）模板名已在列");
     Check(!Has(FrameOf(win), "/prompt <name>"), "占位行（/prompt <name> …）不再是候选");
     win.OnEvent(::ftxui::Event::Tab); // 先把命令词补完 -> "/prompt "
-    Check(Has(FrameOf(win), "❯ /prompt "), "Tab 先补完命令词");
+    Check(Has(FrameOf(win), std::string(kPromptCmd) + " /prompt "), "Tab 先补完命令词");
     {
         const std::string f = FrameOf(win);
         Check(Has(f, "/prompt review"), "空格之后模板名仍在");
         Check(Has(f, "review the staged changes"), "带上模板自己的 description");
     }
     win.OnEvent(::ftxui::Event::Tab);
-    Check(Has(FrameOf(win), "❯ /prompt review "), "Tab 补全到模板名");
+    Check(Has(FrameOf(win), std::string(kPromptCmd) + " /prompt review "), "Tab 补全到模板名");
     win.OnEvent(::ftxui::Event::Return); // 收尾清空
 
     // `/skill <name>` 走同一条路：词表来自 workspace/skills/*/SKILL.md 的技能名（harness
@@ -1054,14 +1060,14 @@ void TestCommandPalette(edc::TUIWindow &win)
     Check(Has(FrameOf(win), "/skill demo"), "只打到 /skill（还没空格）技能名已在列");
     Check(!Has(FrameOf(win), "/skill <name>"), "占位行（/skill <name> …）不再是候选");
     win.OnEvent(::ftxui::Event::Tab); // 先把命令词补完 -> "/skill "
-    Check(Has(FrameOf(win), "❯ /skill "), "Tab 先补完命令词");
+    Check(Has(FrameOf(win), std::string(kPromptCmd) + " /skill "), "Tab 先补完命令词");
     {
         const std::string f = FrameOf(win);
         Check(Has(f, "/skill demo"), "空格之后技能名仍在");
         Check(Has(f, "a harness skill"), "带上技能自己的 description");
     }
     win.OnEvent(::ftxui::Event::Tab);
-    Check(Has(FrameOf(win), "❯ /skill demo "), "Tab 补全到技能名");
+    Check(Has(FrameOf(win), std::string(kPromptCmd) + " /skill demo "), "Tab 补全到技能名");
     win.OnEvent(::ftxui::Event::Return); // 收尾清空
 }
 // 上下浏览过补全列表之后，Enter 是"就选这条"，不是发送：光标在列表里指着某一行，按下去
@@ -1075,10 +1081,9 @@ void TestPaletteEnterPicks(edc::TUIWindow &win)
     };
     // 输入行整行文本（行尾填充空格去掉）。
     auto input_line = [&](const std::string &f) {
-        std::string line = LineOf(f, RowOf(f, "❯"));
-        // 行首是固定的模式槽（"cmd" / "sh" / "!sh" / "err"，普通消息是 3 个空格）。
-        // 这里只比从 "❯" 起的部分 —— 槽的可见性由 TestInputModeTag 单独钉。
-        const size_t at = line.find("❯");
+        std::string line = LineOf(f, RowOf(f, kPromptCmd));
+        // 行首是模式图标（prompt），从这里截取 —— 图标本身由 TestInputModeTag 钉。
+        const size_t at = line.find(kPromptCmd);
         if (at != std::string::npos)
             line = line.substr(at);
         while (!line.empty() && line.back() == ' ')
@@ -1100,7 +1105,7 @@ void TestPaletteEnterPicks(edc::TUIWindow &win)
     win.OnEvent(::ftxui::Event::ArrowDown);
     win.OnEvent(::ftxui::Event::Tab);
     const std::string picked_by_tab = input_line(FrameOf(win));
-    Check(picked_by_tab.size() > std::string("❯ /task").size(), "Tab 落到了高亮那一行（实际 '" + picked_by_tab + "'）");
+    Check(picked_by_tab.size() > std::string(std::string(kPromptCmd) + " /task").size(), "Tab 落到了高亮那一行（实际 '" + picked_by_tab + "'）");
     win.OnEvent(::ftxui::Event::Return); // 清空，准备第二轮
 
     // 3) 同样 '↓' 走一行，这次按 Enter：结果与 Tab 完全相同，而且**没有发送**。
@@ -1123,7 +1128,7 @@ void TestPaletteEnterPicks(edc::TUIWindow &win)
     win.OnEvent(::ftxui::Event::ArrowDown);
     win.OnEvent(::ftxui::Event::Return);
     const std::string picked_after_growing = input_line(FrameOf(win));
-    Check(picked_after_growing.size() > std::string("❯ /task ").size(),
+    Check(picked_after_growing.size() > std::string(std::string(kPromptCmd) + " /task ").size(),
           "Enter 采纳整行，不是只补一个词（实际 '" + picked_after_growing + "'）");
     win.OnEvent(::ftxui::Event::Return); // 清空
 }
@@ -1139,13 +1144,12 @@ void TestHistoryRecallKeepsArrows(edc::TUIWindow &win)
             win.OnEvent(::ftxui::Event::Character(std::string(1, *p)));
     };
 
-    // 输入行整行文本（行尾填充空格去掉）。必须整行比：`❯ /task` 是 `❯ /task new` 的前缀,
-    // 用子串判定会让"根本没回翻"也通过。
+    // 输入行整行文本（行尾填充空格去掉）。必须整行比：`<icon> /task` 是 `<icon> /task new`
+    // 的前缀，用子串判定会让"根本没回翻"也通过。
     auto input_line = [&](const std::string &f) {
-        std::string line = LineOf(f, RowOf(f, "❯"));
-        // 行首是固定的模式槽（"cmd" / "sh" / "!sh" / "err"，普通消息是 3 个空格）。
-        // 这里只比从 "❯" 起的部分 —— 槽的可见性由 TestInputModeTag 单独钉。
-        const size_t at = line.find("❯");
+        std::string line = LineOf(f, RowOf(f, kPromptCmd));
+        // 行首是模式图标（prompt），从这里截取 —— 图标本身由 TestInputModeTag 钉。
+        const size_t at = line.find(kPromptCmd);
         if (at != std::string::npos)
             line = line.substr(at);
         while (!line.empty() && line.back() == ' ')
@@ -1167,7 +1171,7 @@ void TestHistoryRecallKeepsArrows(edc::TUIWindow &win)
     win.OnEvent(::ftxui::Event::ArrowUp);
     {
         const std::string f = FrameOf(win);
-        Check(input_line(f) == "❯ /task new", "上键回翻到最近一条 /task new（实际 '" + input_line(f) + "'）");
+        Check(input_line(f) == std::string(kPromptCmd) + " /task new", "上键回翻到最近一条 /task new（实际 '" + input_line(f) + "'）");
         Check(!Has(f, "Tab complete"), "回翻出来的命令不算在打字：弹层不弹");
     }
 
@@ -1175,11 +1179,11 @@ void TestHistoryRecallKeepsArrows(edc::TUIWindow &win)
     win.OnEvent(::ftxui::Event::ArrowUp);
     {
         const std::string f = FrameOf(win);
-        Check(input_line(f) == "❯ /model", "上键继续回翻更早的一条（实际 '" + input_line(f) + "'）");
+        Check(input_line(f) == std::string(kPromptCmd) + " /model", "上键继续回翻更早的一条（实际 '" + input_line(f) + "'）");
         Check(!Has(f, "Tab complete"), "回翻期间弹层一直收着");
     }
     win.OnEvent(::ftxui::Event::ArrowDown);
-    Check(input_line(FrameOf(win)) == "❯ /task new", "下键回到较新的一条");
+    Check(input_line(FrameOf(win)) == std::string(kPromptCmd) + " /task new", "下键回到较新的一条");
     win.OnEvent(::ftxui::Event::ArrowDown);
     Check(input_line(FrameOf(win)) == empty_line,
           "再下键越过最新一条：回到空草稿（实际 '" + input_line(FrameOf(win)) + "'）");
@@ -1190,7 +1194,7 @@ void TestHistoryRecallKeepsArrows(edc::TUIWindow &win)
     win.OnEvent(::ftxui::Event::Backspace);
     {
         const std::string f = FrameOf(win);
-        Check(input_line(f) == "❯ /task ne", "退格编辑了回翻出来的那一行（实际 '" + input_line(f) + "'）");
+        Check(input_line(f) == std::string(kPromptCmd) + " /task ne", "退格编辑了回翻出来的那一行（实际 '" + input_line(f) + "'）");
         Check(Has(f, "Tab complete") && Has(f, "/task new"), "一编辑，补全弹层就回来");
     }
 
@@ -1200,12 +1204,12 @@ void TestHistoryRecallKeepsArrows(edc::TUIWindow &win)
         win.OnEvent(::ftxui::Event::Backspace);
 }
 
-// 输入框上面那条分割线兼做"这行会被怎么读"的标签（"──── shell ────"）：
-// 普通消息保持整条线，其它情况把名字写进线里。它读的是派发用的同一个谓词
-// （edc_commands_input_kind），所以标签和回车永远一致。
+// The top rule is now just a clean line -- the mode badge is gone. The input's type
+// is carried by the prompt glyph instead: a nerd icon per mode, in the theme's
+// prompt colour. It reads the same predicate dispatch uses, so glyph and Enter agree.
 void TestInputModeTag(edc::TUIWindow &win)
 {
-    std::cout << "输入框分割线上的模式标签\n";
+    std::cout << "prompt glyph carries the input mode; the top rule stays clean\n";
     auto type = [&](const char *s) {
         for (const char *p = s; *p; p++)
             win.OnEvent(::ftxui::Event::Character(std::string(1, *p)));
@@ -1215,18 +1219,36 @@ void TestInputModeTag(edc::TUIWindow &win)
             win.OnEvent(::ftxui::Event::Backspace);
     };
 
-    // 普通消息：也标 message（空输入框是唯一不标的状态）。
-    type("hello");
-    Check(Has(FrameOf(win), "─── 󰍡 message "), "普通消息也标 message + icon");
-    Check(Has(FrameOf(win), "❯ hello"), "提示符位置不动（❯ 仍贴左）");
-    clear();
-    Check(!Has(FrameOf(win), "─── 󰍡 message ") && !Has(FrameOf(win), "─── 󰘳 command "),
-          "清空后回到无标签");
+    // No badge on the rule any more: no label glyphs sit on the separator line.
+    auto rule_is_clean = [&]() {
+        const std::string f = FrameOf(win);
+        // find the rule row (the full horizontal line just above the prompt)
+        for (int y = 0; y < 60; y++)
+        {
+            const std::string row = LineOf(f, y);
+            if (row.find("───") != std::string::npos && row.find("command") == std::string::npos &&
+                row.find("message") == std::string::npos)
+                return true;
+        }
+        return false;
+    };
 
-    // `/` 命令：名字写进线里，靠左（不是居中 —— 居中看着像个装饰）。
+    // Empty input defaults to the message glyph.
+    clear();
+    Check(Has(FrameOf(win), std::string(kPromptMsg) + " "), "空输入默认 message 图标");
+    Check(rule_is_clean(), "空输入时顶行是纯横线（无 badge）");
+
+    // Plain message.
+    type("hello");
+    Check(Has(FrameOf(win), std::string(kPromptMsg) + " hello"), "普通消息用 message 图标贴左");
+    Check(!Has(FrameOf(win), "─── 󰍡 message ") && !Has(FrameOf(win), "─── 󰘳 command "),
+          "顶行不再写模式标签");
+    clear();
+
+    // A command switches the prompt glyph to the command icon.
     type("/task");
-    Check(Has(FrameOf(win), "─── 󰘳 command "), "命令行：线上靠左标 command + icon");
-    Check(Has(FrameOf(win), "❯ /task"), "提示符位置不动（❯ 仍贴左）");
+    Check(Has(FrameOf(win), std::string(kPromptCmd) + " /task"), "命令提示符是 command 图标");
+    Check(rule_is_clean(), "命令时顶行仍是纯横线");
     clear();
 }
 
@@ -1523,8 +1545,8 @@ void TestSidebarToggleAndSide(edc::TUIWindow &win)
     // Direction::Left that makes the sidebar (child 0) active and steals focus from
     // the input, so this probe pins the fix (TakeFocus after rebuild).
     auto input_line = [](const std::string &f) {
-        std::string line = LineOf(f, RowOf(f, "❯"));
-        const size_t at = line.find("❯");
+        std::string line = LineOf(f, RowOf(f, kPromptMsg));
+        const size_t at = line.find(kPromptMsg);
         if (at != std::string::npos) line = line.substr(at);
         while (!line.empty() && line.back() == ' ') line.pop_back();
         return line;
