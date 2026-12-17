@@ -357,7 +357,7 @@ void TestSessionTabsRender(edc::TUIWindow &win)
             const auto &c = screen.CellAt((int)x, 0);
             if (c.background_color == selected_bg) active_filled = true;
             if (c.bold) active_bold = true;
-            if (c.foreground_color == pal.text) active_white_ink = true;
+            if (c.foreground_color == ftxui::Color::RGB(255, 255, 255)) active_white_ink = true;
         }
     if (b != std::string::npos)
         for (size_t x = b; x < b + std::string("BTAB_OTH").size() && x < (size_t)screen.dimx(); ++x)
@@ -373,17 +373,17 @@ void TestSessionTabsRender(edc::TUIWindow &win)
 
     bool stale_indicator = false, thin_sep = false;
     int icon_count = 0;
-    bool icon_green = false;
+    bool icon_purple = false;
     for (int x = 0; x < screen.dimx(); ++x)
     {
         const auto &c = screen.CellAt(x, 0);
         if (c.character == "▐") stale_indicator = true;
         if (c.character == "▏") thin_sep = true;
-        if (c.character == "") { icon_count++; if (c.foreground_color == pal.ok) icon_green = true; }
+        if (c.character == "") { icon_count++; if (c.foreground_color == pal.md_h5) icon_purple = true; }
     }
     Check(!stale_indicator, "去掉了冗余的 ▐ 竖光柱 (icon 已承担当前标记)");
     Check(icon_count == 2, "每个 tab 有 shell icon  (实测 " + std::to_string(icon_count) + ")");
-    Check(icon_green, "active tab 的 icon 用绿色 (nvim shell devicon)");
+    Check(icon_purple, "active tab 的 icon 用主题紫色 (md_h5, 跳出黄绿蓝)");
     Check(thin_sep, "tab 之间有 ▏ thin 分隔 (bufferline separator_style=thin)");
 
     // Equal width: count the run of selected_bg columns starting at the active icon.

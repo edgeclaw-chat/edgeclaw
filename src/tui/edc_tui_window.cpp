@@ -1224,11 +1224,11 @@ void TUIWindow::TickAnimations()
         if (i > 0)
             cells.push_back(::ftxui::text("▏") | ::ftxui::color(pal.line_dim) | ::ftxui::bgcolor(band_bg));
         const ::ftxui::Color bg = active ? selected_bg : band_bg;
-        // Like nvim's TabLineSel: the active label is bold bright white. The shell icon carries
-        // its own accent colour (green, as nvim devicons colour shells) so the icon stands apart
-        // from the text; inactive tabs are grey throughout. No separate indicator bar needed.
-        const ::ftxui::Color fg = active ? pal.text : inactive_fg;
-        const ::ftxui::Color icon_fg = active ? pal.ok : inactive_fg;
+        // Pure white + bold for the active label, brighter than the theme's normal text (a muted
+        // blue-white on tokyonight). The shell icon takes a distinct theme colour (md_h5 -- a
+        // vivid purple on tokyonight) breaking the sea of yellow/green/blue. Inactive stays grey.
+        const ::ftxui::Color fg = active ? ::ftxui::Color::RGB(255, 255, 255) : inactive_fg;
+        const ::ftxui::Color icon_fg = active ? pal.md_h5 : inactive_fg;
         cells.push_back(::ftxui::text(kSessionIcon) | ::ftxui::color(icon_fg) | ::ftxui::bgcolor(bg));
         cells.push_back((active ? ::ftxui::text(" " + label) | ::ftxui::bold
                                 : ::ftxui::text(" " + label)) |
