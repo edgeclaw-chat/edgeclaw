@@ -1217,10 +1217,11 @@ void TUIWindow::TickAnimations()
         return ::ftxui::text("") | ::ftxui::bgcolor(pal.window_bg);
 
     constexpr int kTabWidth = 18;
-    // Nerd Font session icons: idle (U+F06A9) and running/active (U+F169D). ftxui counts
-    // private-use glyphs as one column, so they fit the fixed-width block. A busy icon breathes.
-    constexpr const char *kIdleIcon = "󰚩";
-    constexpr const char *kBusyIcon = "󱚝";
+    // The same Nerd Font glyph (U+F135) marks every session; state is carried by colour alone --
+    // idle is dim/grey, running breathes with the theme accent. ftxui counts private-use glyphs
+    // as one column, so it fits the fixed-width block.
+    constexpr const char *kIdleIcon = "";
+    constexpr const char *kBusyIcon = "";
     const long long tab_breath_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
                                                               tab_breath_started_)

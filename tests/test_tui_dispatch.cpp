@@ -392,10 +392,10 @@ void TestSessionTabsRender(edc::TUIWindow &win)
         const auto &c = screen.CellAt(x, 0);
         if (c.character == "▐") stale_indicator = true;
         if (c.character == "▏") thin_sep = true;
-        if (c.character == "󰚩") { icon_count++; if (c.foreground_color == pal.md_h5) icon_purple = true; }
+        if (c.character == "") { icon_count++; if (c.foreground_color == pal.md_h5) icon_purple = true; }
     }
     Check(!stale_indicator, "去掉了冗余的 ▐ 竖光柱 (icon 已承担当前标记)");
-    Check(icon_count == 2, "每个 idle tab 有 idle icon 󰚩 (实测 " + std::to_string(icon_count) + ")");
+    Check(icon_count == 2, "每个 tab 有 session icon (实测 " + std::to_string(icon_count) + ")");
     Check(icon_purple, "active tab 的 icon 用主题紫色 (md_h5, 跳出黄绿蓝)");
     Check(thin_sep, "tab 之间有 ▏ thin 分隔 (bufferline separator_style=thin)");
 
@@ -405,7 +405,7 @@ void TestSessionTabsRender(edc::TUIWindow &win)
     for (int x = 0; x < screen.dimx(); ++x)
     {
         const auto &c = screen.CellAt(x, 0);
-        if (!started && c.character == "󰚩" && c.background_color == selected_bg) started = true;
+        if (!started && c.character == "" && c.background_color == selected_bg) started = true;
         if (started && c.background_color != selected_bg) break;
         if (started) active_cols++;
     }
@@ -444,17 +444,23 @@ void TestBusyTabIcon(edc::TUIWindow &win)
         screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
         ::ftxui::Render(screen, win.OnRender());
     }
-    bool busy_glyph = false, idle_glyph = false, busy_breath_colour = false;
+    // Both states use the same glyph, so the state is carried by COLOUR: the busy icon wears the
+    // breathing accent (neither the idle purple nor the dim grey), the idle one is dim grey.
+    int glyph_count = 0;
+    bool busy_breath_colour = false;
+    bool idle_dim_colour = false;
     const auto &pal = edc::style::palette();
     for (int x = 0; x < screen.dimx(); ++x)
     {
         const auto &c = screen.CellAt(x, 0);
-        if (c.character == "󱚝") { busy_glyph = true; if (c.foreground_color != pal.md_h5) busy_breath_colour = true; }
-        if (c.character == "󰚩") idle_glyph = true;
+        if (c.character != "") continue;
+        glyph_count++;
+        if (c.foreground_color != pal.md_h5 && c.foreground_color != pal.text_dim) busy_breath_colour = true;
+        if (c.foreground_color == pal.text_dim) idle_dim_colour = true;
     }
-    Check(busy_glyph, "运行中的 tab 用 busy 图标 󱚝");
-    Check(idle_glyph, "空闲 tab 仍用 idle 图标 󰚩");
-    Check(busy_breath_colour, "busy 图标用呼吸色 (非 idle 的紫色)");
+    Check(glyph_count == 2, "两个 tab 都用同一 session 图标 (实测 " + std::to_string(glyph_count) + ")");
+    Check(idle_dim_colour, "空闲 tab 图标用暗色");
+    Check(busy_breath_colour, "运行中 tab 图标用呼吸色 (保留呼吸灯)");
 
     // Clean up: restore an all-idle tab list so later cases are unaffected.
     Feed(win, MakeMsg(HARNESS_MSG_SESSION_TABS,
