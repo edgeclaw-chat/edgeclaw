@@ -328,10 +328,12 @@ void TestSessionTabsRender(edc::TUIWindow &win)
 {
     std::cout << "Session tab 条渲染 (nvim chrome 带)\n";
     // Short names so they fit the fixed 18-column tab width (long names are truncated by design).
+    // The ACTIVE tab is the SECOND one (id=kShown == displayed): this exercises the separator
+    // on its left edge, which must be part of the highlight block.
     const std::string payload =
-        std::string("[{\"session_id\":\"") + kShown +
-        "\",\"name\":\"BTAB_ACT\",\"is_active\":true}," +
-        "{\"session_id\":\"" + kOther + "\",\"name\":\"BTAB_OTH\",\"is_active\":false}]";
+        std::string("[{\"session_id\":\"") + kOther +
+        "\",\"name\":\"BTAB_OTH\",\"is_active\":false}," +
+        "{\"session_id\":\"" + kShown + "\",\"name\":\"BTAB_ACT\",\"is_active\":true}]";
     Feed(win, MakeMsg(HARNESS_MSG_SESSION_TABS, payload.c_str(), nullptr));
     const std::string frame = FrameOf(win);
     Check(Has(frame, "BTAB_ACT"), "active tab 名字上屏");
@@ -397,6 +399,18 @@ void TestSessionTabsRender(edc::TUIWindow &win)
         if (started) active_cols++;
     }
     Check(active_cols == 18, "每个 tab 等宽 18 列 (实测 " + std::to_string(active_cols) + ")");
+
+    // The active tab is the second one: its left separator must also carry the highlight colour,
+    // otherwise a dark sliver appears on the left edge of the selected block.
+    bool sep_highlighted = false;
+    for (int x = 1; x < screen.dimx(); ++x)
+    {
+        const auto &sep = screen.CellAt(x, 0);
+        if (sep.character == "▏" && sep.background_color == selected_bg &&
+            screen.CellAt(x + 1, 0).background_color == selected_bg)
+            sep_highlighted = true;
+    }
+    Check(sep_highlighted, "active tab 左侧分隔也属于高亮块 (无暗缝)");
 
     // nvim draws no rule beneath the tabline; row 1 is chat content, not a full-width line.
     int rule_cells = 0;

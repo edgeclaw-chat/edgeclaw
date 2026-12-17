@@ -1219,11 +1219,12 @@ void TUIWindow::TickAnimations()
         std::string label = name.substr(0, (size_t)name_budget);
         label.append((size_t)(name_budget - (int)label.size()), ' ');
 
-        // bufferline's thin separator between tabs (no bottom rule; the band's own row is the
-        // boundary). One column, drawn in the dim line colour against the band.
-        if (i > 0)
-            cells.push_back(::ftxui::text("▏") | ::ftxui::color(pal.line_dim) | ::ftxui::bgcolor(band_bg));
         const ::ftxui::Color bg = active ? selected_bg : band_bg;
+        // bufferline's thin separator between tabs. Its background follows the tab on its RIGHT:
+        // when that tab is selected the separator is part of the bright block, so the highlight
+        // covers the tab's full width with no dark sliver on its left edge.
+        if (i > 0)
+            cells.push_back(::ftxui::text("▏") | ::ftxui::color(pal.line_dim) | ::ftxui::bgcolor(bg));
         // Pure white + bold for the active label, brighter than the theme's normal text (a muted
         // blue-white on tokyonight). The shell icon takes a distinct theme colour (md_h5 -- a
         // vivid purple on tokyonight) breaking the sea of yellow/green/blue. Inactive stays grey.
