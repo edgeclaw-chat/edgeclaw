@@ -615,6 +615,18 @@ void TestGroupUsageLine(void)
             }
         }
         Check(glyph_seen && all_text_dimmed, "the footer is dimmed text colour, not grey text_dim");
+        // The footer is right-aligned: its last glyph ends at the same right inset
+        // as the rows above (kW minus kRightPad), instead of starting at column 2.
+        int last_x = -1;
+        for (int x = 0; x < 40; x++)
+        {
+            const auto &cell = screen.CellAt(x, usage);
+            if (cell.character != " " && cell.character != "")
+                last_x = x;
+        }
+        // Right-aligned: the row ends at x=36 (3 trailing cells: 2 pad + border
+        // inset). A left-aligned footer would end near x=32 with a long left gap.
+        Check(last_x >= 36, "the usage footer is right-aligned, ending at the right inset");
     }
     Check(RowText(screen, header).find("tok") == std::string::npos,
           "the header carries no total (the footer under the members is where the cost lives)");

@@ -446,10 +446,14 @@ int TaskWidget::RowWidth() const
                     FormatGroupUsage(g.tokens_prompt, g.tokens_completion, g.tokens_cached, g.ctx_tokens,
                                      g.ctx_estimated);
                 !usage.empty())
-                // Normal text colour, dimmed one step: less harsh than plain
-                // text, but not the grey text_dim used for secondary hints.
-                lines.push_back(text(TruncateToWidth("  " + usage, row_width - kRightPad)) | dim |
-                                color(pal.text));
+                // Right-align the footer: filler() pushes it to the right edge,
+                // with kRightPad keeping the same inset as the rows above. Normal
+                // text colour, dimmed one step -- not the grey text_dim hints use.
+                lines.push_back(hbox({
+                    filler(),
+                    text(TruncateToWidth(usage, row_width - kRightPad)) | dim | color(pal.text),
+                    text(std::string(kRightPad, ' ')),
+                }));
         }
     }
 
