@@ -156,8 +156,9 @@ std::string StatusBarView::RightText(int pane_width, const std::string &left, co
         std::string cand;
         for (size_t i = first; i < fields.size(); i++)
         {
+            // The icon leading each field is its own separator; a single space is enough.
             if (!cand.empty())
-                cand += " · ";
+                cand += " ";
             cand += fields[i];
         }
         if (::ftxui::string_width(cand) <= budget || first + 1 == fields.size())
@@ -196,12 +197,11 @@ std::string StatusBarView::CurrentDir() const
     const std::string ctx = ContextText(ctx_tokens_, ctx_estimated_, context_window_ ? context_window_() : 0);
     const std::string right = RightText(pane_w, left, model_, ctx, sandbox_on);
 
-    // The left end is one dim run: the working directory -- or, while a hint is up, the
-    // hint in its place (same style: no highlight, same corner).
+    // Both ends are information the user needs to read, so use the normal foreground, not dim.
     return ::ftxui::hbox({
-        ::ftxui::text(left) | ::ftxui::color(pal.text_dim),
+        ::ftxui::text(left) | ::ftxui::color(pal.text),
         ::ftxui::filler(),
-        ::ftxui::text(right + " ") | ::ftxui::color(pal.text_dim),
+        ::ftxui::text(right + " ") | ::ftxui::color(pal.text),
     });
 }
 
