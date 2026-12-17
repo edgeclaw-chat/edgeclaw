@@ -20,21 +20,28 @@ bool StateIsProcessing(const std::string &state)
     return style::TaskStateProcessing(state);
 }
 
-// A task's marker in the tree: one shape per meaning. The block is the active task, the
-// dot is everything else, the star means "finished while you were not looking". The rest
-// answer "why is this one over?" -- the colour already says CANCELLED/ERROR, and these
-// shapes keep a stop, a `||` skip and a dependency cascade from looking alike.
-// style::kBlockGlyph is the same glyph the working bar is made of.
-constexpr const char *kStateDot = "●";
-constexpr const char *kActiveMarker = "󰐌";      /* U+F040C: the active task */
-constexpr const char *kInterruptedMarker = "󰅙"; /* U+F0159: the process went down underneath it */
-constexpr const char *kStoppedMarker = "󰙦";     /* U+F0666: the user stopped it */
-constexpr const char *kSkippedMarker = "";     /* U+F517: `||`: the branch is not taken */
-constexpr const char *kBlockedMarker = "󰌾";     /* U+F033E: a dependency ended without producing */
-/* Finished while the user was not looking at it. A glyph of its own rather than a
- * colour change: the colour already says which state the task is in, and two signals
- * in one cell would overwrite each other. */
-constexpr const char *kUnreadMarker = ""; /* U+F52B: finished while the user was not looking */
+// A task's marker in the tree: one shape per meaning. Selection order:
+//   end reason (why it is over) > state glyph > active > unread > plain dot.
+// The tint (TaskStateColor / the breath for processing states) carries the mood;
+// the shape carries the meaning, so two states that share a colour still read apart.
+// Every glyph is one terminal cell (kMarkerCells), which the layout depends on.
+constexpr const char *kStateDot = "●";                 /* fallback: a state with no glyph of its own */
+constexpr const char *kActiveMarker = "󰐌";            /* U+F040C */
+constexpr const char *kUnreadMarker = "";             /* U+F52B: finished while the user was not looking */
+// End reasons -- "why is this one over?" (the colour already says CANCELLED/ERROR).
+constexpr const char *kInterruptedMarker = "󰅙";       /* U+F0159: the process went down underneath it */
+constexpr const char *kStoppedMarker = "󰙦";           /* U+F0666: the user stopped it */
+constexpr const char *kSkippedMarker = "";           /* U+F517: `||`: the branch is not taken */
+constexpr const char *kBlockedMarker = "󰌾";           /* U+F033E: a dependency ended without producing */
+// Per-state glyphs. INTERRUPTED is deliberately absent: EndMarker() owns it, so the
+// "process died" shape survives regardless of how the snapshot encodes the ending.
+constexpr const char *kIdleMarker = "󰝦";              /* U+F0766 */
+constexpr const char *kWaitingDepsMarker = "󰅐";       /* U+F0150 */
+constexpr const char *kProcessingMarker = "";        /* U+F51B: LLM_PROCESSING */
+constexpr const char *kToolCallingMarker = "󰖷";       /* U+F05B7 */
+constexpr const char *kCompletedMarker = "󰗡";         /* U+F05E1 */
+constexpr const char *kErrorMarker = "";             /* U+E654 */
+constexpr const char *kCancelledMarker = "󰜺";         /* U+F073A */
 constexpr int kMarkerCells = 1; // any of the markers is a single terminal cell
 
 /* The shape for a task that has ENDED, by WHY (nullptr = no reason-specific shape). An
@@ -50,6 +57,31 @@ const char *EndMarker(const std::string &end, const std::string &state)
         return kSkippedMarker;
     if (end == "BLOCKED")
         return kBlockedMarker;
+    return nullptr;
+}
+
+/* The shape for a state (what the task is doing / how it finished), independent of
+ * the tint. INTERRUPTED is absent on purpose: EndMarker() already owns it, and an
+ * old producer with no `end` still needs that shape. WAITING_INPUT is included for
+ * completeness though the scheduler never emits it today. */
+const char *StateMarker(const std::string &state)
+{
+    if (state == "IDLE")
+        return kIdleMarker;
+    if (state == "WAITING_DEPS" || state == "WAITING_INPUT")
+        return kWaitingDepsMarker;
+    if (state == "LLM_PROCESSING")
+        return kProcessingMarker;
+    if (state == "TOOL_CALLING")
+        return kToolCallingMarker;
+    if (state == "COMPLETED")
+        return kCompletedMarker;
+    if (state == "ERROR")
+        return kErrorMarker;
+    if (state == "CANCELLED")
+        return kCancelledMarker;
+    // INTERRUPTED: EndMarker handles it (see above); leaving it out keeps that
+    // shape authoritative whether `end` is set or only the state is.
     return nullptr;
 }
 
@@ -371,6 +403,8 @@ int TaskWidget::RowWidth() const
                 // appended separately so its length can be measured against the
                 // row width.
                 const char *marker = EndMarker(t.end, t.state);
+                if (!marker)
+                    marker = StateMarker(t.state);
                 if (!marker)
                     marker = t.is_active ? kActiveMarker : (t.unread ? kUnreadMarker : kStateDot);
                 const std::string head = " " + t.task_id;

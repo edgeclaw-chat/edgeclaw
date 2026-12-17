@@ -37,16 +37,26 @@ void Check(bool ok, const std::string &what)
 
 constexpr int kW = 40;
 constexpr int kH = 20;
-constexpr const char *kDot = "●";
-constexpr const char *kBlock = "󰐌";                    // the active task's marker (U+F040C)
-constexpr const char *kHollow = "󰅙";                    // INTERRUPTED's marker (U+F0159)
-constexpr const char *kStopped = "󰙦";                   // the user stopped it (U+F0666)
-constexpr const char *kSkipped = "";                   // `||` said this branch is not taken (U+F517)
-constexpr const char *kBlocked = "󰌾";                   // a dependency ended without producing (U+F033E)
+// Every shape the widget can draw in a marker cell (mirror of edc_task_widget.cpp).
+constexpr const char *kDot = "●";                        // fallback
+constexpr const char *kBlock = "󰐌";                     // active (U+F040C)
+constexpr const char *kHollow = "󰅙";                     // INTERRUPTED end reason (U+F0159)
+constexpr const char *kStopped = "󰙦";                    // STOPPED (U+F0666)
+constexpr const char *kSkipped = "";                    // SKIPPED (U+F517)
+constexpr const char *kBlocked = "󰌾";                    // BLOCKED (U+F033E)
+constexpr const char *kIdle = "󰝦";                       // IDLE (U+F0766)
+constexpr const char *kWaiting = "󰅐";                    // WAITING_DEPS (U+F0150)
+constexpr const char *kProcessing = "";                 // LLM_PROCESSING (U+F51B)
+constexpr const char *kToolCalling = "󰖷";                // TOOL_CALLING (U+F05B7)
+constexpr const char *kCompleted = "󰗡";                  // COMPLETED (U+F05E1)
+constexpr const char *kError = "";                      // ERROR (U+E654)
+constexpr const char *kCancelled = "󰜺";                  // CANCELLED (U+F073A)
 
 bool IsMarker(const std::string &s)
 {
-    return s == kDot || s == kBlock || s == kHollow || s == kStopped || s == kSkipped || s == kBlocked;
+    return s == kDot || s == kBlock || s == kHollow || s == kStopped || s == kSkipped || s == kBlocked ||
+           s == kIdle || s == kWaiting || s == kProcessing || s == kToolCalling || s == kCompleted ||
+           s == kError || s == kCancelled;
 }
 
 struct TaskSpec
@@ -186,6 +196,33 @@ void TestMarkerShapeFollowsTheEndReason(void)
               std::string("marker ") + std::to_string(i) + " is " + want[i]);
 }
 
+void TestStateGlyphs(void)
+{
+    std::cout << "each state has its own glyph, even when it is the active row\n";
+
+    // STATE beats ACTIVE: put every state on the active row (index 0) and check
+    // the state glyph still wins over the active marker. WAITING_INPUT is mapped
+    // to the waiting glyph too, though the scheduler never emits it.
+    const std::vector<std::pair<const char *, const char *>> cases = {
+        {"IDLE", kIdle},
+        {"WAITING_DEPS", kWaiting},
+        {"WAITING_INPUT", kWaiting},
+        {"LLM_PROCESSING", kProcessing},
+        {"TOOL_CALLING", kToolCalling},
+        {"COMPLETED", kCompleted},
+        {"ERROR", kError},
+        {"CANCELLED", kCancelled},
+    };
+    for (const auto &c : cases)
+    {
+        auto widget = MakeWidget({{"1", c.first, "x"}}); // task 0 is active
+        const auto screen = Render(*widget);
+        const auto markers = MarkerCells(screen);
+        Check(markers.size() == 1 && screen.CellAt(markers[0].first, markers[0].second).character == c.second,
+              std::string("active ") + c.first + " shows its own glyph, not the active marker");
+    }
+}
+
 void TestMarkerPerStateInItsColor(void)
 {
     std::cout << "each task shows one marker, tinted with its state's color\n";
@@ -237,8 +274,8 @@ void TestInterruptedWearsTheHollowSquare(void)
     {
         Check(screen.CellAt(markers[1].first, markers[1].second).character == kHollow,
               "INTERRUPTED wears its nerd-font glyph (not the active block, not the dot)");
-        Check(screen.CellAt(markers[2].first, markers[2].second).character == kDot,
-              "ERROR keeps the dot -- that is what tells the two apart");
+        Check(screen.CellAt(markers[2].first, markers[2].second).character == kError,
+              "ERROR wears its own glyph -- that is what tells the two apart");
         // Colour AND shape say it: orange (interrupted) versus red (failed). They used to
         // share the error colour, which made "the process died under it" look like "it failed".
         Check(screen.CellAt(markers[1].first, markers[1].second).foreground_color == pal.interrupted,
@@ -348,10 +385,13 @@ void TestSystemGroupGetsItsOwnBlock(void)
 
 void TestActiveTaskWearsTheBlock(void)
 {
-    std::cout << "the active task's marker is its nerd-font glyph, every other one a dot\n";
+    std::cout << "a state with no glyph of its own falls back to the active marker\n";
 
+    // Every real state now has its own glyph, and STATE beats ACTIVE. To reach
+    // the active marker we use a state the widget does not know (an old producer
+    // or a custom state) -- that is the only case the fallback is visible.
     const std::vector<TaskSpec> specs = {
-        {"1", "IDLE", "first"}, {"2", "IDLE", "second"}, {"3", "IDLE", "third"},
+        {"1", "CUSTOM", "first"}, {"2", "CUSTOM", "second"}, {"3", "CUSTOM", "third"},
     };
     // The active task is deliberately not the first row: the block has to follow
     // the flag, not the row order.
@@ -417,7 +457,8 @@ void TestLeaderMarkerIsGone(void)
     const std::string frame = FrameText(Render(widget));
 
     Check(frame.find("•") == std::string::npos, "no leader bullet anywhere in the tree");
-    Check(frame.find(kBlock) != std::string::npos, "the leader row is marked as active instead");
+    // The leader is active, but IDLE has its own glyph and STATE beats ACTIVE.
+    Check(frame.find(kIdle) != std::string::npos, "the leader row shows its IDLE glyph");
 }
 
 void TestProcessingMarkerBreathes(void)
@@ -507,8 +548,9 @@ void TestStateNameIsGone(void)
     Check(frame.find("IDLE") == std::string::npos, "no IDLE text");
     Check(frame.find("LLM_PROCESSING") == std::string::npos, "no LLM_PROCESSING text");
     Check(frame.find("COMPLETED") == std::string::npos, "no COMPLETED text");
-    Check(frame.find(kBlock) != std::string::npos && frame.find(kDot) != std::string::npos,
-          "the marker is the state's only trace");
+    Check(frame.find(kIdle) != std::string::npos && frame.find(kProcessing) != std::string::npos &&
+              frame.find(kCompleted) != std::string::npos,
+          "each state's glyph is the state's only trace");
     Check(frame.find("busy task") != std::string::npos, "descriptions still render");
 }
 
@@ -654,6 +696,7 @@ void TestDescriptionWearsThemeText()
 
 int main()
 {
+    TestStateGlyphs();
     TestMarkerPerStateInItsColor();
     TestDescriptionWearsThemeText();
     TestMarkerShapeFollowsTheEndReason();
