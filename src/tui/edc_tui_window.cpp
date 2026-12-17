@@ -1169,6 +1169,7 @@ void TUIWindow::TickAnimations()
     // before the user presses Enter (m175: 逐行判定可见).
     const edc_input_mode mode = app_ ? app_->InputMode(input_->ExpandedDraft()) : EDC_INPUT_TEXT;
     const std::string label = InputModeLabel(mode);
+    const std::string icon = InputModeIcon(mode);
 
     // One colour for the whole frame: the rules and the badge's fill are the SAME colour, so
     // the line runs straight into the badge -- the badge is not a chip laid on top of the rule,
@@ -1199,7 +1200,7 @@ void TUIWindow::TickAnimations()
     // is not a colour signal.
     return ::ftxui::hbox({::ftxui::separator() | ::ftxui::size(::ftxui::WIDTH, ::ftxui::EQUAL, 3) |
                               ::ftxui::color(rule),
-                          ::ftxui::text(" " + label + " ") | ::ftxui::bgcolor(badge) |
+                          ::ftxui::text(" " + icon + " " + label + " ") | ::ftxui::bgcolor(badge) |
                               ::ftxui::color(style::input_frame_ink()) | ::ftxui::bold,
                           ::ftxui::separator() | ::ftxui::flex | ::ftxui::color(rule)});
 }

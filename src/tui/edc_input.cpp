@@ -261,6 +261,24 @@ std::string InputModeLabel(edc_input_mode mode)
     }
 }
 
+std::string InputModeIcon(edc_input_mode mode)
+{
+    switch (mode)
+    {
+    case EDC_INPUT_COMMAND:
+        return "󰘳"; // U+F0633
+    case EDC_INPUT_LOCALSHELL:
+        return ""; // U+E691
+    case EDC_INPUT_SHELL:
+        return ""; // U+E795
+    case EDC_INPUT_REJECTED:
+        return ""; // U+E654
+    case EDC_INPUT_TEXT:
+    default:
+        return "󰍡"; // U+F0361
+    }
+}
+
 void EdcInput::Reset()
 {
     cursor_ = 0;

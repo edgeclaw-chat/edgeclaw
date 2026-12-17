@@ -21,6 +21,10 @@ namespace edc
 // which is also what keeps that row from looking decorated before you type.
 std::string InputModeLabel(edc_input_mode mode);
 
+// A nerd-font glyph marking the same mode in the input's top-rule badge (InputModeLabel's
+// companion). Verified present in MesloLGS NF.
+std::string InputModeIcon(edc_input_mode mode);
+
 // A multi-line editor that soft-wraps long logical lines to the widget's width
 // (CJK/wide-char aware) instead of clipping them. Editing only ever changes the
 // real content (\n comes from Alt+Enter or a paste); wrap boundaries are a

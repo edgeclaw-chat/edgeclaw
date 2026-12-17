@@ -1217,14 +1217,15 @@ void TestInputModeTag(edc::TUIWindow &win)
 
     // 普通消息：也标 message（空输入框是唯一不标的状态）。
     type("hello");
-    Check(Has(FrameOf(win), "─── message "), "普通消息也标 message");
+    Check(Has(FrameOf(win), "─── 󰍡 message "), "普通消息也标 message + icon");
     Check(Has(FrameOf(win), "❯ hello"), "提示符位置不动（❯ 仍贴左）");
     clear();
-    Check(!Has(FrameOf(win), "─── message ") && !Has(FrameOf(win), "─── command "), "清空后回到无标签");
+    Check(!Has(FrameOf(win), "─── 󰍡 message ") && !Has(FrameOf(win), "─── 󰘳 command "),
+          "清空后回到无标签");
 
     // `/` 命令：名字写进线里，靠左（不是居中 —— 居中看着像个装饰）。
     type("/task");
-    Check(Has(FrameOf(win), "─── command "), "命令行：线上靠左标 command");
+    Check(Has(FrameOf(win), "─── 󰘳 command "), "命令行：线上靠左标 command + icon");
     Check(Has(FrameOf(win), "❯ /task"), "提示符位置不动（❯ 仍贴左）");
     clear();
 }
