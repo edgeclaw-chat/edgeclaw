@@ -355,7 +355,7 @@ void TestSessionTabsRender(edc::TUIWindow &win)
         const std::string &ch = screen.CellAt(x, 0).character;
         tab_row += ch.empty() ? " " : ch;
     }
-    Check(tab_row.find("harn") != std::string::npos, "tab 行上显示 session id (可配合 /session switch <id>)");
+    Check(tab_row.find("[ha") != std::string::npos, "tab 行上用 [id] 显示 session id (nvim 风格)");
     const auto &pal = edc::style::palette();
     const ftxui::Color selected_bg = ftxui::Color::Interpolate(0.34f, pal.window_bg, pal.text);
     const size_t a = frame.find("BTAB_ACT");

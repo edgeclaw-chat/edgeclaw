@@ -1215,16 +1215,17 @@ void TUIWindow::TickAnimations()
     {
         const bool active = tabs[i].id == session_model_->displayed_id();
         const std::string name = tabs[i].name.empty() ? tabs[i].id : tabs[i].name;
-        // Show the session id next to the name: it is what `/session switch <id>` takes, and the
-        // name alone (often just "default") does not identify the session. The id gets a small
-        // fixed field; the real ids are short numbers, so 4 columns is enough (longer ids clip).
-        constexpr int kIdWidth = 4;
-        const int name_budget = kTabWidth - 1 - kIdWidth - 1 - 1; // icon + id + gap + leading space
-        std::string id = tabs[i].id.substr(0, (size_t)kIdWidth);
-        id.append((size_t)(kIdWidth - (int)id.size()), ' ');
+        // Show the session id in nvim style -- "[3] dev" -- next to the name. The id is what
+        // `/session switch <id>` takes; the name alone (often just "default") does not identify
+        // it. Brackets are a fixed 4-column field ("[NN]"), enough for real numeric ids.
+        constexpr int kIdField = 4; // "[NN]"
+        const int name_budget = kTabWidth - 1 - kIdField - 1 - 1; // icon + [id] + gap + leading space
+        std::string id = tabs[i].id.substr(0, (size_t)(kIdField - 2)); // clip inside brackets
+        std::string id_field = "[" + id + "]";
+        id_field.append((size_t)(kIdField - (int)id_field.size()), ' ');
         std::string short_name = name.substr(0, (size_t)name_budget);
         short_name.append((size_t)(name_budget - (int)short_name.size()), ' ');
-        const std::string label = id + " " + short_name;
+        const std::string label = id_field + " " + short_name;
 
         const ::ftxui::Color bg = active ? selected_bg : band_bg;
         // bufferline's thin separator between tabs. Its background follows the tab on its RIGHT:
