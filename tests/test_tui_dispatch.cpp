@@ -337,9 +337,8 @@ void TestSessionTabsRender(edc::TUIWindow &win)
     Check(Has(frame, "BTAB_ACT"), "active tab 名字上屏");
     Check(Has(frame, "BTAB_OTH"), "另一个 tab 名字也上屏");
 
-    // nvim-style chrome band: the row shares the chat surface, inactive labels are grey, and only
-    // the selected tab gets a clearly brighter block. A rule below the band separates chrome from
-    // content. Read colours/glyphs from a real Screen (m153).
+    // Chrome band on the darker backdrop: the row stands apart from the chat's pane_bg by using
+    // window_bg, inactive labels are grey, and the selected tab is a clearly brighter block.
     auto screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
     for (int pass = 0; pass < 3; pass++)
     {
@@ -347,7 +346,7 @@ void TestSessionTabsRender(edc::TUIWindow &win)
         ::ftxui::Render(screen, win.OnRender());
     }
     const auto &pal = edc::style::palette();
-    const ftxui::Color selected_bg = ftxui::Color::Interpolate(0.25f, pal.pane_bg, pal.text);
+    const ftxui::Color selected_bg = ftxui::Color::Interpolate(0.34f, pal.window_bg, pal.text);
     const size_t a = frame.find("BTAB_ACT");
     const size_t b = frame.find("BTAB_OTH");
     bool active_filled = false, active_bold = false;
@@ -363,11 +362,12 @@ void TestSessionTabsRender(edc::TUIWindow &win)
         for (size_t x = b; x < b + std::string("BTAB_OTH").size() && x < (size_t)screen.dimx(); ++x)
         {
             const auto &c = screen.CellAt((int)x, 0);
-            if (c.background_color == pal.pane_bg) inactive_on_band = true;
+            if (c.background_color == pal.window_bg) inactive_on_band = true;
             if (c.foreground_color == pal.text_dim) inactive_dim_ink = true;
         }
     Check(active_filled && active_bold, "active tab = 更亮底色块 + 加粗 (nvim TabLineSel)");
-    Check(inactive_on_band && inactive_dim_ink, "inactive tab = 同正文底色 + 灰字 (nvim TabLine)");
+    Check(inactive_on_band && inactive_dim_ink, "inactive tab = 深色带底 + 灰字 (nvim TabLine)");
+    Check(pal.window_bg != pal.pane_bg, "tab 带底色(window_bg) 与 chat 底色(pane_bg) 有色差");
 
     bool indicator = false, indicator_accent = false, thin_sep = false;
     for (int x = 0; x < screen.dimx(); ++x)

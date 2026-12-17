@@ -1194,18 +1194,18 @@ void TUIWindow::TickAnimations()
 {
     const auto &pal = style::palette();
     const auto &tabs = session_model_->tabs();
-    // A top "chrome" band in its own row, like nvim's tabline: the band shares the editor
-    // background (Text/bg), inactive labels are grey (TabLine/grey), and only the selected tab
-    // gets a clearly brighter block (TabLineSel's bg_highlight) with bright bold text. Tabs are
-    // joined by a thin separator (bufferline's separator_style="thin") -- nvim draws no rule
-    // beneath the band; the band's own row is the boundary.
+    // A top "chrome" band in its own row. It uses the BACKDROP colour (window_bg), which is a
+    // visible step darker than the chat's pane_bg, so the band reads as navigation chrome rather
+    // than more conversation text -- this is the boundary nvim gets from the terminal edge.
+    // Inactive labels are grey, the selected tab is a clearly brighter block with bright bold
+    // text, and tabs are joined by a thin separator (bufferline's separator_style="thin").
     if (tabs.empty())
-        return ::ftxui::text("") | ::ftxui::bgcolor(pal.pane_bg);
+        return ::ftxui::text("") | ::ftxui::bgcolor(pal.window_bg);
 
     constexpr int kTabWidth = 18;
-    const ::ftxui::Color band_bg = pal.pane_bg;                            // same surface as the chat
-    const ::ftxui::Color selected_bg = ::ftxui::Color::Interpolate(0.25f, pal.pane_bg, pal.text);
-    const ::ftxui::Color inactive_fg = pal.text_dim;                       // nvim TabLine grey
+    const ::ftxui::Color band_bg = pal.window_bg;                          // darker than the chat surface
+    const ::ftxui::Color selected_bg = ::ftxui::Color::Interpolate(0.34f, pal.window_bg, pal.text);
+    const ::ftxui::Color inactive_fg = pal.text_dim;                       // grey on the dark band
 
     ::ftxui::Elements cells;
     for (size_t i = 0; i < tabs.size(); i++)
