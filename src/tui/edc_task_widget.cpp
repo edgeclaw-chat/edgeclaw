@@ -27,10 +27,10 @@ bool StateIsProcessing(const std::string &state)
 // style::kBlockGlyph is the same glyph the working bar is made of.
 constexpr const char *kStateDot = "●";
 constexpr const char *kActiveMarker = style::kBlockGlyph;
-constexpr const char *kInterruptedMarker = "□"; /* the process went down underneath it */
-constexpr const char *kStoppedMarker = "×";     /* the user stopped it */
-constexpr const char *kSkippedMarker = "–";     /* `||`: the branch is not taken */
-constexpr const char *kBlockedMarker = "⊘";     /* a dependency ended without producing */
+constexpr const char *kInterruptedMarker = "󰅙"; /* U+F0159: the process went down underneath it */
+constexpr const char *kStoppedMarker = "󰙦";     /* U+F0666: the user stopped it */
+constexpr const char *kSkippedMarker = "";     /* U+F517: `||`: the branch is not taken */
+constexpr const char *kBlockedMarker = "󰂭";     /* U+F00AD: a dependency ended without producing */
 /* Finished while the user was not looking at it. A glyph of its own rather than a
  * colour change: the colour already says which state the task is in, and two signals
  * in one cell would overwrite each other. */

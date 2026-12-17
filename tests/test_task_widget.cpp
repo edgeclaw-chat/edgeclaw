@@ -39,10 +39,10 @@ constexpr int kW = 40;
 constexpr int kH = 20;
 constexpr const char *kDot = "●";
 constexpr const char *kBlock = edc::style::kBlockGlyph; // the working bar's own block
-constexpr const char *kHollow = "□";                     // INTERRUPTED's marker
-constexpr const char *kStopped = "×";                    // the user stopped it
-constexpr const char *kSkipped = "–";                    // `||` said this branch is not taken
-constexpr const char *kBlocked = "⊘";                    // a dependency ended without producing
+constexpr const char *kHollow = "󰅙";                    // INTERRUPTED's marker (U+F0159)
+constexpr const char *kStopped = "󰙦";                   // the user stopped it (U+F0666)
+constexpr const char *kSkipped = "";                   // `||` said this branch is not taken (U+F517)
+constexpr const char *kBlocked = "󰂭";                   // a dependency ended without producing (U+F00AD)
 
 bool IsMarker(const std::string &s)
 {
@@ -220,9 +220,9 @@ void TestMarkerPerStateInItsColor(void)
 
 void TestInterruptedWearsTheHollowSquare(void)
 {
-    std::cout << "an INTERRUPTED task wears the hollow square, in its own orange\n";
+    std::cout << "an INTERRUPTED task wears its nerd-font glyph, in its own orange\n";
 
-    // The interrupted row is deliberately NOT the active one: the hollow square follows
+    // The interrupted row is deliberately NOT the active one: the glyph follows
     // the state, the block follows the flag, and the two must not be confused.
     const std::vector<TaskSpec> specs = {
         {"1", "IDLE", "idle"}, {"2", "INTERRUPTED", "interrupted"}, {"3", "ERROR", "failed"},
@@ -236,7 +236,7 @@ void TestInterruptedWearsTheHollowSquare(void)
     if (markers.size() == 3)
     {
         Check(screen.CellAt(markers[1].first, markers[1].second).character == kHollow,
-              "INTERRUPTED wears the hollow square (not the active block, not the dot)");
+              "INTERRUPTED wears its nerd-font glyph (not the active block, not the dot)");
         Check(screen.CellAt(markers[2].first, markers[2].second).character == kDot,
               "ERROR keeps the dot -- that is what tells the two apart");
         // Colour AND shape say it: orange (interrupted) versus red (failed). They used to
