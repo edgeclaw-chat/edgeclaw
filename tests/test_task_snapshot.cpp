@@ -24,6 +24,11 @@ namespace
 
 int g_failures = 0;
 
+constexpr const char *kUpload = "";    // U+F093
+constexpr const char *kDownload = "";  // U+F019
+constexpr const char *kCacheHit = "";  // U+F49B
+constexpr const char *kCtx = "󰆼";       // U+F01BC
+
 void Check(bool ok, const std::string &what)
 {
     if (ok)
@@ -354,10 +359,13 @@ void TestParsedSnapshotRenders()
           "the system group starts folded (its fold tasks are one click away, not in the tree)");
     Check(frame.find("2 groups") != std::string::npos && frame.find("3 tasks") != std::string::npos,
           "the header counts both groups and all three tasks");
-    Check(frame.find("↑70 ↓30") != std::string::npos,
+    Check(frame.find(std::string(kUpload) + " 70") != std::string::npos &&
+              frame.find(std::string(kDownload) + " 30") != std::string::npos,
           "the group's usage line reaches the frame (input / output)");
-    Check(frame.find("30.0%") != std::string::npos, "and the hit rate derived from cached / input");
-    Check(frame.find("ctx 4.1k") != std::string::npos, "and the current context width (anchored: no mark)");
+    Check(frame.find(std::string(kCacheHit) + " 30.0%") != std::string::npos,
+          "and the hit rate derived from cached / input");
+    Check(frame.find(std::string(kCtx) + " 4.1k") != std::string::npos,
+          "and the current context width (anchored: no mark)");
     /* The estimated mark (`ctx ~…`) is covered by test_task_widget's footer case:
      * a folded group draws no footer, and the system group is folded here. */
 }
