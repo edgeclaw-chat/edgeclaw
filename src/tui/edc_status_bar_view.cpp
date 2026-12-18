@@ -227,6 +227,30 @@ std::string StatusBarView::CurrentDir() const
     return ::getcwd(cwd_buf, sizeof(cwd_buf)) ? ShortenHome(cwd_buf) : std::string();
 }
 
+::ftxui::Element StatusBarView::RightElements(int left_width)
+{
+    const auto &pal = style::palette();
+    const int pane_w = terminal_->width() - sidebar_width_() - 2;
+    const bool sandbox_on = sandbox_enabled_();
+    const std::string cache = CacheText(cache_prompt_, cache_hit_);
+    const std::string ctx = ContextText(ctx_tokens_, ctx_estimated_, context_window_ ? context_window_() : 0);
+    // Fake a short left text of |left_width| so the same drop policy applies to the caller's row.
+    const std::string left(left_width, 'x');
+    const auto fields = RightFields(pane_w, left, model_, cache, ctx, sandbox_on);
+
+    const ::ftxui::Color &chrome_icon = pal.accent;
+    ::ftxui::Elements out;
+    for (const auto &f : fields)
+    {
+        const ::ftxui::Color icon_col = f.bad ? pal.error : f.warn ? pal.warn : f.good ? pal.ok : chrome_icon;
+        out.push_back(::ftxui::text("  " + f.icon) | ::ftxui::color(icon_col));
+        if (!f.text.empty())
+            out.push_back(::ftxui::text(" " + f.text) | ::ftxui::color(pal.text));
+    }
+    out.push_back(::ftxui::text(" ") | ::ftxui::color(pal.text));
+    return ::ftxui::hbox(std::move(out));
+}
+
 ::ftxui::Element StatusBarView::Draw(const Frame &)
 {
     const auto &pal = style::palette();

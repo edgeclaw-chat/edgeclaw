@@ -63,6 +63,19 @@ static void test_normalize_alt_enter(void)
     CHECK(Normalize(Event::Special("\x1b[27;3;13~")) == "<A-CR>", "xterm modifyOtherKeys");
 }
 
+static void test_normalize_ctrl_digit(void)
+{
+    std::printf("\n-- Ctrl+digit session-jump keys across encodings --\n");
+    // xterm/kitty modifyOtherKeys (the form FromChord emits), the '~' variant, and CSI-u.
+    CHECK(Normalize(Event::Special("\x1b[1;5" "1")) == "<C-1>", "ESC[1;51 -> <C-1>");
+    CHECK(Normalize(Event::Special("\x1b[1;5" "9")) == "<C-9>", "ESC[1;59 -> <C-9>");
+    CHECK(Normalize(Event::Special("\x1b[1;5" "5")) == "<C-5>", "ESC[1;55 -> <C-5>");
+    CHECK(Normalize(Event::Special("\x1b[1;5" "3" "~")) == "<C-3>", "ESC[1;53~ -> <C-3>");
+    CHECK(Normalize(Event::Special("\x1b[2;5u")) == "<C-2>", "CSI-u ESC[2;5u -> <C-2>");
+    // Non-digit and out-of-range must not be guessed.
+    CHECK(Normalize(Event::Special("\x1b[1;5" "0")).empty(), "Ctrl+0 is not a jump key");
+}
+
 static void test_normalize_unmappable(void)
 {
     std::printf("\n-- unmappable events are not guessed --\n");
@@ -87,13 +100,16 @@ static void test_defaults(void)
     Keymap km;
     km.LoadFromDefaults();
     CHECK(!km.empty(), "keymap loaded");
-    CHECK(km.Resolve(Scope::Normal, "<C-PageDown>") == edc::keymap::action::kSessionNext,
+    CHECK(km.Resolve(Scope::Normal, "<C-N>") == edc::keymap::action::kSessionNext,
           "default next-tab binding resolves");
-    CHECK(km.Resolve(Scope::Normal, "<C-PageUp>") == edc::keymap::action::kSessionPrev,
+    CHECK(km.Resolve(Scope::Normal, "<C-P>") == edc::keymap::action::kSessionPrev,
           "default prev-tab binding resolves");
+    CHECK(km.Resolve(Scope::Normal, "<C-PageDown>").empty(), "Ctrl+PageDown is no longer bound");
+    CHECK(km.Resolve(Scope::Normal, "<C-PageUp>").empty(), "Ctrl+PageUp is no longer bound");
+    CHECK(km.Resolve(Scope::Normal, "<C-1>").empty(), "Ctrl+digit jump shortcuts are removed");
     CHECK(km.Resolve(Scope::Normal, "<CR>") == edc::keymap::action::kSubmit, "submit default resolves");
     CHECK(km.Resolve(Scope::Palette, "<Up>") == "palette.up", "palette scope has its own binding");
-    CHECK(km.ChordFor(Scope::Normal, edc::keymap::action::kSessionNext) == "<C-PageDown>", "reverse lookup works");
+    CHECK(km.ChordFor(Scope::Normal, edc::keymap::action::kSessionNext) == "<C-N>", "reverse lookup works");
     CHECK(km.DefaultChordFor("submit") == "<CR>", "default chord lookup works");
     CHECK(!km.IsStaleDefault(Scope::Normal, "<CR>"), "an unmodified default is not stale");
 
@@ -116,6 +132,7 @@ int main(void)
 {
     test_normalize_named();
     test_normalize_alt_enter();
+    test_normalize_ctrl_digit();
     test_normalize_unmappable();
     test_from_chord_roundtrip();
     test_defaults();

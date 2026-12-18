@@ -1268,12 +1268,23 @@ static void test_real_v22_to_v23(void)
     CHECK(query_int64(db, "SELECT is_open FROM sessions WHERE session_id=1") == 1, "active session is open");
     CHECK(query_int64(db, "SELECT is_open FROM sessions WHERE session_id=2") == 0, "background session stays closed");
     CHECK(query_int64(db, "SELECT count(*) FROM sessions") == 2, "both session rows survive (data preserved)");
-    /* The same run also crosses v23 -> v24, which seeds the key bindings table. */
+    /* The same run also crosses v23 -> v24 (seed), v24 -> v25 (rebind) and v25 -> v26 (drop jumps). */
     {
         int defs = 0;
         edc_keybinding_defaults(&defs);
         CHECK(query_int64(db, "SELECT count(*) FROM keybindings") == defs,
-              "v24 seeds the full default keymap on upgrade");
+              "the full default keymap is seeded on upgrade");
+        char chord[64] = {0};
+        query_text(db, "SELECT chord FROM keybindings WHERE action_id='session.next'", chord, sizeof chord);
+        CHECK(strcmp(chord, "<C-N>") == 0, "v25 rebinds session.next to <C-N>");
+        query_text(db, "SELECT chord FROM keybindings WHERE action_id='session.prev'", chord, sizeof chord);
+        CHECK(strcmp(chord, "<C-P>") == 0, "v25 rebinds session.prev to <C-P>");
+        CHECK(query_int64(db, "SELECT count(*) FROM keybindings WHERE action_id='session.new'") == 0,
+              "v25 removes the session.new shortcut");
+        CHECK(query_int64(db, "SELECT count(*) FROM keybindings WHERE action_id='help'") == 0,
+              "v25 removes the never-fireable help shortcut");
+        CHECK(query_int64(db, "SELECT count(*) FROM keybindings WHERE action_id LIKE 'session.jump_%'") == 0,
+              "v26 removes the digit jump shortcuts");
     }
     sqlite3_close(db);
     drop_dir();

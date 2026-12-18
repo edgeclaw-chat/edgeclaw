@@ -431,10 +431,10 @@ struct TestClock : public edc::port::IClock
     }
 };
 
-// The row the view actually draws: the bar, then the elapsed label, then the stop hint.
+// The row the view actually draws: the bar, then the elapsed label, then an optional right side.
 void TestViewRowShowsElapsedAndStopHint()
 {
-    std::cout << "the working row carries the elapsed label and the stop hint\n";
+    std::cout << "the working row carries the elapsed label then the stop hint\n";
     auto clock = std::make_shared<TestClock>();
     edc::ui::WorkingIndicatorView view(clock);
     view.Restart();
@@ -443,8 +443,27 @@ void TestViewRowShowsElapsedAndStopHint()
     auto screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kScreenWidth), ::ftxui::Dimension::Fixed(1));
     ::ftxui::Render(screen, view.Render());
     const std::string row = screen.ToString();
-    Check(row.find("3m12s") != std::string::npos, "the elapsed duration is drawn");
-    Check(row.find("Esc to stop") != std::string::npos, "the stop hint is drawn");
+    const size_t at_elapsed = row.find("3m12s");
+    const size_t at_stop = row.find("Esc to stop");
+    Check(at_elapsed != std::string::npos, "the elapsed duration is drawn");
+    Check(at_stop != std::string::npos, "the stop hint is drawn");
+    Check(at_elapsed != std::string::npos && at_stop > at_elapsed, "the stop hint follows the elapsed time");
+}
+
+// The right end can carry injected content (the status-bar nerd icons in the app).
+void TestViewRowShowsInjectedRight()
+{
+    std::cout << "the working row shows injected right-hand content\n";
+    auto clock = std::make_shared<TestClock>();
+    edc::ui::WorkingIndicatorView view(clock);
+    view.Restart();
+    view.SetRight([] { return ::ftxui::text("RIGHT") | ::ftxui::color(::ftxui::Color::Red); });
+
+    auto screen = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kScreenWidth), ::ftxui::Dimension::Fixed(1));
+    ::ftxui::Render(screen, view.Render());
+    const std::string row = screen.ToString();
+    Check(row.find("RIGHT") != std::string::npos, "the injected right content is drawn");
+    Check(row.find("Esc to stop") != std::string::npos, "the stop hint is still drawn next to the elapsed time");
 }
 
 // The same transient hint the footer shows (this row replaces the footer while busy).
@@ -470,7 +489,6 @@ void TestViewRowShowsTheTransientHint()
     }
     const size_t at = line.find("Ctrl+C again to quit");
     Check(at != std::string::npos, "the hint is drawn");
-    Check(line.find("Esc to stop") != std::string::npos, "the stop hint survives next to it");
     if (at != std::string::npos)
     {
         const ::ftxui::Cell &c = screen.CellAt(static_cast<int>(at), 0);
@@ -517,6 +535,7 @@ int main()
     TestRowIsOneLineTall();
     TestElapsedLabel();
     TestViewRowShowsElapsedAndStopHint();
+    TestViewRowShowsInjectedRight();
     TestViewRowShowsTheTransientHint();
 
     if (g_failures == 0)

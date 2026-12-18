@@ -96,6 +96,11 @@ class StatusBarView : public Widget
     static std::vector<Field> RightFields(int pane_width, const std::string &left, const std::string &model,
                                           const std::string &cache, const std::string &ctx, bool sandbox_on);
 
+    // The right-end nerd-icon fields as elements (same colouring as the footer). The working
+    // indicator row uses this to keep the status icons visible while a task runs, instead of
+    // showing a stop hint. |left_width| is the width already used on that row's left side.
+    ::ftxui::Element RightElements(int left_width);
+
   protected:
     ::ftxui::Element Draw(const Frame &frame) override;
 

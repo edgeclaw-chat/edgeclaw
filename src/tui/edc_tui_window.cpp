@@ -308,6 +308,9 @@ TUIWindow::TUIWindow(int sandbox_override, int memo_extract_override, int mcp_ov
         session_model_, terminal_, [this] { return app_ && app_->SandboxEnabled(); },
         [this] { return sidebar_visible_ ? sidebar_width_ : 0; },
         [this] { return app_ ? app_->ContextWindow() : 0; });
+    // The working row replaces the footer while a task runs. Keep the footer's right-end nerd
+    // icons on that row too, instead of a "Esc to stop" hint that duplicated the status bar.
+    working_indicator_->SetRight([this] { return status_bar_->RightElements(/*left_width=*/20); });
 
     // Multiline chat draft with soft (visual) wrapping. Long unbroken lines
     // wrap onto following rows instead of overflowing the input width;
@@ -913,8 +916,6 @@ bool TUIWindow::HandleKeymapAction(const std::string &action, const std::string 
 {
     (void)chord;
     using edc::keymap::action::kSessionClose;
-    using edc::keymap::action::kSessionJumpPrefix;
-    using edc::keymap::action::kSessionNew;
     using edc::keymap::action::kSessionNext;
     using edc::keymap::action::kSessionPrev;
 
@@ -949,35 +950,9 @@ bool TUIWindow::HandleKeymapAction(const std::string &action, const std::string 
         return true;
     }
 
-    if (action.compare(0, strlen(kSessionJumpPrefix), kSessionJumpPrefix) == 0)
-    {
-        const std::string digit = action.substr(strlen(kSessionJumpPrefix));
-        if (digit.size() == 1 && digit[0] >= '1' && digit[0] <= '9')
-        {
-            const size_t idx = (size_t)(digit[0] - '1');
-            if (idx < tabs.size())
-                send("/session switch " + tabs[idx].id);
-            return true;
-        }
-    }
-
-    if (action == kSessionNew)
-    {
-        // Bind the new session to the current workdir when known; else let /session new use cwd.
-        const std::string wd = session_model_->workdir();
-        send(wd.empty() ? "/session new ." : ("/session new " + wd));
-        return true;
-    }
-
     if (action == kSessionClose)
     {
         send("/session close");
-        return true;
-    }
-
-    if (action == edc::keymap::action::kHelp)
-    {
-        send("/keymap list");
         return true;
     }
 
@@ -1230,8 +1205,8 @@ void TUIWindow::TickAnimations()
         // covers the tab's full width with no dark sliver on its left edge.
         if (i > 0)
             cells.push_back(::ftxui::text("▏") | ::ftxui::color(pal.line_dim) | ::ftxui::bgcolor(bg));
-        // Pure white + bold for the active label, brighter than the theme's normal text (a muted
-        // blue-white on tokyonight). The shell icon wears the theme accent -- the same dominant
+        // Pure white + bold italic for the active label, brighter than the theme's normal text (a
+        // muted blue-white on tokyonight). The shell icon wears the theme accent -- the same dominant
         // colour the rest of the UI marks as "current" -- instead of an unrelated markdown-heading
         // hue. Inactive stays grey.
         const ::ftxui::Color fg = active ? ::ftxui::Color::RGB(255, 255, 255) : inactive_fg;
@@ -1245,7 +1220,7 @@ void TUIWindow::TickAnimations()
         else
             cells.push_back(::ftxui::text(kIdleIcon) |
                             ::ftxui::color(active ? pal.accent : inactive_fg) | ::ftxui::bgcolor(bg));
-        cells.push_back((active ? ::ftxui::text(" " + label) | ::ftxui::bold
+        cells.push_back((active ? ::ftxui::text(" " + label) | ::ftxui::bold | ::ftxui::italic
                                 : ::ftxui::text(" " + label)) |
                         ::ftxui::color(fg) | ::ftxui::bgcolor(bg));
     }

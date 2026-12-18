@@ -945,6 +945,67 @@ static bool verify_v24(sqlite3 *db, char *err, size_t cap)
     return true;
 }
 
+/* v25: retire the session.new shortcut and rebind session navigation to keys that do not need
+ * PageUp/PageDown. Also drop the never-fireable help binding (Ctrl-H is read as Backspace).
+ * Only default rows are touched; a user's own overrides are left alone. session.new must be
+ * deleted before session.next takes <C-N>, or the UNIQUE(scope,chord) index rejects the update. */
+static bool step_v24_to_v25(sqlite3 *db, char *err, size_t cap)
+{
+    if (!run_sql(db,
+                 "DELETE FROM keybindings WHERE action_id='session.new' AND is_default=1;"
+                 "DELETE FROM keybindings WHERE action_id='help' AND is_default=1;"
+                 "UPDATE keybindings SET chord='<C-N>' WHERE action_id='session.next' AND is_default=1;"
+                 "UPDATE keybindings SET chord='<C-P>' WHERE action_id='session.prev' AND is_default=1;",
+                 "rebind session navigation (v25)", err, cap))
+        return false;
+    return true;
+}
+
+static bool verify_v25(sqlite3 *db, char *err, size_t cap)
+{
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(db, "SELECT chord FROM keybindings WHERE action_id='session.next'", -1, &st, NULL) !=
+        SQLITE_OK)
+    {
+        set_err(err, cap, "v25: cannot read session.next binding");
+        return false;
+    }
+    const int rc = sqlite3_step(st);
+    const bool ok = rc == SQLITE_ROW && strcmp((const char *)sqlite3_column_text(st, 0), "<C-N>") == 0;
+    sqlite3_finalize(st);
+    if (!ok)
+    {
+        set_err(err, cap, "v25: session.next is not bound to <C-N>");
+        return false;
+    }
+    return true;
+}
+
+/* v26: remove the digit jump shortcuts. Ctrl+digit is unusable on terminals that send it as a
+ * bare ESC (indistinguishable from Escape); session navigation is served by <C-N>/<C-P>. Only
+ * default rows are removed, so a user's own rebind of an action is untouched. */
+static bool step_v25_to_v26(sqlite3 *db, char *err, size_t cap)
+{
+    if (!run_sql(db,
+                 "DELETE FROM keybindings WHERE action_id LIKE 'session.jump_%' AND is_default=1;",
+                 "remove digit jump shortcuts (v26)", err, cap))
+        return false;
+    return true;
+}
+
+static bool verify_v26(sqlite3 *db, char *err, size_t cap)
+{
+    sqlite3_int64 n = -1;
+    if (!query_one_int(db, "SELECT count(*) FROM keybindings WHERE action_id LIKE 'session.jump_%'", &n, err, cap))
+        return false;
+    if (n != 0)
+    {
+        set_err(err, cap, "v26: digit jump shortcuts still present");
+        return false;
+    }
+    return true;
+}
+
 static const struct edc_migration EDC_MIGRATIONS[] = {
     {7, step_v7_to_v8, verify_v8},
     {8, step_v8_to_v9, verify_v9},
@@ -963,6 +1024,8 @@ static const struct edc_migration EDC_MIGRATIONS[] = {
     {21, step_v21_to_v22, verify_v22},
     {22, step_v22_to_v23, verify_v23},
     {23, step_v23_to_v24, verify_v24},
+    {24, step_v24_to_v25, verify_v25},
+    {25, step_v25_to_v26, verify_v26},
     {0, NULL, NULL},
 };
 

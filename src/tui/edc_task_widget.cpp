@@ -21,7 +21,10 @@ bool StateIsProcessing(const std::string &state)
 }
 
 // A task's marker in the tree: one shape per meaning. Selection order:
-//   end reason (why it is over) > state glyph > active > unread > plain dot.
+//   unread > end reason (why it is over) > state glyph > active > plain dot.
+// Unread leads because a finished task's state glyph (e.g. COMPLETED's 󰗡) would otherwise
+// always hide the "you have not seen this output" marker -- and unread tasks are by
+// definition terminal. Once read, the normal end/state glyph shows through again.
 // The tint (TaskStateColor / the breath for processing states) carries the mood;
 // the shape carries the meaning, so two states that share a colour still read apart.
 // Every glyph is one terminal cell (kMarkerCells), which the layout depends on.
@@ -147,18 +150,18 @@ std::string FormatGroupUsage(long long prompt, long long completion, long long c
         s += part;
     };
     if (prompt > 0)
-        add(std::string("") + FormatTokens(prompt)); // U+F093 upload
+        add(std::string(" ") + FormatTokens(prompt)); // U+F093 upload
     if (completion > 0)
-        add(std::string("") + FormatTokens(completion)); // U+F019 download
+        add(std::string(" ") + FormatTokens(completion)); // U+F019 download
     if (prompt > 0 && cached > 0)
     {
         char rate[32];
         std::snprintf(rate, sizeof(rate), "%.1f%%",
                       100.0 * static_cast<double>(cached) / static_cast<double>(prompt));
-        add(std::string(kCacheHitIcon) + rate);
+        add(std::string(kCacheHitIcon) + " " + rate);
     }
     if (ctx > 0)
-        add(std::string(kCtxIcon) + (ctx_estimated ? "~" : "") + FormatTokens(ctx));
+        add(std::string(kCtxIcon) + " " + (ctx_estimated ? "~" : "") + FormatTokens(ctx));
     return s;
 }
 
@@ -375,8 +378,23 @@ int TaskWidget::RowWidth() const
             if (g.kind == GroupKind::System && g.orphaned)
                 core += " ~";
 
+            // A group is "unread" when any member finished while the user was not looking.
+            // Surface that on the header itself so a FOLDED group still tells which one has
+            // unseen output -- the member markers are hidden while folded.
+            bool group_unread = false;
+            for (const auto &t : g.tasks)
+                if (t.unread)
+                {
+                    group_unread = true;
+                    break;
+                }
+
             const std::string arrow = expanded ? "▾ " : "▸ ";
-            const int core_budget = row_width - kRightPad - StringWidth(arrow) - 1;
+            // An unread group carries a marker between its id and its title: "[id]  <desc>".
+            // It costs two cells (icon + trailing space), taken out of the title's budget.
+            const std::string unread = group_unread ? std::string(kUnreadMarker) + " " : "";
+            const int unread_cells = StringWidth(unread);
+            const int core_budget = row_width - kRightPad - StringWidth(arrow) - unread_cells - 1;
             // Fit id prefix and title together; drop the prefix first if tight so the title
             // keeps its room.
             const int prefix_cells = StringWidth(id_prefix);
@@ -395,13 +413,17 @@ int TaskWidget::RowWidth() const
             // command handle but is NOT singled out: arrow, id and title share one colour AND
             // one (bold) weight, so the row reads as a single line, not an id plus a label.
             const ::ftxui::Color title_color = g.fg ? pal.accent : pal.text_dim;
-            lines.push_back(hbox({
-                                text(arrow) | bold | color(title_color),
-                                text(visible_prefix) | bold | color(title_color),
-                                text(visible_core) | flex | bold | color(title_color),
-                                text(std::string(kRightPad, ' ')),
-                            }) |
-                            reflect(group_header_boxes_[i]));
+            ::ftxui::Elements header_elems = {
+                text(arrow) | bold | color(title_color),
+                text(visible_prefix) | bold | color(title_color),
+            };
+            // The unread marker wears the accent hue (not warn -- yellow reads as "error"):
+            // it marks "new output to read", a neutral highlight, and sits left of the title.
+            if (group_unread)
+                header_elems.push_back(text(unread) | color(pal.accent) | bold);
+            header_elems.push_back(text(visible_core) | flex | bold | color(title_color));
+            header_elems.push_back(text(std::string(kRightPad, ' ')));
+            lines.push_back(hbox(std::move(header_elems)) | reflect(group_header_boxes_[i]));
 
             if (!expanded)
                 continue;
@@ -411,11 +433,11 @@ int TaskWidget::RowWidth() const
                 // Indent, the marker glyph and the task id; the description is
                 // appended separately so its length can be measured against the
                 // row width.
-                const char *marker = EndMarker(t.end, t.state);
+                const char *marker = t.unread ? kUnreadMarker : EndMarker(t.end, t.state);
                 if (!marker)
                     marker = StateMarker(t.state);
                 if (!marker)
-                    marker = t.is_active ? kActiveMarker : (t.unread ? kUnreadMarker : kStateDot);
+                    marker = t.is_active ? kActiveMarker : kStateDot;
                 const std::string head = " " + t.task_id;
                 std::string left = head;
 
@@ -429,9 +451,12 @@ int TaskWidget::RowWidth() const
                         left += "  " + TruncateToWidth(t.description, budget);
                 }
 
-                // Only the marker is tinted; a processing task breathes.
-                const ::ftxui::Color tint = StateIsProcessing(t.state) ? style::breath_accent(breath_ms_)
-                                                                       : style::TaskStateColor(pal, t.state);
+                // Only the marker is tinted; a processing task breathes. An unread marker wears
+                // the accent (a neutral "new output" highlight -- warn yellow reads as an error),
+                // otherwise the tint carries the state's mood.
+                const ::ftxui::Color tint = t.unread ? pal.accent
+                                              : StateIsProcessing(t.state) ? style::breath_accent(breath_ms_)
+                                                                           : style::TaskStateColor(pal, t.state);
                 lines.push_back(hbox({
                                     text("  " + std::string(marker)) | color(tint),
                                     // The task id + description is body text: use the

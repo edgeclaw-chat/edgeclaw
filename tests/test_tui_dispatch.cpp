@@ -368,7 +368,7 @@ void TestSessionTabsRender(edc::TUIWindow &win)
     const ftxui::Color selected_bg = ftxui::Color::Interpolate(0.34f, pal.window_bg, pal.text);
     const size_t a = frame.find("BTAB_ACT");
     const size_t b = frame.find("BTAB_OTH");
-    bool active_filled = false, active_bold = false, active_white_ink = false;
+    bool active_filled = false, active_bold = false, active_italic = false, active_white_ink = false;
     bool inactive_on_band = false, inactive_dim_ink = false;
     if (a != std::string::npos)
         for (size_t x = a; x < a + std::string("BTAB_ACT").size() && x < (size_t)screen.dimx(); ++x)
@@ -376,6 +376,7 @@ void TestSessionTabsRender(edc::TUIWindow &win)
             const auto &c = screen.CellAt((int)x, 0);
             if (c.background_color == selected_bg) active_filled = true;
             if (c.bold) active_bold = true;
+            if (c.italic) active_italic = true;
             if (c.foreground_color == ftxui::Color::RGB(255, 255, 255)) active_white_ink = true;
         }
     if (b != std::string::npos)
@@ -386,6 +387,7 @@ void TestSessionTabsRender(edc::TUIWindow &win)
             if (c.foreground_color == pal.text_dim) inactive_dim_ink = true;
         }
     Check(active_filled && active_bold, "active tab = 更亮底色块 + 加粗 (nvim TabLineSel)");
+    Check(active_italic, "active tab 字是 italic");
     Check(active_white_ink, "active tab 字用高亮白色 (nvim TabLineSel)");
     Check(inactive_on_band && inactive_dim_ink, "inactive tab = 深色带底 + 灰字 (nvim TabLine)");
     Check(pal.window_bg != pal.pane_bg, "tab 带底色(window_bg) 与 chat 底色(pane_bg) 有色差");

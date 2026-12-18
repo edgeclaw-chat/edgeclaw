@@ -15,6 +15,7 @@
 #include "ftxui/dom/elements.hpp"
 #include "ftxui/screen/screen.hpp"
 #include <iostream>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -51,6 +52,7 @@ constexpr const char *kToolCalling = "󰖷";                // TOOL_CALLING (U+F
 constexpr const char *kCompleted = "󰗡";                  // COMPLETED (U+F05E1)
 constexpr const char *kError = "";                      // ERROR (U+E654)
 constexpr const char *kCancelled = "󰜺";                  // CANCELLED (U+F073A)
+constexpr const char *kUnreadMarker = "";               // finished unseen (U+F52B)
 constexpr const char *kUpload = "";                     // prompt/input tokens (U+F093)
 constexpr const char *kDownload = "";                   // completion tokens (U+F019)
 constexpr const char *kCacheHit = "";                   // cache hit rate (U+F49B)
@@ -592,8 +594,8 @@ void TestGroupUsageLine(void)
 
     const int header = RowWith(screen, "Group 5");
     const int task_row = RowWith(screen, "work");
-    const int usage = RowWith(screen, std::string(kUpload) + "8.2k  " + kDownload + "1k  " + kCacheHit +
-                                          "75.0%  " + kCtx + "65.5k");
+    const int usage = RowWith(screen, std::string(kUpload) + " 8.2k  " + kDownload + " 1k  " + kCacheHit +
+                                          " 75.0%  " + kCtx + " 65.5k");
     Check(header >= 0, "the group header is drawn");
     Check(task_row > header, "the member row sits under the header");
     Check(usage == task_row + 1, "the usage line closes the group's block (a footer under its members)");
@@ -640,7 +642,7 @@ void TestGroupUsageLine(void)
     folded.SetSnapshot(&snap);
     const std::string folded_frame = FrameText(Render(folded));
     Check(folded_frame.find("work") == std::string::npos, "a folded group draws no member rows");
-    Check(folded_frame.find(std::string(kUpload) + "8.2k") == std::string::npos, "and no usage footer");
+    Check(folded_frame.find(std::string(kUpload) + " 8.2k") == std::string::npos, "and no usage footer");
     Check(folded_frame.find("tok") == std::string::npos, "a folded group shows no total either");
     Check(folded_frame.find("Group 5") != std::string::npos, "the header itself survives (it is the handle that unfolds it)");
 
@@ -652,14 +654,14 @@ void TestGroupUsageLine(void)
     uncached.SetSnapshot(&snap);
     const std::string uncached_frame = FrameText(Render(uncached));
     Check(uncached_frame.find("%") == std::string::npos, "no hit rate when nothing is known to be cached");
-    Check(uncached_frame.find(std::string(kUpload) + "8.2k") != std::string::npos, "the input total is still shown");
+    Check(uncached_frame.find(std::string(kUpload) + " 8.2k") != std::string::npos, "the input total is still shown");
 
     // …and the rate keeps one decimal: 1000 / 8192 is 12.2%, not 12%.
     snap.groups[0].tokens_cached = 1000;
     edc::TaskWidget decimal;
     decimal.SetSnapshot(&snap);
     const std::string decimal_frame = FrameText(Render(decimal));
-    Check(decimal_frame.find(std::string(kCacheHit) + "12.2%") != std::string::npos,
+    Check(decimal_frame.find(std::string(kCacheHit) + " 12.2%") != std::string::npos,
           "the hit rate keeps one decimal");
 
     // The context is marked when it carries an estimate: a number with an
@@ -669,12 +671,12 @@ void TestGroupUsageLine(void)
     snap.groups[0].ctx_estimated = true;
     edc::TaskWidget estimated;
     estimated.SetSnapshot(&snap);
-    Check(FrameText(Render(estimated)).find(std::string(kCtx) + "~65.5k") != std::string::npos,
+    Check(FrameText(Render(estimated)).find(std::string(kCtx) + " ~65.5k") != std::string::npos,
           "an estimated context is drawn with ~");
     snap.groups[0].ctx_estimated = false;
     edc::TaskWidget anchored;
     anchored.SetSnapshot(&snap);
-    Check(FrameText(Render(anchored)).find(std::string(kCtx) + "65.5k") != std::string::npos,
+    Check(FrameText(Render(anchored)).find(std::string(kCtx) + " 65.5k") != std::string::npos,
           "an anchored context is drawn plain");
 
     // A group that has spent nothing draws no footer at all (and no "0 tok" in
@@ -698,6 +700,112 @@ void TestGroupUsageLine(void)
     const std::string fresh_frame = FrameText(Render(w2));
     Check(fresh_frame.find(kUpload) == std::string::npos && fresh_frame.find(kCtx) == std::string::npos,
           "a group that has not spent anything draws no footer");
+}
+
+// A group whose member finished unseen must show the unread marker ON ITS HEADER, even while
+// folded -- that is the only hint the user has about which group holds new output.
+void TestFoldedGroupShowsUnreadMarker(void)
+{
+    auto tree = std::make_shared<edc::model::TaskTreeModel>();
+
+    auto make_snap = [](const char *state) {
+        auto snap = std::make_unique<edc::TaskSnapshot>();
+        snap->session_id = "s";
+        edc::TaskGroup g;
+        g.group_id = "7";
+        edc::TaskInfo t;
+        t.task_id = "42";
+        t.state = state;
+        t.is_active = false; // running in the background: finishing counts as unread
+        g.tasks.push_back(std::move(t));
+        snap->groups.push_back(std::move(g));
+        return snap;
+    };
+
+    auto running = make_snap("PROCESSING");
+    tree->Apply(running.get());
+    auto finished = make_snap("COMPLETED");
+    tree->Apply(finished.get());
+    Check(tree->IsUnread("42"), "fixture: the background finish marks the task unread");
+    Check(!tree->group_expanded("7"), "fixture: the group is folded (no active task)");
+
+    edc::TaskWidget widget(tree);
+    const std::string frame = FrameText(Render(widget));
+    const size_t at_id = frame.find("[7]");
+    const size_t at_icon = frame.find(kUnreadMarker);
+    const size_t at_desc = frame.find("Group 7");
+    Check(at_desc != std::string::npos, "the group header is drawn while folded");
+    Check(at_icon != std::string::npos, "the folded header shows the unread nerd icon");
+    Check(at_id != std::string::npos && at_icon > at_id && at_desc > at_icon,
+          "the unread icon sits between the group id and its description");
+
+    // Once the message is read the marker must go away.
+    tree->MarkRead("42");
+    const std::string read_frame = FrameText(Render(widget));
+    Check(read_frame.find(kUnreadMarker) == std::string::npos,
+          "the unread icon disappears once the task's output has been read");
+}
+
+// Unread leads the completed state glyph: an unseen finished task shows , and only after it is
+// read does its normal COMPLETED glyph 󰗡 show through.
+void TestUnreadBeatsCompletedGlyph(void)
+{
+    auto tree = std::make_shared<edc::model::TaskTreeModel>();
+
+    auto make_snap = [](const char *s42) {
+        auto snap = std::make_unique<edc::TaskSnapshot>();
+        snap->session_id = "s";
+        edc::TaskGroup g;
+        g.group_id = "1";
+        edc::TaskInfo leader; // active -> keeps the group expanded
+        leader.task_id = "1";
+        leader.state = "IDLE";
+        leader.is_active = true;
+        g.tasks.push_back(std::move(leader));
+        edc::TaskInfo bg;
+        bg.task_id = "42";
+        bg.state = s42;
+        bg.is_active = false;
+        g.tasks.push_back(std::move(bg));
+        snap->groups.push_back(std::move(g));
+        return snap;
+    };
+
+    auto running = make_snap("PROCESSING");
+    tree->Apply(running.get());
+    auto finished = make_snap("COMPLETED");
+    tree->Apply(finished.get());
+    Check(tree->IsUnread("42"), "fixture: task 42 finished unseen");
+
+    edc::TaskWidget widget(tree);
+    auto find_marker = [](const ::ftxui::Screen &screen, const std::string &row_text) {
+        const int row = RowWith(screen, row_text);
+        if (row < 0)
+            return std::string();
+        for (int x = 0; x < kW; x++)
+        {
+            const std::string &ch = screen.CellAt(x, row).character;
+            if (ch == kUnreadMarker || ch == kCompleted)
+                return ch;
+        }
+        return std::string();
+    };
+
+    const auto before = Render(widget);
+    Check(find_marker(before, "42") == kUnreadMarker, "unread finished task shows , not 󰗡");
+    {
+        const int row = RowWith(before, "42");
+        bool accent_tinted = false;
+        for (int x = 0; x < kW; x++)
+            if (before.CellAt(x, row).character == kUnreadMarker &&
+                before.CellAt(x, row).foreground_color == edc::style::palette().accent)
+                accent_tinted = true;
+        Check(accent_tinted, "the unread marker wears the accent colour, not warn/state colour");
+    }
+
+    tree->MarkRead("42");
+    const auto after = Render(widget);
+    Check(find_marker(after, "42") == kCompleted, "once read, the task shows its COMPLETED glyph 󰗡");
 }
 
 struct FixedPalette : edc::style::IPalette
@@ -747,6 +855,8 @@ int main()
     TestStateNameIsGone();
     TestSystemGroupGetsItsOwnBlock();
     TestGroupUsageLine();
+    TestFoldedGroupShowsUnreadMarker();
+    TestUnreadBeatsCompletedGlyph();
 
     if (g_failures == 0)
     {

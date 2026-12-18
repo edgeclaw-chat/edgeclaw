@@ -44,11 +44,8 @@ namespace action
 {
 constexpr const char *kSubmit = "submit";
 constexpr const char *kStopTask = "stop_task";
-constexpr const char *kHelp = "help";
 constexpr const char *kSessionNext = "session.next";
 constexpr const char *kSessionPrev = "session.prev";
-constexpr const char *kSessionJumpPrefix = "session.jump_"; // + '1'..'9'
-constexpr const char *kSessionNew = "session.new";
 constexpr const char *kSessionClose = "session.close";
 } // namespace action
 

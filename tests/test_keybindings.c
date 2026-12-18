@@ -170,7 +170,7 @@ static void test_crud(void)
     n = 0;
     edc_state_store_keybinding_list(&rows, &n);
     r = find_row(rows, n, "session.next");
-    CHECK(r && strcmp(r->chord, "<C-PageDown>") == 0, "reset restored the default chord");
+    CHECK(r && strcmp(r->chord, "<C-N>") == 0, "reset restored the default chord");
     CHECK(r && r->is_default, "reset row is marked default again");
     edc_keybinding_rows_free(rows, n);
 

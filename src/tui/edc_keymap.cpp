@@ -134,6 +134,22 @@ std::string Normalize(const ::ftxui::Event &event)
             if (tail == "13~" || tail == "10~")
                 return "<A-CR>";
         }
+
+        // Ctrl+digit: the session jump keys <C-1>..<C-9>. Terminals send these as
+        // ESC[1;5N (xterm/kitty modifyOtherKeys), ESC[1;5N~ (some xterm builds), or
+        // CSI-u ESC[N;5u. FromChord("<C-N>") emits the first form. Match all three so the
+        // binding actually resolves instead of being swallowed as an unknown escape.
+        auto ctrl_digit = [&](char d) -> bool {
+            if (d < '1' || d > '9')
+                return false;
+            return in == std::string("\x1b[1;5") + d ||
+                   in == std::string("\x1b[1;5") + d + "~" ||
+                   (in.size() == 6 && in[0] == 27 && in[1] == '[' && in[2] == d && in[3] == ';' &&
+                    in[4] == '5' && in[5] == 'u');
+        };
+        for (char d = '1'; d <= '9'; d++)
+            if (ctrl_digit(d))
+                return std::string("<C-") + d + ">";
     }
 
     // Ctrl+letter / Alt+letter / Ctrl+Alt+letter constants ftxui exposes.
