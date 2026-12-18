@@ -445,24 +445,6 @@ inline float breath_phase(long long elapsed_ms)
     return 0.5f * (1.0f - static_cast<float>(std::cos(radians)));
 }
 
-// The active task's row highlight: a faint accent wash over the pane surface.
-// It marks "this is the task whose output the chat pane is showing" WITHOUT
-// touching the marker's shape (state glyph) or colour (state mood), and without
-// a font-dependent glyph. Kept deliberately subtle so it reads as a selection
-// band, not as a competing accent like the foreground group's title.
-// Interpolation happens in gamma-2.2 light, so the same fraction lifts a dark
-// pane a lot and a white pane barely at all. Two fractions keep the band equally
-// readable on both palettes (0.14 -> rgb ~54,95,101 on dark; 0.34 -> ~209,239,247
-// on white).
-constexpr float kActiveRowFadeDark = 0.14f;
-constexpr float kActiveRowFadeLight = 0.34f;
-
-inline ::ftxui::Color active_row_bg(const Palette &pal)
-{
-    const float fade = theme::IsLight() ? kActiveRowFadeLight : kActiveRowFadeDark;
-    return ::ftxui::Color::Interpolate(fade, pal.pane_bg, pal.accent);
-}
-
 // Fraction the accent fades towards the pane surface at the trough; the bright
 // end is exactly the theme accent.
 constexpr float kBreathDimFade = 0.85f;
