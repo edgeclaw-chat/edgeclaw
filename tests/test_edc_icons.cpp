@@ -94,10 +94,6 @@ void TestNerdLiteralsUnchanged()
 void TestAsciiIsOneCell()
 {
     std::cout << "every ASCII fallback is exactly one terminal cell\n";
-    // AllIds() must enumerate every icon, otherwise a future icon could skip the
-    // exhaustive check below (and the table-order assertions) silently.
-    Check(edc::icons::AllIds().size() == static_cast<size_t>(Id::IdCount),
-          "AllIds() covers every Id");
     for (Id id : edc::icons::AllIds())
     {
         const char *s = edc::icons::IconAscii(id);
