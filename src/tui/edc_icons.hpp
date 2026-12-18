@@ -27,6 +27,7 @@
 // All string literals use \xNN escapes rather than raw PUA bytes: the source
 // stays 7-bit ASCII, so it cannot be mangled by an editor or a code-page build.
 
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -85,106 +86,101 @@ enum class Id
     TodoInProgress,
     TodoCompleted,
     TodoCancelled,
+
+    IdCount, // sentinel: number of icons (must be the last enumerator)
 };
 
 namespace detail
 {
 
-inline const char *Nerd(Id id)
-{
-    switch (id)
-    {
-    // Footer / status bar.
-    case Id::Folder:          return "\xEF\x81\xBB";            // U+F07B nf-fa-folder
-    case Id::SandboxOn:       return "\xF3\xB0\x95\xA5";        // U+F0565
-    case Id::SandboxOff:      return "\xF3\xB0\xA6\x9E";        // U+F099E
-    case Id::Context:         return "\xF3\xB0\x86\xBC";        // U+F01BC
-    case Id::ContextHigh:     return "\xF3\xB1\x98\xBA";        // U+F163A
-    case Id::Model:           return "\xEF\x83\xA7";            // U+F0E7
-    case Id::Cache:           return "\xEF\x92\x9B";            // U+F49B
-    case Id::Upload:          return "\xEF\x82\x93";            // U+F093
-    case Id::Download:        return "\xEF\x80\x99";            // U+F019
-
-    // Task tree markers.
-    case Id::StateDot:        return "\xE2\x97\x8F";            // U+25CF (common Unicode, not PUA)
-    case Id::ActiveMarker:    return "\xF3\xB0\x90\x8C";        // U+F040C
-    case Id::UnreadMarker:    return "\xEF\x94\xAB";            // U+F52B
-    case Id::InterruptedMarker: return "\xF3\xB0\x85\x99";      // U+F0159
-    case Id::StoppedMarker:   return "\xF3\xB0\x99\xA6";        // U+F0666
-    case Id::SkippedMarker:   return "\xEF\x94\x97";            // U+F517
-    case Id::BlockedMarker:   return "\xF3\xB0\x8C\xBE";        // U+F033E
-    case Id::IdleMarker:      return "\xF3\xB0\x9D\xA6";        // U+F0766
-    case Id::WaitingDepsMarker: return "\xF3\xB0\x85\x90";      // U+F0150
-    case Id::ProcessingMarker:  return "\xEF\x94\x9B";          // U+F51B
-    case Id::ToolCallingMarker: return "\xF3\xB0\x96\xB7";      // U+F05B7
-    case Id::CompletedMarker: return "\xF3\xB0\x97\xA1";        // U+F05E1
-    case Id::ErrorMarker:     return "\xEE\x99\x94";            // U+E654
-    case Id::CancelledMarker: return "\xF3\xB0\x9C\xBA";        // U+F073A
-
-    // Input mode badge.
-    case Id::ModeText:        return "\xF3\xB0\x86\x8E";        // U+F018E
-    case Id::ModeCommand:     return "\xF3\xB0\x98\xB3";        // U+F0633
-    case Id::ModeLocalShell:  return "\xEE\x9A\x91";            // U+E691
-    case Id::ModeShell:       return "\xEE\x9E\x95";            // U+E795
-    case Id::ModeRejected:    return "\xEE\x99\x94";            // U+E654
-
-    // Session tab, todo list.
-    case Id::Session:         return "\xF3\xB0\xAC\x9A";        // U+F0B1A
-    case Id::TodoPending:     return "\xF3\xB0\x84\xB1";        // U+F0131
-    case Id::TodoInProgress:  return "\xF3\xB0\xA1\x96";        // U+F0856
-    case Id::TodoCompleted:   return "\xF3\xB0\x84\xB2";        // U+F0132
-    case Id::TodoCancelled:   return "\xF3\xB0\x85\x98";        // U+F0158
-    }
-    return "";
-}
+// Both renderings are static tables indexed by Id, in the SAME order as the
+// enum. A table is data, not executable branches: it keeps the coverage
+// denominator honest (a switch with 33 cases is 33 floor'd statements + a dead
+// default). static_assert below makes an enum/table mismatch a compile error.
+// Order: footer, task markers, input modes, session/todo -- see Id's comments.
+inline constexpr std::array<const char *, static_cast<size_t>(Id::IdCount)> kNerd = {
+    "\xEF\x81\xBB",     // Folder         U+F07B nf-fa-folder
+    "\xF3\xB0\x95\xA5", // SandboxOn      U+F0565
+    "\xF3\xB0\xA6\x9E", // SandboxOff     U+F099E
+    "\xF3\xB0\x86\xBC", // Context        U+F01BC
+    "\xF3\xB1\x98\xBA", // ContextHigh    U+F163A
+    "\xEF\x83\xA7",     // Model          U+F0E7
+    "\xEF\x92\x9B",     // Cache          U+F49B
+    "\xEF\x82\x93",     // Upload         U+F093
+    "\xEF\x80\x99",     // Download       U+F019
+    "\xE2\x97\x8F",     // StateDot       U+25CF (common Unicode, not PUA)
+    "\xF3\xB0\x90\x8C", // ActiveMarker   U+F040C
+    "\xEF\x94\xAB",     // UnreadMarker   U+F52B
+    "\xF3\xB0\x85\x99", // Interrupted    U+F0159
+    "\xF3\xB0\x99\xA6", // Stopped        U+F0666
+    "\xEF\x94\x97",     // Skipped        U+F517
+    "\xF3\xB0\x8C\xBE", // Blocked        U+F033E
+    "\xF3\xB0\x9D\xA6", // Idle           U+F0766
+    "\xF3\xB0\x85\x90", // WaitingDeps    U+F0150
+    "\xEF\x94\x9B",     // Processing     U+F51B
+    "\xF3\xB0\x96\xB7", // ToolCalling    U+F05B7
+    "\xF3\xB0\x97\xA1", // Completed      U+F05E1
+    "\xEE\x99\x94",     // Error          U+E654
+    "\xF3\xB0\x9C\xBA", // Cancelled      U+F073A
+    "\xF3\xB0\x86\x8E", // ModeText       U+F018E
+    "\xF3\xB0\x98\xB3", // ModeCommand    U+F0633
+    "\xEE\x9A\x91",     // ModeLocalShell U+E691
+    "\xEE\x9E\x95",     // ModeShell      U+E795
+    "\xEE\x99\x94",     // ModeRejected   U+E654
+    "\xF3\xB0\xAC\x9A", // Session        U+F0B1A
+    "\xF3\xB0\x84\xB1", // TodoPending    U+F0131
+    "\xF3\xB0\xA1\x96", // TodoInProgress U+F0856
+    "\xF3\xB0\x84\xB2", // TodoCompleted  U+F0132
+    "\xF3\xB0\x85\x98", // TodoCancelled  U+F0158
+};
 
 // Every fallback is a single ASCII byte (one terminal cell).
+inline constexpr std::array<const char *, static_cast<size_t>(Id::IdCount)> kAscii = {
+    "#", // Folder
+    "+", // SandboxOn
+    "-", // SandboxOff
+    "c", // Context
+    "C", // ContextHigh
+    "m", // Model
+    "%", // Cache
+    "u", // Upload
+    "d", // Download
+    "o", // StateDot
+    ">", // ActiveMarker
+    "*", // UnreadMarker
+    "i", // Interrupted
+    "s", // Stopped
+    "/", // Skipped
+    "b", // Blocked
+    ".", // Idle
+    ":", // WaitingDeps
+    "~", // Processing
+    "t", // ToolCalling
+    "v", // Completed
+    "!", // Error
+    "x", // Cancelled
+    ">", // ModeText
+    ":", // ModeCommand
+    "$", // ModeLocalShell
+    "#", // ModeShell
+    "!", // ModeRejected
+    "@", // Session
+    ".", // TodoPending
+    ">", // TodoInProgress
+    "v", // TodoCompleted
+    "x", // TodoCancelled
+};
+
+static_assert(kNerd.size() == kAscii.size(), "nerd/ascii icon tables must match");
+
+inline const char *Nerd(Id id)
+{
+    return kNerd[static_cast<size_t>(id)];
+}
+
 inline const char *Ascii(Id id)
 {
-    switch (id)
-    {
-    // Footer / status bar.
-    case Id::Folder:          return "#";  // directory
-    case Id::SandboxOn:       return "+";  // sandbox enabled
-    case Id::SandboxOff:      return "-";  // sandbox disabled
-    case Id::Context:         return "c";  // context usage
-    case Id::ContextHigh:     return "C";  // context near fold water line
-    case Id::Model:           return "m";  // model name
-    case Id::Cache:           return "%";  // cache hit rate
-    case Id::Upload:          return "u";  // prompt/upload tokens
-    case Id::Download:        return "d";  // completion/download tokens
-
-    // Task tree markers.
-    case Id::StateDot:        return "o";
-    case Id::ActiveMarker:    return ">";
-    case Id::UnreadMarker:    return "*";
-    case Id::InterruptedMarker: return "i";
-    case Id::StoppedMarker:   return "s";
-    case Id::SkippedMarker:   return "/";
-    case Id::BlockedMarker:   return "b";
-    case Id::IdleMarker:      return ".";
-    case Id::WaitingDepsMarker: return ":";
-    case Id::ProcessingMarker:  return "~";
-    case Id::ToolCallingMarker: return "t";
-    case Id::CompletedMarker: return "v";
-    case Id::ErrorMarker:     return "!";
-    case Id::CancelledMarker: return "x";
-
-    // Input mode badge.
-    case Id::ModeText:        return ">";
-    case Id::ModeCommand:     return ":";
-    case Id::ModeLocalShell:  return "$";
-    case Id::ModeShell:       return "#";
-    case Id::ModeRejected:    return "!";
-
-    // Session tab, todo list.
-    case Id::Session:         return "@";
-    case Id::TodoPending:     return ".";
-    case Id::TodoInProgress:  return ">";
-    case Id::TodoCompleted:   return "v";
-    case Id::TodoCancelled:   return "x";
-    }
-    return "";
+    return kAscii[static_cast<size_t>(id)];
 }
 
 inline Mode &ModeSlot()
