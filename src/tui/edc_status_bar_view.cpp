@@ -1,5 +1,6 @@
 #include "edc_status_bar_view.hpp"
 
+#include "edc_icons.hpp"
 #include "edc_style.hpp"
 
 #include "ftxui/dom/elements.hpp"
@@ -18,15 +19,37 @@ namespace edc::ui
 namespace
 {
 
-// Nerd Font glyphs for the footer fields. f4d4 (the requested folder glyph) is absent from
-// MesloLGS NF, so use the universally-present nf-fa-folder. The others were verified present.
-constexpr const char *kFolderIcon = "";          // U+F07B
-constexpr const char *kSandboxOnIcon = "󰕥";       // U+F0565
-constexpr const char *kSandboxOffIcon = "󰦞";      // U+F099E
-constexpr const char *kCtxIcon = "󰆼";              // U+F01BC
-constexpr const char *kCtxHighIcon = "󱘺";          // U+F163A
-constexpr const char *kModelIcon = "";              // U+F0E7
-constexpr const char *kCacheIcon = "";            // U+F49B cache hit rate
+// Footer glyphs now come from edc_icons.hpp (nerd by default, ASCII fallback on
+// terminals without a Nerd Font). Short local aliases keep the render code terse;
+// they are resolved per call so EDGECLAW_ICONS is honoured.
+const char *FolderIcon()
+{
+    return icons::Icon(icons::Id::Folder); // nf-fa-folder: present in MesloLGS NF
+}
+const char *SandboxOnIcon()
+{
+    return icons::Icon(icons::Id::SandboxOn);
+}
+const char *SandboxOffIcon()
+{
+    return icons::Icon(icons::Id::SandboxOff);
+}
+const char *CtxIcon()
+{
+    return icons::Icon(icons::Id::Context);
+}
+const char *CtxHighIcon()
+{
+    return icons::Icon(icons::Id::ContextHigh);
+}
+const char *ModelIcon()
+{
+    return icons::Icon(icons::Id::Model);
+}
+const char *CacheIcon()
+{
+    return icons::Icon(icons::Id::Cache);
+}
 
 // A group folds when its context exceeds context_window - reserve. Mirror the kernel's
 // EDC_FOLD_RESERVE_TOKENS here (the TUI must not include kernel headers) so the ctx field can
@@ -114,7 +137,7 @@ std::string StatusBarView::LeftText(const std::string &dir, const std::string &h
     // run), so the footer keeps exactly the same shape.
     if (!hint.empty())
         return " " + hint;
-    return std::string(" ") + kFolderIcon + " " + dir;
+    return std::string(" ") + FolderIcon() + " " + dir;
 }
 
 std::string StatusBarView::WithRecovery(const std::string &left)
@@ -132,7 +155,7 @@ std::string StatusBarView::ContextText(long long used, bool estimated, int windo
     // Near the fold water line (context_window - reserve), use the warning glyph; otherwise the
     // normal context glyph. A non-positive/unknown window never warns.
     const bool near_fold = window > 0 && used >= static_cast<long long>(window) - kFoldReserveTokens;
-    std::string s = std::string(near_fold ? kCtxHighIcon : kCtxIcon) + " " + (estimated ? "~" : "") +
+    std::string s = std::string(near_fold ? CtxHighIcon() : CtxIcon()) + " " + (estimated ? "~" : "") +
                     CompactTokens(used);
     if (window > 0)
         s += "/" + CompactTokens(window);
@@ -149,7 +172,7 @@ std::string StatusBarView::CacheText(long long prompt, long long cached)
     const double rate = 100.0 * static_cast<double>(cached) / static_cast<double>(prompt);
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%.1f%%", rate);
-    return std::string(kCacheIcon) + " " + buf;
+    return std::string(CacheIcon()) + " " + buf;
 }
 
 std::vector<StatusBarView::Field> StatusBarView::RightFields(int pane_width, const std::string &left,
@@ -161,23 +184,23 @@ std::vector<StatusBarView::Field> StatusBarView::RightFields(int pane_width, con
     // cache, then ctx -- and never drop the sandbox (the one safety report).
     std::vector<Field> fields;
     if (!model.empty())
-        fields.push_back({kModelIcon, model});
+        fields.push_back({ModelIcon(), model});
     if (!cache.empty())
     {
-        std::string text = cache.substr(std::string(kCacheIcon).size()); // drop the glyph
+        std::string text = cache.substr(std::string(CacheIcon()).size()); // drop the glyph
         if (!text.empty() && text[0] == ' ')
             text.erase(text.begin());
-        fields.push_back({kCacheIcon, text});
+        fields.push_back({CacheIcon(), text});
     }
     if (!ctx.empty())
     {
-        const bool warn = ctx.find(kCtxHighIcon) != std::string::npos;
-        std::string text = ctx.substr(warn ? std::string(kCtxHighIcon).size() : std::string(kCtxIcon).size());
+        const bool warn = ctx.find(CtxHighIcon()) != std::string::npos;
+        std::string text = ctx.substr(warn ? std::string(CtxHighIcon()).size() : std::string(CtxIcon()).size());
         if (!text.empty() && text[0] == ' ')
             text.erase(text.begin()); // the single space ContextText puts after the glyph
-        fields.push_back({warn ? kCtxHighIcon : kCtxIcon, text, warn});
+        fields.push_back({warn ? CtxHighIcon() : CtxIcon(), text, warn});
     }
-    fields.push_back({sandbox_on ? kSandboxOnIcon : kSandboxOffIcon, "", false, sandbox_on, !sandbox_on});
+    fields.push_back({sandbox_on ? SandboxOnIcon() : SandboxOffIcon(), "", false, sandbox_on, !sandbox_on});
 
     const int budget = pane_width - ::ftxui::string_width(left) - 1;
     while (fields.size() > 1)
@@ -277,7 +300,7 @@ std::string StatusBarView::CurrentDir() const
         out.push_back(::ftxui::text(" " + hint_) | ::ftxui::color(pal.text));
     else
     {
-        out.push_back(::ftxui::text(std::string(" ") + kFolderIcon) | ::ftxui::color(chrome_icon));
+        out.push_back(::ftxui::text(std::string(" ") + FolderIcon()) | ::ftxui::color(chrome_icon));
         out.push_back(::ftxui::text(" " + dir) | ::ftxui::color(pal.text));
     }
     out.push_back(::ftxui::filler());

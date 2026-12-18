@@ -1,4 +1,5 @@
 #include "edc_task_widget.hpp"
+#include "edc_icons.hpp"
 #include "edc_style.hpp"
 #include "edc_text_util.hpp"
 #include "ftxui/component/mouse.hpp"
@@ -22,29 +23,74 @@ bool StateIsProcessing(const std::string &state)
 
 // A task's marker in the tree: one shape per meaning. Selection order:
 //   unread > end reason (why it is over) > state glyph > active > plain dot.
-// Unread leads because a finished task's state glyph (e.g. COMPLETED's 󰗡) would otherwise
+// Unread leads because a finished task's state glyph (e.g. COMPLETED's) would otherwise
 // always hide the "you have not seen this output" marker -- and unread tasks are by
 // definition terminal. Once read, the normal end/state glyph shows through again.
 // The tint (TaskStateColor / the breath for processing states) carries the mood;
 // the shape carries the meaning, so two states that share a colour still read apart.
 // Every glyph is one terminal cell (kMarkerCells), which the layout depends on.
-constexpr const char *kStateDot = "●";                 /* fallback: a state with no glyph of its own */
-constexpr const char *kActiveMarker = "󰐌";            /* U+F040C */
-constexpr const char *kUnreadMarker = "";             /* U+F52B: finished while the user was not looking */
+// Glyphs come from edc_icons.hpp: nerd by default, ASCII on fonts without PUA
+// glyphs. Resolved per call so the mode switch is honoured. Every fallback is a
+// single cell, which is what kMarkerCells and the layout below assume.
+const char *StateDot()
+{
+    return icons::Icon(icons::Id::StateDot); /* fallback: a state with no glyph of its own */
+}
+const char *ActiveMarker()
+{
+    return icons::Icon(icons::Id::ActiveMarker);
+}
+const char *UnreadMarker()
+{
+    return icons::Icon(icons::Id::UnreadMarker); /* finished while the user was not looking */
+}
 // End reasons -- "why is this one over?" (the colour already says CANCELLED/ERROR).
-constexpr const char *kInterruptedMarker = "󰅙";       /* U+F0159: the process went down underneath it */
-constexpr const char *kStoppedMarker = "󰙦";           /* U+F0666: the user stopped it */
-constexpr const char *kSkippedMarker = "";           /* U+F517: `||`: the branch is not taken */
-constexpr const char *kBlockedMarker = "󰌾";           /* U+F033E: a dependency ended without producing */
+const char *InterruptedMarker()
+{
+    return icons::Icon(icons::Id::InterruptedMarker); /* the process went down underneath it */
+}
+const char *StoppedMarker()
+{
+    return icons::Icon(icons::Id::StoppedMarker); /* the user stopped it */
+}
+const char *SkippedMarker()
+{
+    return icons::Icon(icons::Id::SkippedMarker); /* `||`: the branch is not taken */
+}
+const char *BlockedMarker()
+{
+    return icons::Icon(icons::Id::BlockedMarker); /* a dependency ended without producing */
+}
 // Per-state glyphs. INTERRUPTED is deliberately absent: EndMarker() owns it, so the
 // "process died" shape survives regardless of how the snapshot encodes the ending.
-constexpr const char *kIdleMarker = "󰝦";              /* U+F0766 */
-constexpr const char *kWaitingDepsMarker = "󰅐";       /* U+F0150 */
-constexpr const char *kProcessingMarker = "";        /* U+F51B: LLM_PROCESSING */
-constexpr const char *kToolCallingMarker = "󰖷";       /* U+F05B7 */
-constexpr const char *kCompletedMarker = "󰗡";         /* U+F05E1 */
-constexpr const char *kErrorMarker = "";             /* U+E654 */
-constexpr const char *kCancelledMarker = "󰜺";         /* U+F073A */
+const char *IdleMarker()
+{
+    return icons::Icon(icons::Id::IdleMarker);
+}
+const char *WaitingDepsMarker()
+{
+    return icons::Icon(icons::Id::WaitingDepsMarker);
+}
+const char *ProcessingMarker()
+{
+    return icons::Icon(icons::Id::ProcessingMarker);
+}
+const char *ToolCallingMarker()
+{
+    return icons::Icon(icons::Id::ToolCallingMarker);
+}
+const char *CompletedMarker()
+{
+    return icons::Icon(icons::Id::CompletedMarker);
+}
+const char *ErrorMarker()
+{
+    return icons::Icon(icons::Id::ErrorMarker);
+}
+const char *CancelledMarker()
+{
+    return icons::Icon(icons::Id::CancelledMarker);
+}
 constexpr int kMarkerCells = 1; // any of the markers is a single terminal cell
 
 /* The shape for a task that has ENDED, by WHY (nullptr = no reason-specific shape). An
@@ -53,13 +99,13 @@ constexpr int kMarkerCells = 1; // any of the markers is a single terminal cell
 const char *EndMarker(const std::string &end, const std::string &state)
 {
     if (end == "INTERRUPTED" || (end.empty() && state == "INTERRUPTED"))
-        return kInterruptedMarker;
+        return InterruptedMarker();
     if (end == "STOPPED")
-        return kStoppedMarker;
+        return StoppedMarker();
     if (end == "SKIPPED")
-        return kSkippedMarker;
+        return SkippedMarker();
     if (end == "BLOCKED")
-        return kBlockedMarker;
+        return BlockedMarker();
     return nullptr;
 }
 
@@ -70,19 +116,19 @@ const char *EndMarker(const std::string &end, const std::string &state)
 const char *StateMarker(const std::string &state)
 {
     if (state == "IDLE")
-        return kIdleMarker;
+        return IdleMarker();
     if (state == "WAITING_DEPS" || state == "WAITING_INPUT")
-        return kWaitingDepsMarker;
+        return WaitingDepsMarker();
     if (state == "LLM_PROCESSING")
-        return kProcessingMarker;
+        return ProcessingMarker();
     if (state == "TOOL_CALLING")
-        return kToolCallingMarker;
+        return ToolCallingMarker();
     if (state == "COMPLETED")
-        return kCompletedMarker;
+        return CompletedMarker();
     if (state == "ERROR")
-        return kErrorMarker;
+        return ErrorMarker();
     if (state == "CANCELLED")
-        return kCancelledMarker;
+        return CancelledMarker();
     // INTERRUPTED: EndMarker handles it (see above); leaving it out keeps that
     // shape authoritative whether `end` is set or only the state is.
     return nullptr;
@@ -126,11 +172,8 @@ std::string FormatTokens(long long n)
     return s;
 }
 
-// Nerd-font glyphs for the usage footer. The ctx icon is the same one the status
-// bar uses for its context field (U+F01BC); cache hits use U+F49B. Keep them local
-// -- the status bar's copies sit in an anonymous namespace.
-constexpr const char *kCacheHitIcon = "";  // U+F49B
-constexpr const char *kCtxIcon = "󰆼";        // U+F01BC
+// Usage-footer glyphs, from the same central table the status bar uses, so the
+// ctx and cache icons stay identical in both places (and both honour the mode).
 
 // The group's usage line: upload input, download output, cache hit rate, current
 // context. Fields with nothing to say are dropped. Fields are separated by two
@@ -150,18 +193,19 @@ std::string FormatGroupUsage(long long prompt, long long completion, long long c
         s += part;
     };
     if (prompt > 0)
-        add(std::string(" ") + FormatTokens(prompt)); // U+F093 upload
+        add(std::string(icons::Icon(icons::Id::Upload)) + " " + FormatTokens(prompt));
     if (completion > 0)
-        add(std::string(" ") + FormatTokens(completion)); // U+F019 download
+        add(std::string(icons::Icon(icons::Id::Download)) + " " + FormatTokens(completion));
     if (prompt > 0 && cached > 0)
     {
         char rate[32];
         std::snprintf(rate, sizeof(rate), "%.1f%%",
                       100.0 * static_cast<double>(cached) / static_cast<double>(prompt));
-        add(std::string(kCacheHitIcon) + " " + rate);
+        add(std::string(icons::Icon(icons::Id::Cache)) + " " + rate);
     }
     if (ctx > 0)
-        add(std::string(kCtxIcon) + " " + (ctx_estimated ? "~" : "") + FormatTokens(ctx));
+        add(std::string(icons::Icon(icons::Id::Context)) + " " + (ctx_estimated ? "~" : "") +
+            FormatTokens(ctx));
     return s;
 }
 
@@ -390,9 +434,9 @@ int TaskWidget::RowWidth() const
                 }
 
             const std::string arrow = expanded ? "▾ " : "▸ ";
-            // An unread group carries a marker between its id and its title: "[id]  <desc>".
+            // An unread group carries a marker between its id and its title: "[id] * <desc>".
             // It costs two cells (icon + trailing space), taken out of the title's budget.
-            const std::string unread = group_unread ? std::string(kUnreadMarker) + " " : "";
+            const std::string unread = group_unread ? std::string(UnreadMarker()) + " " : "";
             const int unread_cells = StringWidth(unread);
             const int core_budget = row_width - kRightPad - StringWidth(arrow) - unread_cells - 1;
             // Fit id prefix and title together; drop the prefix first if tight so the title
@@ -433,11 +477,11 @@ int TaskWidget::RowWidth() const
                 // Indent, the marker glyph and the task id; the description is
                 // appended separately so its length can be measured against the
                 // row width.
-                const char *marker = t.unread ? kUnreadMarker : EndMarker(t.end, t.state);
+                const char *marker = t.unread ? UnreadMarker() : EndMarker(t.end, t.state);
                 if (!marker)
                     marker = StateMarker(t.state);
                 if (!marker)
-                    marker = t.is_active ? kActiveMarker : kStateDot;
+                    marker = t.is_active ? ActiveMarker() : StateDot();
                 const std::string head = " " + t.task_id;
                 std::string left = head;
 

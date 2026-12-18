@@ -6,6 +6,7 @@
 #include "edc_command_palette.hpp"
 #include "edc_domain.hpp"
 #include "edc_history_line.hpp"
+#include "edc_icons.hpp"
 #include "edc_token_style.hpp"
 #include "edc_input.hpp"
 #include "edc_modal.hpp"
@@ -1170,11 +1171,11 @@ void TUIWindow::TickAnimations()
         return ::ftxui::text("") | ::ftxui::bgcolor(pal.window_bg);
 
     constexpr int kTabWidth = 18;
-    // The same Nerd Font glyph (U+F0B1A, alpha-r-box-outline) marks every session; state is
-    // carried by colour alone -- idle is dim/grey, running breathes with the theme accent. ftxui
-    // counts private-use glyphs as one column, so it fits the fixed-width block.
-    constexpr const char *kIdleIcon = "󰬚";
-    constexpr const char *kBusyIcon = "󰬚";
+    // The same glyph marks every session; state is carried by colour alone -- idle is
+    // dim/grey, running breathes with the theme accent. From the central icon table
+    // (nerd by default, ASCII fallback otherwise), always one cell wide.
+    const char *kIdleIcon = icons::Icon(icons::Id::Session);
+    const char *kBusyIcon = icons::Icon(icons::Id::Session);
     const long long tab_breath_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
                                                               tab_breath_started_)

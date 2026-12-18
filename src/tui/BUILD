@@ -89,6 +89,7 @@ cc_library(
         "edc_update_dialog.hpp",
         "edc_domain.hpp",
         "edc_history_line.hpp",
+        "edc_icons.hpp",
         "edc_input.hpp",
         "edc_keymap.hpp",
         "edc_message.hpp",

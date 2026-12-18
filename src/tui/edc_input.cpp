@@ -1,5 +1,6 @@
 #include "edc_input.hpp"
 
+#include "edc_icons.hpp"
 #include "edc_style.hpp"
 #include "edc_token_style.hpp"
 #include "edc_text_util.hpp"
@@ -263,19 +264,21 @@ std::string InputModeLabel(edc_input_mode mode)
 
 std::string InputModeIcon(edc_input_mode mode)
 {
+    // One glyph per mode from the central icon table (nerd by default, ASCII on
+    // terminals without a Nerd Font).
     switch (mode)
     {
     case EDC_INPUT_COMMAND:
-        return "󰘳"; // U+F0633
+        return icons::Icon(icons::Id::ModeCommand);
     case EDC_INPUT_LOCALSHELL:
-        return ""; // U+E691
+        return icons::Icon(icons::Id::ModeLocalShell);
     case EDC_INPUT_SHELL:
-        return ""; // U+E795
+        return icons::Icon(icons::Id::ModeShell);
     case EDC_INPUT_REJECTED:
-        return ""; // U+E654
+        return icons::Icon(icons::Id::ModeRejected);
     case EDC_INPUT_TEXT:
     default:
-        return "󰆎"; // U+F018E
+        return icons::Icon(icons::Id::ModeText);
     }
 }
 

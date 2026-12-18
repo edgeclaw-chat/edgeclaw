@@ -2127,6 +2127,17 @@ cc_test(
     }),
 )
 cc_test(
+    name = "test_edc_icons",
+    srcs = ["test_edc_icons.cpp"],
+    deps = [
+        "//src/tui:tui",
+        "@ftxui//:dom",
+        "@ftxui//:screen",
+    ],
+    linkstatic = True,
+    linkopts = TUI_TEST_LINK_OPTS,
+)
+cc_test(
     name = "test_scroll_regression",
     srcs = ["test_scroll_regression.cpp"],
     deps = [

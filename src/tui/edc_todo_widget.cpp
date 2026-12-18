@@ -1,4 +1,5 @@
 #include "edc_todo_widget.hpp"
+#include "edc_icons.hpp"
 #include "edc_style.hpp"
 #include "edc_text_util.hpp"
 #include "ftxui/dom/elements.hpp"
@@ -158,13 +159,17 @@ int TodoWidget::RowWidth() const
         // pending U+F0131, in_progress U+F0856, completed U+F0132, cancelled U+F0158.
         Element marker;
         if (doing)
-            marker = text("  󰡖  ") | color(doing_tint);
+            marker = text(std::string("  ") + icons::Icon(icons::Id::TodoInProgress) + "  ") |
+                     color(doing_tint);
         else if (done)
-            marker = text("  󰄲  ") | color(pal.text_dim) | dim;
+            marker = text(std::string("  ") + icons::Icon(icons::Id::TodoCompleted) + "  ") |
+                     color(pal.text_dim) | dim;
         else if (cancelled)
-            marker = text("  󰅘  ") | color(pal.text_dim) | dim;
+            marker = text(std::string("  ") + icons::Icon(icons::Id::TodoCancelled) + "  ") |
+                     color(pal.text_dim) | dim;
         else
-            marker = text("  󰄱  ") | color(pal.text_dim) | dim;
+            marker = text(std::string("  ") + icons::Icon(icons::Id::TodoPending) + "  ") |
+                     color(pal.text_dim) | dim;
 
         const int budget = row_width - kFixedCells - kRightPad;
 

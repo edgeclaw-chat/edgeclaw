@@ -473,6 +473,10 @@ irreversible, so `bazel shutdown` before the next build.
 Environment: `EDGECLAW_MASTER_KEY` (skip the passphrase prompt), `EDGECLAW_MODELS_CATALOG`,
 `EDGECLAW_THEME`, `EDGECLAW_HTTPS_TIMEOUT_MS`, `EDGECLAW_SNAPSHOT_TRACE`.
 
+The UI uses Nerd Font icons by default. If your terminal font has no Nerd Font glyphs
+(the icons show as boxes or break column alignment), set `EDGECLAW_ICONS=ascii` to use
+plain one-cell text icons instead.
+
 Files live under `~/.edgeclaw/`: `config.json`, the `workspace/edgeclaw.db` state store,
 `workspace/skills/`, `workspace/prompts/`, and the bundled user manual in `docs/`.
 
