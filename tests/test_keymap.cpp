@@ -16,7 +16,9 @@
 using edc::keymap::FromChord;
 using edc::keymap::Keymap;
 using edc::keymap::Normalize;
+using edc::keymap::ParseScope;
 using edc::keymap::Scope;
+using edc::keymap::ScopeName;
 using ::ftxui::Event;
 
 static int g_failed = 0, g_passed = 0;
@@ -128,13 +130,96 @@ static void test_defaults(void)
     CHECK(sorted, "help lines are sorted by chord");
 }
 
+// Every single-byte control code Normalize handles: named ones, the Ctrl+letter range, and the
+// unmapped boundaries. A raw Special byte is how the terminal parser reports C0 controls.
+static void test_normalize_control_bytes(void)
+{
+    std::printf("\n-- single-byte control chords --\n");
+    CHECK(Normalize(Event::Special(std::string("\x1b", 1))) == "<Esc>", "0x1b Esc");
+    CHECK(Normalize(Event::Special(std::string("\r", 1))) == "<CR>", "0x0d CR");
+    CHECK(Normalize(Event::Special(std::string("\n", 1))) == "<CR>", "0x0a LF also CR");
+    CHECK(Normalize(Event::Special(std::string("\t", 1))) == "<Tab>", "0x09 Tab");
+    CHECK(Normalize(Event::Special(std::string("\x08", 1))) == "<BS>", "0x08 BS");
+    CHECK(Normalize(Event::Special(std::string("\x7f", 1))) == "<BS>", "0x7f DEL also BS");
+    // Ctrl+A..Ctrl+Z (0x01..0x1a) -> <C-A>..<C-Z>. Bytes that ftxui parses as named keys
+    // (BS=0x08, TAB=0x09, CR=0x0a/0x0d, ESC=0x1b) are handled by the named-key path instead.
+    for (int c = 1; c <= 26; c++)
+    {
+        if (c == 8 || c == 9 || c == 10 || c == 13)
+            continue;
+        char raw = static_cast<char>(c);
+        char want[8];
+        std::snprintf(want, sizeof want, "<C-%c>", static_cast<char>('A' + c - 1));
+        CHECK(Normalize(Event::Special(std::string(&raw, 1))) == want, "ctrl letter byte");
+    }
+    // Other single bytes are not guessed.
+    CHECK(Normalize(Event::Special(std::string("\x1f", 1))).empty(), "0x1f unmapped");
+    CHECK(Normalize(Event::Special(std::string("\x02", 1))) == "<C-B>", "0x02 is Ctrl+B");
+}
+
+// All ftxui Ctrl/Alt/CtrlAlt letter events and F1..F12, plus Insert/TabReverse.
+static void test_normalize_all_letters_and_functions(void)
+{
+    std::printf("\n-- all letter/function constants --\n");
+    CHECK(Normalize(Event::Insert) == "<Ins>", "Insert");
+    CHECK(Normalize(Event::TabReverse) == "<S-Tab>", "TabReverse");
+    const ::ftxui::Event *fkeys[] = {&::ftxui::Event::F1,  &::ftxui::Event::F2,  &::ftxui::Event::F3,
+                                     &::ftxui::Event::F4,  &::ftxui::Event::F5,  &::ftxui::Event::F6,
+                                     &::ftxui::Event::F7,  &::ftxui::Event::F8,  &::ftxui::Event::F9,
+                                     &::ftxui::Event::F10, &::ftxui::Event::F11, &::ftxui::Event::F12};
+    for (int i = 0; i < 12; i++)
+    {
+        char want[8];
+        std::snprintf(want, sizeof want, "<F%d>", i + 1);
+        CHECK(Normalize(*fkeys[i]) == want, "function key");
+    }
+    // Representative Alt and CtrlAlt letters (the table is uniform; a few are enough to walk it).
+    CHECK(Normalize(::ftxui::Event::AltZ) == "<A-Z>", "AltZ");
+    CHECK(Normalize(::ftxui::Event::CtrlAltA) == "<C-A-A>", "CtrlAltA");
+}
+
+static void test_from_chord_named_all(void)
+{
+    std::printf("\n-- FromChord every named key --\n");
+    CHECK(FromChord("<Ins>") == ::ftxui::Event::Insert, "Ins");
+    CHECK(FromChord("<S-Tab>") == ::ftxui::Event::TabReverse, "S-Tab");
+    CHECK(FromChord("<C-PageDown>").input() == std::string("\x1b[6;5~"), "C-PageDown synthetic");
+    CHECK(FromChord("<C-PageUp>").input() == std::string("\x1b[5;5~"), "C-PageUp synthetic");
+    CHECK(FromChord("<bogus>") == ::ftxui::Event(), "unknown chord -> empty event");
+    // Hyphenated letter/digit chords are not understood by FromChord (its letter/digit tables
+    // expect the old 4-byte form). They are never used for input-class defaults, but exercise the
+    // size guards so the unmapped path is pinned.
+    CHECK(FromChord("<C-A>") == ::ftxui::Event(), "hyphenated ctrl-letter not mapped");
+    CHECK(FromChord("<A-B>") == ::ftxui::Event(), "hyphenated alt-letter not mapped");
+    CHECK(FromChord("<C-1>") == ::ftxui::Event(), "hyphenated ctrl-digit not mapped");
+}
+
+static void test_scope_helpers(void)
+{
+    std::printf("\n-- scope name / parse --\n");
+    CHECK(std::string(ScopeName(Scope::Normal)) == "normal", "Normal name");
+    CHECK(std::string(ScopeName(Scope::Palette)) == "palette", "Palette name");
+    CHECK(std::string(ScopeName(Scope::History)) == "history", "History name");
+    CHECK(std::string(ScopeName(Scope::Modal)) == "modal", "Modal name");
+    Scope s = Scope::Normal;
+    CHECK(ParseScope("palette", &s) && s == Scope::Palette, "parse palette");
+    CHECK(ParseScope("history", &s) && s == Scope::History, "parse history");
+    CHECK(ParseScope("modal", &s) && s == Scope::Modal, "parse modal");
+    CHECK(!ParseScope("bogus", &s), "parse invalid");
+    CHECK(ParseScope("normal", nullptr), "parse normal with null out");
+}
+
 int main(void)
 {
     test_normalize_named();
     test_normalize_alt_enter();
     test_normalize_ctrl_digit();
+    test_normalize_control_bytes();
+    test_normalize_all_letters_and_functions();
     test_normalize_unmappable();
     test_from_chord_roundtrip();
+    test_from_chord_named_all();
+    test_scope_helpers();
     test_defaults();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed ? 1 : 0;
