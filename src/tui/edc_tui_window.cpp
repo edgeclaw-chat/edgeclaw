@@ -1159,12 +1159,27 @@ void TUIWindow::TickAnimations()
 
 ::ftxui::Element TUIWindow::InputSeparatorElement()
 {
-    // The mode badge is gone: the prompt glyph below now carries the input's type (see
-    // RenderMain), so the rule is just a rule -- one clean line above the input box.
-    // The hbox is load-bearing: it gives the flex separator a horizontal span so it
-    // draws a run of "─"; a bare separator in the vbox gets one column and draws "│".
-    return ::ftxui::hbox({::ftxui::separator() | ::ftxui::flex |
-                          ::ftxui::color(style::input_frame_color(style::palette()))});
+    // The mode badge answers "how will this line be read" and reads the EXPANDED draft, so a
+    // folded block whose text starts with `/` is shown as a command before Enter. An empty box
+    // is the one state with no badge -- nothing is being read yet, so the rule stays clean.
+    const edc_input_mode mode = app_ ? app_->InputMode(input_->ExpandedDraft()) : EDC_INPUT_TEXT;
+    const auto &pal = style::palette();
+    const ::ftxui::Color rule = style::input_frame_color(pal);
+    if (input_text_.empty())
+        return ::ftxui::hbox({::ftxui::separator() | ::ftxui::flex | ::ftxui::color(rule)});
+
+    // A light-weight bracketed label on the rule -- no filled chip. The whole thing, brackets
+    // included, wears the theme accent, except a syntax error which is flagged in red.
+    const ::ftxui::Color mode_col = mode == EDC_INPUT_REJECTED ? pal.error : pal.accent;
+    const std::string label = " [" + InputModeIcon(mode) + " " + InputModeLabel(mode) + "] ";
+
+    // The hbox is load-bearing: the flex separator gets a horizontal span and draws "─"
+    // (a bare separator in a vbox gets one column and draws "│"). Fixed runs either side keep
+    // the label near the left, where reading starts, instead of floating to the middle.
+    return ::ftxui::hbox({::ftxui::separator() | ::ftxui::size(::ftxui::WIDTH, ::ftxui::EQUAL, 3) |
+                              ::ftxui::color(rule),
+                          ::ftxui::text(label) | ::ftxui::color(mode_col) | ::ftxui::bold,
+                          ::ftxui::separator() | ::ftxui::flex | ::ftxui::color(rule)});
 }
 
 ::ftxui::Element TUIWindow::RenderTabBar()
@@ -1216,19 +1231,20 @@ void TUIWindow::TickAnimations()
         if (i > 0)
             cells.push_back(::ftxui::text("▏") | ::ftxui::color(pal.line_dim) | ::ftxui::bgcolor(bg));
         // Pure white + bold for the active label, brighter than the theme's normal text (a muted
-        // blue-white on tokyonight). The shell icon takes a distinct theme colour (md_h5 -- a
-        // vivid purple on tokyonight) breaking the sea of yellow/green/blue. Inactive stays grey.
+        // blue-white on tokyonight). The shell icon wears the theme accent -- the same dominant
+        // colour the rest of the UI marks as "current" -- instead of an unrelated markdown-heading
+        // hue. Inactive stays grey.
         const ::ftxui::Color fg = active ? ::ftxui::Color::RGB(255, 255, 255) : inactive_fg;
-        // Icon colours come straight from the active colourscheme -- no local blending -- so a
-        // theme switch recolours them consistently. The busy icon breathes in the ICON's own hue
-        // (md_h5) rather than switching to the accent hue; idle-active is md_h5, inactive grey.
+        // Icon colour comes straight from the active accent, with no local blending, so a theme
+        // switch recolours it consistently. The busy icon breathes in that accent hue; idle-active
+        // is the plain accent, inactive grey.
         if (tabs[i].busy)
             cells.push_back(::ftxui::text(kBusyIcon) |
-                            ::ftxui::color(style::breath(pal.md_h5, tab_breath_ms)) |
+                            ::ftxui::color(style::breath_accent(tab_breath_ms)) |
                             ::ftxui::bgcolor(bg));
         else
             cells.push_back(::ftxui::text(kIdleIcon) |
-                            ::ftxui::color(active ? pal.md_h5 : inactive_fg) | ::ftxui::bgcolor(bg));
+                            ::ftxui::color(active ? pal.accent : inactive_fg) | ::ftxui::bgcolor(bg));
         cells.push_back((active ? ::ftxui::text(" " + label) | ::ftxui::bold
                                 : ::ftxui::text(" " + label)) |
                         ::ftxui::color(fg) | ::ftxui::bgcolor(bg));
@@ -1243,12 +1259,9 @@ void TUIWindow::TickAnimations()
     // The tab strip is a pure render row: it is not part of container_ and never takes focus,
     // so the caret in the input stays put (m232). Tab switching is a window-level keymap action.
     auto tab_bar = RenderTabBar();
-    // The prompt glyph carries the input's type: a nerd icon per mode in place of the
-    // old "❯" and the top-rule badge. It reads the EXPANDED draft so a folded block
-    // starting with `/` still shows as a command before Enter. Colour is unchanged
-    // (the theme's input_prompt_color); only the glyph is mode-dependent.
-    const auto mode = app_ ? app_->InputMode(input_->ExpandedDraft()) : EDC_INPUT_TEXT;
-    const auto prompt = ::ftxui::text(InputModeIcon(mode) + " ") |
+    // The prompt is a static "❯ " marker; the input's type is carried by the mode badge on the
+    // top rule instead (see InputSeparatorElement). Colour is the theme's input_prompt_color.
+    const auto prompt = ::ftxui::text("❯ ") |
                         ::ftxui::color(style::input_prompt_color(style::palette())) | ::ftxui::bold;
     auto input_row = ::ftxui::hbox({prompt, input_->Render() | ::ftxui::flex});
 

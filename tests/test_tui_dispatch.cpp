@@ -203,11 +203,11 @@ bool Has(const std::string &frame, const std::string &needle)
     return frame.find(needle) != std::string::npos;
 }
 
-// The input prompt is now a nerd icon per mode (the old "❯" is gone). Most drafts
-// in this file are commands, so kPromptCmd is the common locator; plain text uses
-// kPromptMsg.
-const char *kPromptMsg = "\xF3\xB0\x8D\xA1"; // 󰍡 U+F0361
-const char *kPromptCmd = "\xF3\xB0\x98\xB3"; // 󰘳 U+F0633
+// The input prompt is a static "❯ " marker (U+276F); the mode is shown by the badge on the top
+// rule. Both names are kept because different tests describe their intent differently, but they
+// are the same glyph now.
+const char *kPromptMsg = "\xE2\x9D\xAF"; // ❯ U+276F
+const char *kPromptCmd = "\xE2\x9D\xAF"; // ❯ U+276F
 
 /* 界面 chrome 不许夹中文。只查 CJK 区间 (CJK 统一表意 / 全角标点 / 中日韩符号),
  * 箱子与箭头 (● ▸ ▾ … ❯ ·) 不在其中, 所以这个谓词能直接用在整帧上。 */
@@ -401,12 +401,12 @@ void TestSessionTabsRender(edc::TUIWindow &win)
         if (c.character == "󰬚")
         {
             icon_count++;
-            if (c.foreground_color == pal.md_h5) icon_purple = true;
+            if (c.foreground_color == pal.accent) icon_purple = true;
         }
     }
     Check(!stale_indicator, "去掉了冗余的 ▐ 竖光柱 (icon 已承担当前标记)");
     Check(icon_count == 2, "每个 tab 有 session icon (实测 " + std::to_string(icon_count) + ")");
-    Check(icon_purple, "active tab 的 icon 直接用主题色 md_h5 (跟随 colorscheme)");
+    Check(icon_purple, "active tab 的 icon 直接用主题 accent (跟随 colorscheme)");
     Check(thin_sep, "tab 之间有 ▏ thin 分隔 (bufferline separator_style=thin)");
 
     // Equal width: count the run of selected_bg columns starting at the active icon.
@@ -1204,12 +1204,11 @@ void TestHistoryRecallKeepsArrows(edc::TUIWindow &win)
         win.OnEvent(::ftxui::Event::Backspace);
 }
 
-// The top rule is now just a clean line -- the mode badge is gone. The input's type
-// is carried by the prompt glyph instead: a nerd icon per mode, in the theme's
-// prompt colour. It reads the same predicate dispatch uses, so glyph and Enter agree.
+// The prompt is a static "❯ ", and the mode is carried by a badge on the top rule.
+// It reads the same predicate dispatch uses, so the badge and Enter agree.
 void TestInputModeTag(edc::TUIWindow &win)
 {
-    std::cout << "prompt glyph carries the input mode; the top rule stays clean\n";
+    std::cout << "mode badge names the input type; the prompt stays a plain ❯\n";
     auto type = [&](const char *s) {
         for (const char *p = s; *p; p++)
             win.OnEvent(::ftxui::Event::Character(std::string(1, *p)));
@@ -1219,36 +1218,28 @@ void TestInputModeTag(edc::TUIWindow &win)
             win.OnEvent(::ftxui::Event::Backspace);
     };
 
-    // No badge on the rule any more: no label glyphs sit on the separator line.
-    auto rule_is_clean = [&]() {
+    // The empty box has no badge: the rule above the prompt is a clean line and the prompt is "❯ ".
+    clear();
+    {
         const std::string f = FrameOf(win);
-        // find the rule row (the full horizontal line just above the prompt)
-        for (int y = 0; y < 60; y++)
-        {
-            const std::string row = LineOf(f, y);
-            if (row.find("───") != std::string::npos && row.find("command") == std::string::npos &&
-                row.find("message") == std::string::npos)
-                return true;
-        }
-        return false;
-    };
+        Check(Has(f, std::string(kPromptMsg) + " "), "空输入时 prompt 是 ❯");
+        const int prompt_row = RowOf(f, kPromptMsg);
+        const std::string rule_line = prompt_row > 0 ? LineOf(f, prompt_row - 1) : "";
+        Check(rule_line.find("message") == std::string::npos &&
+                  rule_line.find("command") == std::string::npos,
+              "空输入时顶行无 badge");
+    }
 
-    // Empty input defaults to the message glyph.
-    clear();
-    Check(Has(FrameOf(win), std::string(kPromptMsg) + " "), "空输入默认 message 图标");
-    Check(rule_is_clean(), "空输入时顶行是纯横线（无 badge）");
-
-    // Plain message.
+    // A plain message shows the "message" badge.
     type("hello");
-    Check(Has(FrameOf(win), std::string(kPromptMsg) + " hello"), "普通消息用 message 图标贴左");
-    Check(!Has(FrameOf(win), "─── 󰍡 message ") && !Has(FrameOf(win), "─── 󰘳 command "),
-          "顶行不再写模式标签");
+    Check(Has(FrameOf(win), std::string(kPromptMsg) + " hello"), "prompt 始终是 ❯");
+    Check(Has(FrameOf(win), "message"), "普通消息显示 message 徽标");
     clear();
 
-    // A command switches the prompt glyph to the command icon.
+    // A command switches the badge to "command".
     type("/task");
-    Check(Has(FrameOf(win), std::string(kPromptCmd) + " /task"), "命令提示符是 command 图标");
-    Check(rule_is_clean(), "命令时顶行仍是纯横线");
+    Check(Has(FrameOf(win), std::string(kPromptCmd) + " /task"), "命令时 prompt 仍是 ❯");
+    Check(Has(FrameOf(win), "command"), "命令显示 command 徽标");
     clear();
 }
 

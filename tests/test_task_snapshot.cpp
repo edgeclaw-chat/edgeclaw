@@ -302,8 +302,9 @@ void TestParsedSnapshotRenders()
     Check(frame.find("Fix camera rotation") != std::string::npos, "the user group's LLM title is drawn");
 
     // The group id is a command handle (/group <id>, /task new -g <id>) that leads the row, but
-    // it is NOT singled out: it wears the SAME colour as the title (foreground group yellow,
-    // others dim), not a bright accent. Assert id == title colour, and that it is not accent.
+    // it is NOT singled out: it wears the SAME colour and weight as the title. The foreground
+    // group's whole row is drawn in the theme accent, so id == title == accent here. The point
+    // of the assertion is id == title (no special-casing), not any particular hue.
     /* Find the group-id prefix specifically: a '[' followed by '1' and ']' on the same row.
      * The session meta row also has a '[' ("work [s7]"), so matching the first '[' would grab
      * the wrong cell. */
@@ -322,8 +323,8 @@ void TestParsedSnapshotRenders()
     if (id_row != std::string::npos)
     {
         const auto id_cell = screen.CellAt(static_cast<int>(id_col), static_cast<int>(id_row));
-        Check(id_cell.foreground_color != edc::style::palette().accent,
-              "the group id is NOT singled out in the bright accent colour");
+        Check(id_cell.foreground_color == edc::style::palette().accent,
+              "the foreground group (id + title) wears the theme accent");
 
         // First cell of the title ("Fix camera rotation") on the same row.
         size_t title_col = std::string::npos;

@@ -370,10 +370,41 @@ static void test_syntax_palette()
     CHECK(p.syntax_number == dark.syntax_number, "unset syntax group keeps fallback");
 }
 
+static void test_accent_from_type()
+{
+    std::printf("  accent: Type is the theme's dominant colour (nvim parity)\n");
+
+    // A cyberdream-like theme: Type is the purple that dominates a source file,
+    // Keyword is yellow. The accent must follow Type, so the TUI's most-seen
+    // colour matches what nvim renders.
+    const char *vim = "hi Normal guifg=#ffffff guibg=#16181a\n"
+                      "hi Type guifg=#bd5eff\n"
+                      "hi Keyword guifg=#ffbd5e\n";
+    edc_colorscheme cs;
+    edc_colorscheme_reset(&cs);
+    CHECK(edc_colorscheme_parse(vim, std::strlen(vim), &cs), "type theme parsed");
+    CHECK(cs.set[EDC_CS_ACCENT] && cs.rgb[EDC_CS_ACCENT] == 0xbd5eff, "Type wins over Keyword for accent");
+    CHECK(cs.set[EDC_CS_SYNTAX_KEYWORD] && cs.rgb[EDC_CS_SYNTAX_KEYWORD] == 0xffbd5e,
+          "syntax keyword colour is unchanged");
+    // The user-message rail and notice chip use user_rule, which must track the
+    // accent (both are the accent colour in the built-in palettes) so they do not
+    // stay yellow while the accent turns purple.
+    CHECK(cs.set[EDC_CS_USER_RULE] && cs.rgb[EDC_CS_USER_RULE] == 0xbd5eff,
+          "user_rule follows Type/accent, not Keyword");
+
+    // A theme without Type keeps the original Keyword fallback.
+    const char *kw_only = "hi Normal guifg=#ffffff guibg=#16181a\n"
+                          "hi Keyword guifg=#ffbd5e\n";
+    edc_colorscheme_reset(&cs);
+    CHECK(edc_colorscheme_parse(kw_only, std::strlen(kw_only), &cs), "keyword-only theme parsed");
+    CHECK(cs.set[EDC_CS_ACCENT] && cs.rgb[EDC_CS_ACCENT] == 0xffbd5e, "Keyword is the last-resort accent");
+}
+
 int main()
 {
     std::printf("colorscheme tests\n");
     test_parse_and_map();
+    test_accent_from_type();
     test_syntax_palette();
     test_install_scheme_provider();
     test_thought_closed_is_dimmed_open();

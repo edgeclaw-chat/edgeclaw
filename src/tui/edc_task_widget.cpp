@@ -388,12 +388,13 @@ int TaskWidget::RowWidth() const
                 visible_core = TruncateToWidth(core, core_budget - prefix_cells);
             }
 
-            // The title carries the row's weight (foreground group yellow, others dim); a
+            // The title carries the row's weight: the foreground group wears the theme accent
+            // (the same colour that marks "current" everywhere else), others stay dim. A
             // system/fold group was tried with its own hue and sat in the tree like a foreign
             // object -- "System" and its folded-by-default state already say it. The id is a
             // command handle but is NOT singled out: arrow, id and title share one colour AND
             // one (bold) weight, so the row reads as a single line, not an id plus a label.
-            const ::ftxui::Color title_color = g.fg ? pal.warn : pal.text_dim;
+            const ::ftxui::Color title_color = g.fg ? pal.accent : pal.text_dim;
             lines.push_back(hbox({
                                 text(arrow) | bold | color(title_color),
                                 text(visible_prefix) | bold | color(title_color),

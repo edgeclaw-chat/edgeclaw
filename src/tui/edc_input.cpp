@@ -275,7 +275,7 @@ std::string InputModeIcon(edc_input_mode mode)
         return ""; // U+E654
     case EDC_INPUT_TEXT:
     default:
-        return "󰍡"; // U+F0361
+        return "󰆎"; // U+F018E
     }
 }
 

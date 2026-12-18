@@ -477,6 +477,14 @@ static const struct cs_binding k_bindings[] = {
     {EDC_CS_DIALOG_BG, "Pmenu", true},
     {EDC_CS_DIALOG_BG, "Visual", true},
     {EDC_CS_DIALOG_BG, "Folded", true},
+    /* The accent should read as the theme's dominant colour -- the colour a user
+     * sees most when they open a source file in nvim. In real code the Type group
+     * (type names, classes, namespaces, builtin types, constructors) produces far
+     * more coloured tokens than Keyword/Function, so Type is the best automatic
+     * proxy for "this theme's signature colour": cyberdream -> purple #bd5eff,
+     * tokyonight -> cyan/teal, everforest -> gold. Keyword etc. stay as fallbacks
+     * for themes that do not define Type. */
+    {EDC_CS_ACCENT, "Type", false},
     {EDC_CS_ACCENT, "Keyword", false},
     {EDC_CS_ACCENT, "Statement", false},
     {EDC_CS_ACCENT, "Function", false},
@@ -494,6 +502,11 @@ static const struct cs_binding k_bindings[] = {
     {EDC_CS_THOUGHT_CLOSED, "Comment", false},
     {EDC_CS_PROMPT, "Keyword", false},
     {EDC_CS_PROMPT, "Statement", false},
+    /* The user-rule rail (separatorHeavy on user turns and the top-left notice
+     * chip) wears the same colour as the accent in the built-in palettes. Keep
+     * them in sync for imported themes too: Type is the theme's dominant colour,
+     * so the rail matches the accent instead of splitting off to Keyword's hue. */
+    {EDC_CS_USER_RULE, "Type", false},
     {EDC_CS_USER_RULE, "Keyword", false},
     {EDC_CS_USER_RULE, "Statement", false},
     {EDC_CS_MD_H1, "markdownH1", false},
