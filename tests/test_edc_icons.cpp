@@ -68,7 +68,7 @@ void TestNerdLiteralsUnchanged()
         {Id::WaitingDepsMarker, "\xF3\xB0\x85\x90", "waiting deps"},
         {Id::ProcessingMarker, "\xEF\x94\x9B", "processing"},
         {Id::ToolCallingMarker, "\xF3\xB0\x96\xB7", "tool calling"},
-        {Id::CompletedMarker, "\xF3\xB0\x97\xA1", "completed"},
+        {Id::CompletedMarker, "\xEF\x81\x98", "completed (nf-fa-check_circle U+F058)"},
         {Id::ErrorMarker, "\xEE\x99\x94", "error"},
         {Id::CancelledMarker, "\xF3\xB0\x9C\xBA", "cancelled"},
         {Id::ModeText, "\xF3\xB0\x86\x8E", "mode text"},

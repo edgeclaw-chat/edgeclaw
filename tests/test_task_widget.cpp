@@ -49,7 +49,7 @@ constexpr const char *kIdle = "󰝦";                       // IDLE (U+F0766)
 constexpr const char *kWaiting = "󰅐";                    // WAITING_DEPS (U+F0150)
 constexpr const char *kProcessing = "";                 // LLM_PROCESSING (U+F51B)
 constexpr const char *kToolCalling = "󰖷";                // TOOL_CALLING (U+F05B7)
-constexpr const char *kCompleted = "󰗡";                  // COMPLETED (U+F05E1)
+constexpr const char *kCompleted = "";                  // COMPLETED (U+F058 nf-fa-check_circle)
 constexpr const char *kError = "";                      // ERROR (U+E654)
 constexpr const char *kCancelled = "󰜺";                  // CANCELLED (U+F073A)
 constexpr const char *kUnreadMarker = "";               // finished unseen (U+F52B)
@@ -747,7 +747,7 @@ void TestFoldedGroupShowsUnreadMarker(void)
 }
 
 // Unread leads the completed state glyph: an unseen finished task shows , and only after it is
-// read does its normal COMPLETED glyph 󰗡 show through.
+// read does its normal COMPLETED glyph  show through.
 void TestUnreadBeatsCompletedGlyph(void)
 {
     auto tree = std::make_shared<edc::model::TaskTreeModel>();
@@ -792,7 +792,7 @@ void TestUnreadBeatsCompletedGlyph(void)
     };
 
     const auto before = Render(widget);
-    Check(find_marker(before, "42") == kUnreadMarker, "unread finished task shows , not 󰗡");
+    Check(find_marker(before, "42") == kUnreadMarker, "unread finished task shows , not ");
     {
         const int row = RowWith(before, "42");
         bool accent_tinted = false;
@@ -805,7 +805,7 @@ void TestUnreadBeatsCompletedGlyph(void)
 
     tree->MarkRead("42");
     const auto after = Render(widget);
-    Check(find_marker(after, "42") == kCompleted, "once read, the task shows its COMPLETED glyph 󰗡");
+    Check(find_marker(after, "42") == kCompleted, "once read, the task shows its COMPLETED glyph ");
 }
 
 struct FixedPalette : edc::style::IPalette
