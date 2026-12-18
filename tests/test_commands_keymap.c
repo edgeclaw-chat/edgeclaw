@@ -183,6 +183,39 @@ int main(void)
         sdsfree(r);
     }
 
+    printf("\n── /session tab subcommands: argument and not-found branches ──\n");
+    {
+        sds r = say(cfg, sm, sched, "/session switch");
+        CHECK(HAS(r, "Usage"), "switch without a name is a usage error");
+        sdsfree(r);
+    }
+    {
+        sds r = say(cfg, sm, sched, "/session open");
+        CHECK(HAS(r, "Usage"), "open without a name is a usage error");
+        sdsfree(r);
+    }
+    {
+        sds r = say(cfg, sm, sched, "/session close a b");
+        CHECK(HAS(r, "Usage"), "close with two args is a usage error");
+        sdsfree(r);
+    }
+    {
+        sds r = say(cfg, sm, sched, "/session switch no-such-session");
+        CHECK(HAS(r, "not found") || HAS(r, "Not found"), "switch to unknown session is refused");
+        sdsfree(r);
+    }
+    {
+        sds r = say(cfg, sm, sched, "/session open no-such-session");
+        CHECK(HAS(r, "not found") || HAS(r, "Not found"), "open of unknown session is refused");
+        sdsfree(r);
+    }
+    {
+        sds r = say(cfg, sm, sched, "/session close");
+        CHECK(HAS(r, "cannot close the last tab") || HAS(r, "Session tab closed") || HAS(r, "not found"),
+              "close of the current session responds");
+        sdsfree(r);
+    }
+
     printf("\n%d passed, %d failed\n", g_passed, g_failed);
     edc_actor_runner_free(runner);
     edc_session_manager_free(sm);
