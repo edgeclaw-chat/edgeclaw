@@ -107,6 +107,10 @@ void TestAsciiIsOneCell()
 void TestModeSwitch()
 {
     std::cout << "Icon() routes through the active mode\n";
+    // An out-of-range Id takes the switch's defensive default: both renderings
+    // return an empty string rather than indexing past the enum.
+    Check(std::string(edc::icons::IconNerd(static_cast<Id>(-1))).empty(), "invalid id -> empty nerd icon");
+    Check(std::string(edc::icons::IconAscii(static_cast<Id>(-1))).empty(), "invalid id -> empty ascii icon");
     edc::icons::SetModeForTesting(Mode::Nerd);
     Check(std::strcmp(edc::icons::Icon(Id::Folder), edc::icons::IconNerd(Id::Folder)) == 0,
           "nerd mode returns the nerd literal");

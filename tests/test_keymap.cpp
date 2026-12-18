@@ -128,6 +128,15 @@ static void test_defaults(void)
         if (help[i - 1] > help[i])
             sorted = false;
     CHECK(sorted, "help lines are sorted by chord");
+
+    // Empty-lookup paths: a scope with no bindings resolves to nothing, an unknown
+    // action has no default chord, and describing an empty scope yields no lines.
+    CHECK(km.Resolve(Scope::History, "<C-N>").empty(), "no history binding -> empty resolve");
+    CHECK(km.Resolve(Scope::Modal, "<CR>").empty(), "no modal binding -> empty resolve");
+    CHECK(km.ChordFor(Scope::Normal, "no.such.action").empty(), "unknown action -> empty chord");
+    CHECK(km.DefaultChordFor("no.such.action").empty(), "unknown action -> no default chord");
+    CHECK(km.Describe(Scope::Modal).empty(), "modal scope has no bindings -> no help lines");
+    CHECK(!km.IsStaleDefault(Scope::History, "<C-N>"), "normal default is not stale in history scope");
 }
 
 // Every single-byte control code Normalize handles: named ones, the Ctrl+letter range, and the
@@ -192,6 +201,41 @@ static void test_from_chord_named_all(void)
     CHECK(FromChord("<C-A>") == ::ftxui::Event(), "hyphenated ctrl-letter not mapped");
     CHECK(FromChord("<A-B>") == ::ftxui::Event(), "hyphenated alt-letter not mapped");
     CHECK(FromChord("<C-1>") == ::ftxui::Event(), "hyphenated ctrl-digit not mapped");
+
+    // The table path expects the short 4-char form (no hyphen): <CA>/<AA>/<C1>.
+    // Walk every table entry with real assertions so no line is a vacuous pass.
+    const ::ftxui::Event *ctrl_all[26] = {
+        &::ftxui::Event::CtrlA, &::ftxui::Event::CtrlB, &::ftxui::Event::CtrlC, &::ftxui::Event::CtrlD,
+        &::ftxui::Event::CtrlE, &::ftxui::Event::CtrlF, &::ftxui::Event::CtrlG, &::ftxui::Event::CtrlH,
+        &::ftxui::Event::CtrlI, &::ftxui::Event::CtrlJ, &::ftxui::Event::CtrlK, &::ftxui::Event::CtrlL,
+        &::ftxui::Event::CtrlM, &::ftxui::Event::CtrlN, &::ftxui::Event::CtrlO, &::ftxui::Event::CtrlP,
+        &::ftxui::Event::CtrlQ, &::ftxui::Event::CtrlR, &::ftxui::Event::CtrlS, &::ftxui::Event::CtrlT,
+        &::ftxui::Event::CtrlU, &::ftxui::Event::CtrlV, &::ftxui::Event::CtrlW, &::ftxui::Event::CtrlX,
+        &::ftxui::Event::CtrlY, &::ftxui::Event::CtrlZ,
+    };
+    const ::ftxui::Event *alt_all[26] = {
+        &::ftxui::Event::AltA, &::ftxui::Event::AltB, &::ftxui::Event::AltC, &::ftxui::Event::AltD,
+        &::ftxui::Event::AltE, &::ftxui::Event::AltF, &::ftxui::Event::AltG, &::ftxui::Event::AltH,
+        &::ftxui::Event::AltI, &::ftxui::Event::AltJ, &::ftxui::Event::AltK, &::ftxui::Event::AltL,
+        &::ftxui::Event::AltM, &::ftxui::Event::AltN, &::ftxui::Event::AltO, &::ftxui::Event::AltP,
+        &::ftxui::Event::AltQ, &::ftxui::Event::AltR, &::ftxui::Event::AltS, &::ftxui::Event::AltT,
+        &::ftxui::Event::AltU, &::ftxui::Event::AltV, &::ftxui::Event::AltW, &::ftxui::Event::AltX,
+        &::ftxui::Event::AltY, &::ftxui::Event::AltZ,
+    };
+    for (int c = 0; c < 26; c++)
+    {
+        char up = static_cast<char>('A' + c);
+        // "<CR>" is the named Carriage-Return chord, matched before the ctrl-letter
+        // table, so it resolves to Return rather than Ctrl+R.
+        if (up == 'R')
+            CHECK(FromChord("<CR>") == ::ftxui::Event::Return, "<CR> is Return, not Ctrl+R");
+        else
+            CHECK(FromChord(std::string("<C") + up + ">") == *ctrl_all[c], "short ctrl-letter table hit");
+        CHECK(FromChord(std::string("<A") + up + ">") == *alt_all[c], "short alt-letter table hit");
+    }
+    CHECK(FromChord("<C1>").input() == std::string("\x1b[1;51"), "short ctrl-digit synthetic");
+    CHECK(FromChord("<C9>").input() == std::string("\x1b[1;59"), "short ctrl-digit 9 synthetic");
+    CHECK(FromChord("<C0>") == ::ftxui::Event(), "short ctrl-digit 0 out of range");
 }
 
 static void test_scope_helpers(void)
