@@ -229,6 +229,26 @@ void TestStateGlyphs(void)
     }
 }
 
+void TestActiveRowHasBackgroundBand(void)
+{
+    std::cout << "the active task row carries a faint accent band; other rows do not\n";
+    auto widget = MakeWidget({{"1", "IDLE", "active one"}, {"2", "IDLE", "other one"}}, /*active=*/0);
+    const auto screen = Render(*widget);
+    const auto markers = MarkerCells(screen);
+    Check(markers.size() == 2, "both task rows are on screen");
+    if (markers.size() != 2)
+        return;
+
+    const auto &pal = edc::style::palette();
+    // MarkerCells is top-to-bottom, so index 0 is the active task (it was seeded
+    // first). The band covers the whole row: read it at the marker cell.
+    const ::ftxui::Color active_bg = screen.CellAt(markers[0].first, markers[0].second).background_color;
+    const ::ftxui::Color other_bg = screen.CellAt(markers[1].first, markers[1].second).background_color;
+    Check(active_bg == edc::style::active_row_bg(pal), "active row wears the faint accent band");
+    Check(!(active_bg == other_bg), "the other row does NOT wear the band");
+    Check(other_bg == pal.pane_bg, "a non-active task row keeps the plain pane background");
+}
+
 void TestMarkerPerStateInItsColor(void)
 {
     std::cout << "each task shows one marker, tinted with its state's color\n";
@@ -842,6 +862,7 @@ void TestDescriptionWearsThemeText()
 int main()
 {
     TestStateGlyphs();
+    TestActiveRowHasBackgroundBand();
     TestMarkerPerStateInItsColor();
     TestDescriptionWearsThemeText();
     TestMarkerShapeFollowsTheEndReason();

@@ -501,14 +501,26 @@ int TaskWidget::RowWidth() const
                 const ::ftxui::Color tint = t.unread ? pal.accent
                                               : StateIsProcessing(t.state) ? style::breath_accent(breath_ms_)
                                                                            : style::TaskStateColor(pal, t.state);
-                lines.push_back(hbox({
-                                    text("  " + std::string(marker)) | color(tint),
-                                    // The task id + description is body text: use the
-                                    // theme foreground like chat bubbles, not the bare
-                                    // text() that inherits the terminal default white.
-                                    text(left) | color(pal.text) | flex,
-                                    text(std::string(kRightPad, ' ')),
-                                }));
+                ::ftxui::Elements row_elems = {
+                    text("  " + std::string(marker)) | color(tint),
+                    // The task id + description is body text: use the
+                    // theme foreground like chat bubbles, not the bare
+                    // text() that inherits the terminal default white.
+                    text(left) | color(pal.text) | flex,
+                    text(std::string(kRightPad, ' ')),
+                };
+                if (t.is_active)
+                {
+                    // The active task is the one whose output the chat pane is showing.
+                    // Mark it with a faint accent band across the whole row: the state
+                    // glyph and its colour stay untouched (they still say what the task is
+                    // doing), and the band needs no font glyph to be visible.
+                    lines.push_back(hbox(std::move(row_elems)) | bgcolor(style::active_row_bg(pal)));
+                }
+                else
+                {
+                    lines.push_back(hbox(std::move(row_elems)));
+                }
             }
 
             // The group's footer: what it has spent and how wide its context is now.
