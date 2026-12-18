@@ -281,11 +281,15 @@ static bool pick_from_root(cJSON *root, const char *current_version, bool allow_
  * other projects fill with arbitrary prose). The feed omits drafts and is newest-first, but
  * the caller still picks the semver-highest candidate rather than trusting that order.
  * Returns an array of newly allocated sds tags (NULL-terminated); caller frees each and the
- * array. Returns NULL when the body holds no recognisable release tags. */
-static sds *feed_tags(const char *feed)
+ * array. |out_n| receives the number of written entries: the caller needs that count because
+ * it may null out entries whose ownership it transfers, making the array sparse. Returns
+ * NULL when the body holds no recognisable release tags. */
+static sds *feed_tags(const char *feed, size_t *out_n)
 {
     if (!feed || !*feed)
         return NULL;
+    if (out_n)
+        *out_n = 0;
 
     size_t n = 0, cap = 8;
     sds *tags = sds_malloc((cap + 1) * sizeof(*tags));
@@ -333,6 +337,8 @@ static sds *feed_tags(const char *feed)
         p = end + 5;
     }
 
+    if (out_n)
+        *out_n = n;
     if (n == 0)
     {
         sds_free(tags);
@@ -481,7 +487,8 @@ bool edc_update_check_ex(const char *cacert_path, const char *api_url, const cha
     else
     {
         /* 2. Parse candidate tags. A body that is not a feed is MALFORMED, not "up to date". */
-        sds *tags = feed_tags(feed);
+        size_t tags_n = 0;
+        sds *tags = feed_tags(feed, &tags_n);
         if (!tags)
         {
             if (diag)
@@ -511,7 +518,7 @@ bool edc_update_check_ex(const char *cacert_path, const char *api_url, const cha
                 memmove(ordered + pos + 1, ordered + pos, (ordered_n - pos) * sizeof(*ordered));
                 ordered[pos] = tags[i]; /* ownership moves to |ordered| */
                 ordered[++ordered_n] = NULL;
-                tags[i] = NULL;
+                tags[i] = NULL;         /* and leave a hole in |tags| for the cleanup below */
             }
 
             /* Derive the asset download base from the feed URL: production's
@@ -592,13 +599,20 @@ bool edc_update_check_ex(const char *cacert_path, const char *api_url, const cha
                     diag->outcome = EDC_UPDATE_UP_TO_DATE;
             }
 
-            /* |ordered| owns the tags it took; the rest stayed in |tags|. Free both, once. */
+            /* |ordered| owns the tags it took; the rest stay in |tags|. Free each once,
+             * using the sentinel-terminated loops where ownership never changed. */
             for (size_t i = 0; ordered && ordered[i]; i++)
                 sdsfree(ordered[i]);
             sds_free(ordered);
         }
-        for (size_t i = 0; tags && tags[i]; i++)
-            sdsfree(tags[i]);
+        /* |tags| is now SPARSE: every admitted tag's slot was set to NULL when its
+         * ownership moved to |ordered|. A "walk until NULL" loop therefore stops at the
+         * first hole and leaks every still-owned tag after it -- exactly valgrind record
+         * 13 (sdsnewlen from feed_tags, definitely lost). Walk |tags_n| slots instead:
+         * feed_tags() reported how many it wrote, so every index < tags_n is valid. */
+        for (size_t i = 0; i < tags_n; i++)
+            if (tags[i]) /* NULL = ownership moved to |ordered|, already freed there */
+                sdsfree(tags[i]);
         sds_free(tags);
     }
 

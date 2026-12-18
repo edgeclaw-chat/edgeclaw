@@ -1111,8 +1111,19 @@ static void test_input_mode_label()
     CHECK(edc::InputModeLabel(EDC_INPUT_REJECTED) == "syntax error", "a rejected line says syntax error");
 }
 
+// The mode badge shows a nerd glyph per input mode; pin the five mappings.
+static void test_input_mode_icon()
+{
+    CHECK(edc::InputModeIcon(EDC_INPUT_TEXT) == "\xF3\xB0\x86\x8E", "message -> f018e");
+    CHECK(edc::InputModeIcon(EDC_INPUT_COMMAND) == "\xF3\xB0\x98\xB3", "command -> f0633");
+    CHECK(edc::InputModeIcon(EDC_INPUT_LOCALSHELL) == "\xEE\x9A\x91", "local shell -> e691");
+    CHECK(edc::InputModeIcon(EDC_INPUT_SHELL) == "\xEE\x9E\x95", "shell -> e795");
+    CHECK(edc::InputModeIcon(EDC_INPUT_REJECTED) == "\xEE\x99\x94", "rejected -> e654");
+}
+
 int main(void)
 {
+    test_input_mode_icon();
     test_long_word_wraps();
     test_words_wrap_and_rows_fit();
     test_empty_shows_placeholder();

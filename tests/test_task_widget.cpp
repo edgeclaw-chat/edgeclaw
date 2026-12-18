@@ -15,6 +15,7 @@
 #include "ftxui/dom/elements.hpp"
 #include "ftxui/screen/screen.hpp"
 #include <iostream>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,16 +38,31 @@ void Check(bool ok, const std::string &what)
 
 constexpr int kW = 40;
 constexpr int kH = 20;
-constexpr const char *kDot = "●";
-constexpr const char *kBlock = edc::style::kBlockGlyph; // the working bar's own block
-constexpr const char *kHollow = "□";                     // INTERRUPTED's marker
-constexpr const char *kStopped = "×";                    // the user stopped it
-constexpr const char *kSkipped = "–";                    // `||` said this branch is not taken
-constexpr const char *kBlocked = "⊘";                    // a dependency ended without producing
+// Every shape the widget can draw in a marker cell (mirror of edc_task_widget.cpp).
+constexpr const char *kDot = "●";                        // fallback
+constexpr const char *kBlock = "󰐌";                     // active (U+F040C)
+constexpr const char *kHollow = "󰅙";                     // INTERRUPTED end reason (U+F0159)
+constexpr const char *kStopped = "󰙦";                    // STOPPED (U+F0666)
+constexpr const char *kSkipped = "";                    // SKIPPED (U+F517)
+constexpr const char *kBlocked = "󰌾";                    // BLOCKED (U+F033E)
+constexpr const char *kIdle = "󰝦";                       // IDLE (U+F0766)
+constexpr const char *kWaiting = "󰅐";                    // WAITING_DEPS (U+F0150)
+constexpr const char *kProcessing = "";                 // LLM_PROCESSING (U+F51B)
+constexpr const char *kToolCalling = "󰖷";                // TOOL_CALLING (U+F05B7)
+constexpr const char *kCompleted = "󰗡";                  // COMPLETED (U+F05E1)
+constexpr const char *kError = "";                      // ERROR (U+E654)
+constexpr const char *kCancelled = "󰜺";                  // CANCELLED (U+F073A)
+constexpr const char *kUnreadMarker = "";               // finished unseen (U+F52B)
+constexpr const char *kUpload = "";                     // prompt/input tokens (U+F093)
+constexpr const char *kDownload = "";                   // completion tokens (U+F019)
+constexpr const char *kCacheHit = "";                   // cache hit rate (U+F49B)
+constexpr const char *kCtx = "󰆼";                        // context (U+F01BC)
 
 bool IsMarker(const std::string &s)
 {
-    return s == kDot || s == kBlock || s == kHollow || s == kStopped || s == kSkipped || s == kBlocked;
+    return s == kDot || s == kBlock || s == kHollow || s == kStopped || s == kSkipped || s == kBlocked ||
+           s == kIdle || s == kWaiting || s == kProcessing || s == kToolCalling || s == kCompleted ||
+           s == kError || s == kCancelled;
 }
 
 struct TaskSpec
@@ -186,6 +202,33 @@ void TestMarkerShapeFollowsTheEndReason(void)
               std::string("marker ") + std::to_string(i) + " is " + want[i]);
 }
 
+void TestStateGlyphs(void)
+{
+    std::cout << "each state has its own glyph, even when it is the active row\n";
+
+    // STATE beats ACTIVE: put every state on the active row (index 0) and check
+    // the state glyph still wins over the active marker. WAITING_INPUT is mapped
+    // to the waiting glyph too, though the scheduler never emits it.
+    const std::vector<std::pair<const char *, const char *>> cases = {
+        {"IDLE", kIdle},
+        {"WAITING_DEPS", kWaiting},
+        {"WAITING_INPUT", kWaiting},
+        {"LLM_PROCESSING", kProcessing},
+        {"TOOL_CALLING", kToolCalling},
+        {"COMPLETED", kCompleted},
+        {"ERROR", kError},
+        {"CANCELLED", kCancelled},
+    };
+    for (const auto &c : cases)
+    {
+        auto widget = MakeWidget({{"1", c.first, "x"}}); // task 0 is active
+        const auto screen = Render(*widget);
+        const auto markers = MarkerCells(screen);
+        Check(markers.size() == 1 && screen.CellAt(markers[0].first, markers[0].second).character == c.second,
+              std::string("active ") + c.first + " shows its own glyph, not the active marker");
+    }
+}
+
 void TestMarkerPerStateInItsColor(void)
 {
     std::cout << "each task shows one marker, tinted with its state's color\n";
@@ -220,9 +263,9 @@ void TestMarkerPerStateInItsColor(void)
 
 void TestInterruptedWearsTheHollowSquare(void)
 {
-    std::cout << "an INTERRUPTED task wears the hollow square, in its own orange\n";
+    std::cout << "an INTERRUPTED task wears its nerd-font glyph, in its own orange\n";
 
-    // The interrupted row is deliberately NOT the active one: the hollow square follows
+    // The interrupted row is deliberately NOT the active one: the glyph follows
     // the state, the block follows the flag, and the two must not be confused.
     const std::vector<TaskSpec> specs = {
         {"1", "IDLE", "idle"}, {"2", "INTERRUPTED", "interrupted"}, {"3", "ERROR", "failed"},
@@ -236,9 +279,9 @@ void TestInterruptedWearsTheHollowSquare(void)
     if (markers.size() == 3)
     {
         Check(screen.CellAt(markers[1].first, markers[1].second).character == kHollow,
-              "INTERRUPTED wears the hollow square (not the active block, not the dot)");
-        Check(screen.CellAt(markers[2].first, markers[2].second).character == kDot,
-              "ERROR keeps the dot -- that is what tells the two apart");
+              "INTERRUPTED wears its nerd-font glyph (not the active block, not the dot)");
+        Check(screen.CellAt(markers[2].first, markers[2].second).character == kError,
+              "ERROR wears its own glyph -- that is what tells the two apart");
         // Colour AND shape say it: orange (interrupted) versus red (failed). They used to
         // share the error colour, which made "the process died under it" look like "it failed".
         Check(screen.CellAt(markers[1].first, markers[1].second).foreground_color == pal.interrupted,
@@ -348,10 +391,13 @@ void TestSystemGroupGetsItsOwnBlock(void)
 
 void TestActiveTaskWearsTheBlock(void)
 {
-    std::cout << "the active task's marker is a block, every other one a dot\n";
+    std::cout << "a state with no glyph of its own falls back to the active marker\n";
 
+    // Every real state now has its own glyph, and STATE beats ACTIVE. To reach
+    // the active marker we use a state the widget does not know (an old producer
+    // or a custom state) -- that is the only case the fallback is visible.
     const std::vector<TaskSpec> specs = {
-        {"1", "IDLE", "first"}, {"2", "IDLE", "second"}, {"3", "IDLE", "third"},
+        {"1", "CUSTOM", "first"}, {"2", "CUSTOM", "second"}, {"3", "CUSTOM", "third"},
     };
     // The active task is deliberately not the first row: the block has to follow
     // the flag, not the row order.
@@ -372,17 +418,17 @@ void TestActiveTaskWearsTheBlock(void)
     }
     Check(FrameText(screen).find(kBlock) != std::string::npos, "exactly the one block is drawn");
 
-    // The block is not a second, similar-looking glyph: it is the very one the
-    // working bar is built from (WorkingIndicatorElement), so the row the session
-    // works on and the bar that says it is working speak the same language.
+    // The active marker is its own nerd-font glyph; the working bar keeps the
+    // plain block (WorkingIndicatorElement). They are distinct now, but the bar
+    // must still be drawn from style::kBlockGlyph.
     {
         auto bar = ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(1));
         ::ftxui::Render(bar, edc::WorkingIndicatorElement(0));
         bool bar_uses_block = false;
         for (int x = 0; x < kW; x++)
-            if (bar.CellAt(x, 0).character == kBlock)
+            if (bar.CellAt(x, 0).character == edc::style::kBlockGlyph)
                 bar_uses_block = true;
-        Check(bar_uses_block, "and it is the working bar's own block glyph");
+        Check(bar_uses_block, "the working bar still uses its own block glyph");
     }
 }
 
@@ -417,7 +463,8 @@ void TestLeaderMarkerIsGone(void)
     const std::string frame = FrameText(Render(widget));
 
     Check(frame.find("•") == std::string::npos, "no leader bullet anywhere in the tree");
-    Check(frame.find(kBlock) != std::string::npos, "the leader row is marked as active instead");
+    // The leader is active, but IDLE has its own glyph and STATE beats ACTIVE.
+    Check(frame.find(kIdle) != std::string::npos, "the leader row shows its IDLE glyph");
 }
 
 void TestProcessingMarkerBreathes(void)
@@ -507,8 +554,9 @@ void TestStateNameIsGone(void)
     Check(frame.find("IDLE") == std::string::npos, "no IDLE text");
     Check(frame.find("LLM_PROCESSING") == std::string::npos, "no LLM_PROCESSING text");
     Check(frame.find("COMPLETED") == std::string::npos, "no COMPLETED text");
-    Check(frame.find(kBlock) != std::string::npos && frame.find(kDot) != std::string::npos,
-          "the marker is the state's only trace");
+    Check(frame.find(kIdle) != std::string::npos && frame.find(kProcessing) != std::string::npos &&
+              frame.find(kCompleted) != std::string::npos,
+          "each state's glyph is the state's only trace");
     Check(frame.find("busy task") != std::string::npos, "descriptions still render");
 }
 
@@ -546,10 +594,42 @@ void TestGroupUsageLine(void)
 
     const int header = RowWith(screen, "Group 5");
     const int task_row = RowWith(screen, "work");
-    const int usage = RowWith(screen, "↑8.2k ↓1k · 75.0% · ctx 65.5k");
+    const int usage = RowWith(screen, std::string(kUpload) + " 8.2k  " + kDownload + " 1k  " + kCacheHit +
+                                          " 75.0%  " + kCtx + " 65.5k");
     Check(header >= 0, "the group header is drawn");
     Check(task_row > header, "the member row sits under the header");
     Check(usage == task_row + 1, "the usage line closes the group's block (a footer under its members)");
+    // The footer is normal foreground ink, dimmed one step: less bright than the
+    // task rows, but not the grey text_dim used for secondary hints. Check the
+    // glyph cell itself (not a blank padding cell).
+    {
+        const auto &pal = edc::style::palette();
+        bool glyph_seen = false;
+        bool all_text_dimmed = true;
+        for (int x = 0; x < 40; x++)
+        {
+            const auto &cell = screen.CellAt(x, usage);
+            if (cell.character == kUpload)
+            {
+                glyph_seen = true;
+                if (cell.foreground_color != pal.text || !cell.dim)
+                    all_text_dimmed = false;
+            }
+        }
+        Check(glyph_seen && all_text_dimmed, "the footer is dimmed text colour, not grey text_dim");
+        // The footer is right-aligned: its last glyph ends at the same right inset
+        // as the rows above (kW minus kRightPad), instead of starting at column 2.
+        int last_x = -1;
+        for (int x = 0; x < 40; x++)
+        {
+            const auto &cell = screen.CellAt(x, usage);
+            if (cell.character != " " && cell.character != "")
+                last_x = x;
+        }
+        // Right-aligned: the row ends at x=36 (3 trailing cells: 2 pad + border
+        // inset). A left-aligned footer would end near x=32 with a long left gap.
+        Check(last_x >= 36, "the usage footer is right-aligned, ending at the right inset");
+    }
     Check(RowText(screen, header).find("tok") == std::string::npos,
           "the header carries no total (the footer under the members is where the cost lives)");
 
@@ -562,7 +642,7 @@ void TestGroupUsageLine(void)
     folded.SetSnapshot(&snap);
     const std::string folded_frame = FrameText(Render(folded));
     Check(folded_frame.find("work") == std::string::npos, "a folded group draws no member rows");
-    Check(folded_frame.find("↑8.2k") == std::string::npos, "and no usage footer");
+    Check(folded_frame.find(std::string(kUpload) + " 8.2k") == std::string::npos, "and no usage footer");
     Check(folded_frame.find("tok") == std::string::npos, "a folded group shows no total either");
     Check(folded_frame.find("Group 5") != std::string::npos, "the header itself survives (it is the handle that unfolds it)");
 
@@ -574,14 +654,15 @@ void TestGroupUsageLine(void)
     uncached.SetSnapshot(&snap);
     const std::string uncached_frame = FrameText(Render(uncached));
     Check(uncached_frame.find("%") == std::string::npos, "no hit rate when nothing is known to be cached");
-    Check(uncached_frame.find("↑8.2k") != std::string::npos, "the input total is still shown");
+    Check(uncached_frame.find(std::string(kUpload) + " 8.2k") != std::string::npos, "the input total is still shown");
 
     // …and the rate keeps one decimal: 1000 / 8192 is 12.2%, not 12%.
     snap.groups[0].tokens_cached = 1000;
     edc::TaskWidget decimal;
     decimal.SetSnapshot(&snap);
     const std::string decimal_frame = FrameText(Render(decimal));
-    Check(decimal_frame.find("12.2%") != std::string::npos, "the hit rate keeps one decimal");
+    Check(decimal_frame.find(std::string(kCacheHit) + " 12.2%") != std::string::npos,
+          "the hit rate keeps one decimal");
 
     // The context is marked when it carries an estimate: a number with an
     // estimate inside must not pass for the provider's own count. An anchored
@@ -590,12 +671,12 @@ void TestGroupUsageLine(void)
     snap.groups[0].ctx_estimated = true;
     edc::TaskWidget estimated;
     estimated.SetSnapshot(&snap);
-    Check(FrameText(Render(estimated)).find("ctx ~65.5k") != std::string::npos,
+    Check(FrameText(Render(estimated)).find(std::string(kCtx) + " ~65.5k") != std::string::npos,
           "an estimated context is drawn with ~");
     snap.groups[0].ctx_estimated = false;
     edc::TaskWidget anchored;
     anchored.SetSnapshot(&snap);
-    Check(FrameText(Render(anchored)).find("ctx 65.5k") != std::string::npos,
+    Check(FrameText(Render(anchored)).find(std::string(kCtx) + " 65.5k") != std::string::npos,
           "an anchored context is drawn plain");
 
     // A group that has spent nothing draws no footer at all (and no "0 tok" in
@@ -617,8 +698,114 @@ void TestGroupUsageLine(void)
     edc::TaskWidget w2;
     w2.SetSnapshot(&fresh);
     const std::string fresh_frame = FrameText(Render(w2));
-    Check(fresh_frame.find("↑") == std::string::npos && fresh_frame.find("ctx ") == std::string::npos,
+    Check(fresh_frame.find(kUpload) == std::string::npos && fresh_frame.find(kCtx) == std::string::npos,
           "a group that has not spent anything draws no footer");
+}
+
+// A group whose member finished unseen must show the unread marker ON ITS HEADER, even while
+// folded -- that is the only hint the user has about which group holds new output.
+void TestFoldedGroupShowsUnreadMarker(void)
+{
+    auto tree = std::make_shared<edc::model::TaskTreeModel>();
+
+    auto make_snap = [](const char *state) {
+        auto snap = std::make_unique<edc::TaskSnapshot>();
+        snap->session_id = "s";
+        edc::TaskGroup g;
+        g.group_id = "7";
+        edc::TaskInfo t;
+        t.task_id = "42";
+        t.state = state;
+        t.is_active = false; // running in the background: finishing counts as unread
+        g.tasks.push_back(std::move(t));
+        snap->groups.push_back(std::move(g));
+        return snap;
+    };
+
+    auto running = make_snap("PROCESSING");
+    tree->Apply(running.get());
+    auto finished = make_snap("COMPLETED");
+    tree->Apply(finished.get());
+    Check(tree->IsUnread("42"), "fixture: the background finish marks the task unread");
+    Check(!tree->group_expanded("7"), "fixture: the group is folded (no active task)");
+
+    edc::TaskWidget widget(tree);
+    const std::string frame = FrameText(Render(widget));
+    const size_t at_id = frame.find("[7]");
+    const size_t at_icon = frame.find(kUnreadMarker);
+    const size_t at_desc = frame.find("Group 7");
+    Check(at_desc != std::string::npos, "the group header is drawn while folded");
+    Check(at_icon != std::string::npos, "the folded header shows the unread nerd icon");
+    Check(at_id != std::string::npos && at_icon > at_id && at_desc > at_icon,
+          "the unread icon sits between the group id and its description");
+
+    // Once the message is read the marker must go away.
+    tree->MarkRead("42");
+    const std::string read_frame = FrameText(Render(widget));
+    Check(read_frame.find(kUnreadMarker) == std::string::npos,
+          "the unread icon disappears once the task's output has been read");
+}
+
+// Unread leads the completed state glyph: an unseen finished task shows , and only after it is
+// read does its normal COMPLETED glyph 󰗡 show through.
+void TestUnreadBeatsCompletedGlyph(void)
+{
+    auto tree = std::make_shared<edc::model::TaskTreeModel>();
+
+    auto make_snap = [](const char *s42) {
+        auto snap = std::make_unique<edc::TaskSnapshot>();
+        snap->session_id = "s";
+        edc::TaskGroup g;
+        g.group_id = "1";
+        edc::TaskInfo leader; // active -> keeps the group expanded
+        leader.task_id = "1";
+        leader.state = "IDLE";
+        leader.is_active = true;
+        g.tasks.push_back(std::move(leader));
+        edc::TaskInfo bg;
+        bg.task_id = "42";
+        bg.state = s42;
+        bg.is_active = false;
+        g.tasks.push_back(std::move(bg));
+        snap->groups.push_back(std::move(g));
+        return snap;
+    };
+
+    auto running = make_snap("PROCESSING");
+    tree->Apply(running.get());
+    auto finished = make_snap("COMPLETED");
+    tree->Apply(finished.get());
+    Check(tree->IsUnread("42"), "fixture: task 42 finished unseen");
+
+    edc::TaskWidget widget(tree);
+    auto find_marker = [](const ::ftxui::Screen &screen, const std::string &row_text) {
+        const int row = RowWith(screen, row_text);
+        if (row < 0)
+            return std::string();
+        for (int x = 0; x < kW; x++)
+        {
+            const std::string &ch = screen.CellAt(x, row).character;
+            if (ch == kUnreadMarker || ch == kCompleted)
+                return ch;
+        }
+        return std::string();
+    };
+
+    const auto before = Render(widget);
+    Check(find_marker(before, "42") == kUnreadMarker, "unread finished task shows , not 󰗡");
+    {
+        const int row = RowWith(before, "42");
+        bool accent_tinted = false;
+        for (int x = 0; x < kW; x++)
+            if (before.CellAt(x, row).character == kUnreadMarker &&
+                before.CellAt(x, row).foreground_color == edc::style::palette().accent)
+                accent_tinted = true;
+        Check(accent_tinted, "the unread marker wears the accent colour, not warn/state colour");
+    }
+
+    tree->MarkRead("42");
+    const auto after = Render(widget);
+    Check(find_marker(after, "42") == kCompleted, "once read, the task shows its COMPLETED glyph 󰗡");
 }
 
 struct FixedPalette : edc::style::IPalette
@@ -654,6 +841,7 @@ void TestDescriptionWearsThemeText()
 
 int main()
 {
+    TestStateGlyphs();
     TestMarkerPerStateInItsColor();
     TestDescriptionWearsThemeText();
     TestMarkerShapeFollowsTheEndReason();
@@ -667,6 +855,8 @@ int main()
     TestStateNameIsGone();
     TestSystemGroupGetsItsOwnBlock();
     TestGroupUsageLine();
+    TestFoldedGroupShowsUnreadMarker();
+    TestUnreadBeatsCompletedGlyph();
 
     if (g_failures == 0)
     {

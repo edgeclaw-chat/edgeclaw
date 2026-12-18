@@ -8,6 +8,7 @@
 #include "log.h"
 #include "sds.h"
 #include "utarray.h"
+#include <stdlib.h> /* atexit */
 
 struct edc_llm_actor_req *edc_llm_actor_req_new(cJSON *msg_lst, cJSON *tools)
 {
@@ -173,6 +174,7 @@ static bool llm_message_needs_strip(const cJSON *msg)
 }
 
 static sds g_wire_dropped = NULL;
+static void llm_wire_register_atexit(void); /* defined below, called on first use */
 
 /* Accumulated for ONE log line per request: logging per message wrote millions of identical
  * lines. The set is stored as ",key1,key2," -- a comma on both sides makes the membership
@@ -181,6 +183,7 @@ static void llm_wire_note_dropped(const char *key)
 {
     if (!key || !*key)
         return;
+    llm_wire_register_atexit();
     /* Re-seed on EMPTY, not on NULL: the buffer is cleared between requests, so a NULL test
      * let the first key of every request be appended without its leading comma. */
     if (!g_wire_dropped || sdslen(g_wire_dropped) == 0)
@@ -216,6 +219,33 @@ static void llm_wire_report_end(void)
               "(they live in columns, not in the wire copy)",
               shown);
     sdsfree(shown);
+}
+
+/* g_wire_dropped is process-global scratch: it lives from the first wire message until
+ * process exit, so nothing in a normal message cycle frees it. valgrind record 14
+ * (possibly lost, 90 bytes from sdscat in llm_wire_note_dropped) is exactly this buffer
+ * surviving into exit. Release it explicitly at teardown; clearing the pointer makes the
+ * function idempotent and safe to call again from atexit(). */
+void edc_llm_actor_global_cleanup(void)
+{
+    if (g_wire_dropped)
+    {
+        sdsfree(g_wire_dropped);
+        g_wire_dropped = NULL;
+    }
+}
+
+/* Some entry points never build an LLM actor (the --update-check CLI, unit tests that only
+ * exercise the wire builder). Register a process-exit fallback so the buffer is still freed
+ * there. Registration is once-only; edc_llm_actor_free() also calls the cleanup directly. */
+static void llm_wire_register_atexit(void)
+{
+    static bool registered = false;
+    if (!registered)
+    {
+        atexit(edc_llm_actor_global_cleanup);
+        registered = true;
+    }
 }
 
 static void llm_add_wire_message(cJSON *messages, cJSON *item)
@@ -750,4 +780,5 @@ void edc_llm_actor_free(edc_actor_t *actor)
     sdsfree(state->api_conf.api_url);
     free(state);
     edc_actor_free(actor);
+    edc_llm_actor_global_cleanup();
 }

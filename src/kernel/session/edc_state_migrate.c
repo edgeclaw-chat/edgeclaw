@@ -834,6 +834,178 @@ static bool verify_v22(sqlite3 *db, char *err, size_t cap)
     return true;
 }
 
+static bool step_v22_to_v23(sqlite3 *db, char *err, size_t cap)
+{
+    /* v23 gives each session an is_open flag: a tab strip shows only open sessions, while a
+     * closed one keeps all its data and can be reopened. The column defaults to 0 (closed), then
+     * exactly the active session is opened -- so an upgrade lands with ONE tab, the one the user
+     * was looking at, not a screenful of resurrected tabs. Idempotent via has_column so a
+     * half-applied step can be repaired on retry: the UPDATE is harmless to re-run (it sets the
+     * same active row open again) and never closes a session the user opened meanwhile. */
+    if (has_column(db, "sessions", "is_open"))
+        return true;
+    if (!run_sql(db, "ALTER TABLE sessions ADD COLUMN is_open INTEGER NOT NULL DEFAULT 0",
+                 "add sessions.is_open (v23)", err, cap))
+        return false;
+    /* Synthetic migration fixtures build a minimal sessions table (only session_id/workdir)
+     * to test the task-side steps; they have no is_active column. Guard the backfill so those
+     * fixtures still migrate -- a real v22 database always has is_active. */
+    if (!has_column(db, "sessions", "is_active"))
+        return true;
+    return run_sql(db, "UPDATE sessions SET is_open=1 WHERE is_active=1",
+                   "open active session (v23)", err, cap);
+}
+
+static bool verify_v23(sqlite3 *db, char *err, size_t cap)
+{
+    if (!has_column(db, "sessions", "is_open"))
+    {
+        set_err(err, cap, "v23 is stamped but sessions lacks is_open");
+        return false;
+    }
+    /* Minimal synthetic fixtures have no is_active; for them the column's presence is all
+     * there is to verify (the real-schema case is covered by the dedicated v23 test). */
+    if (!has_column(db, "sessions", "is_active"))
+        return true;
+    sqlite3_int64 active = 0;
+    if (!query_one_int(db, "SELECT count(*) FROM sessions WHERE is_active=1", &active, err, cap))
+        return false;
+    sqlite3_int64 active_and_open = 0;
+    if (!query_one_int(db, "SELECT count(*) FROM sessions WHERE is_active=1 AND is_open=1",
+                       &active_and_open, err, cap))
+        return false;
+    /* The active session must be open after migration. Using active-vs-(active AND open)
+     * (rather than open-vs-active) means a missing backfill is caught even when there are no
+     * other open rows: active=1 but active_and_open=0. */
+    if (active_and_open != active)
+    {
+        set_err(err, cap, "v23: the active session was not opened");
+        return false;
+    }
+    sqlite3_int64 open = 0;
+    if (!query_one_int(db, "SELECT count(*) FROM sessions WHERE is_open=1", &open, err, cap))
+        return false;
+    if (open > active)
+    {
+        set_err(err, cap, "v23: more sessions are open than are active");
+        return false;
+    }
+    return true;
+}
+
+/* Defined in edc_state_store.c; seeds default key bindings from the shared built-in table. */
+extern bool edc_seed_keybindings(struct sqlite3 *db);
+
+static bool step_v23_to_v24(sqlite3 *db, char *err, size_t cap)
+{
+    /* v24: configurable key bindings. Create the table and seed it from the same built-in
+     * default table the TUI reads, so an upgraded install has a complete, editable keymap.
+     * INSERT OR IGNORE makes a half-applied step repairable on retry. */
+    if (!run_sql(db,
+                 "CREATE TABLE IF NOT EXISTS keybindings ("
+                 "  action_id TEXT PRIMARY KEY,"
+                 "  chord TEXT NOT NULL,"
+                 "  scope TEXT NOT NULL DEFAULT 'normal',"
+                 "  enabled INTEGER NOT NULL DEFAULT 1,"
+                 "  is_default INTEGER NOT NULL DEFAULT 1"
+                 ");"
+                 "CREATE UNIQUE INDEX IF NOT EXISTS keybindings_scope_chord ON keybindings(scope, chord);",
+                 "create keybindings table (v24)", err, cap))
+        return false;
+
+    if (!edc_seed_keybindings(db))
+    {
+        set_err(err, cap, "v24: could not seed the default key bindings");
+        return false;
+    }
+    return true;
+}
+
+static bool verify_v24(sqlite3 *db, char *err, size_t cap)
+{
+    sqlite3_int64 n = 0;
+    if (!query_one_int(db, "SELECT count(*) FROM keybindings", &n, err, cap))
+        return false;
+    int expected = 0;
+    edc_keybinding_defaults(&expected);
+    if (n < expected)
+    {
+        set_err(err, cap, "v24: keybindings has %lld rows, expected at least %d", (long long)n, expected);
+        return false;
+    }
+    sqlite3_int64 idx = 0;
+    if (!query_one_int(db, "SELECT count(*) FROM sqlite_master WHERE type='index' "
+                           "AND name='keybindings_scope_chord'", &idx, err, cap))
+        return false;
+    if (idx != 1)
+    {
+        set_err(err, cap, "v24: keybindings_scope_chord unique index missing");
+        return false;
+    }
+    return true;
+}
+
+/* v25: retire the session.new shortcut and rebind session navigation to keys that do not need
+ * PageUp/PageDown. Also drop the never-fireable help binding (Ctrl-H is read as Backspace).
+ * Only default rows are touched; a user's own overrides are left alone. session.new must be
+ * deleted before session.next takes <C-N>, or the UNIQUE(scope,chord) index rejects the update. */
+static bool step_v24_to_v25(sqlite3 *db, char *err, size_t cap)
+{
+    if (!run_sql(db,
+                 "DELETE FROM keybindings WHERE action_id='session.new' AND is_default=1;"
+                 "DELETE FROM keybindings WHERE action_id='help' AND is_default=1;"
+                 "UPDATE keybindings SET chord='<C-N>' WHERE action_id='session.next' AND is_default=1;"
+                 "UPDATE keybindings SET chord='<C-P>' WHERE action_id='session.prev' AND is_default=1;",
+                 "rebind session navigation (v25)", err, cap))
+        return false;
+    return true;
+}
+
+static bool verify_v25(sqlite3 *db, char *err, size_t cap)
+{
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(db, "SELECT chord FROM keybindings WHERE action_id='session.next'", -1, &st, NULL) !=
+        SQLITE_OK)
+    {
+        set_err(err, cap, "v25: cannot read session.next binding");
+        return false;
+    }
+    const int rc = sqlite3_step(st);
+    const bool ok = rc == SQLITE_ROW && strcmp((const char *)sqlite3_column_text(st, 0), "<C-N>") == 0;
+    sqlite3_finalize(st);
+    if (!ok)
+    {
+        set_err(err, cap, "v25: session.next is not bound to <C-N>");
+        return false;
+    }
+    return true;
+}
+
+/* v26: remove the digit jump shortcuts. Ctrl+digit is unusable on terminals that send it as a
+ * bare ESC (indistinguishable from Escape); session navigation is served by <C-N>/<C-P>. Only
+ * default rows are removed, so a user's own rebind of an action is untouched. */
+static bool step_v25_to_v26(sqlite3 *db, char *err, size_t cap)
+{
+    if (!run_sql(db,
+                 "DELETE FROM keybindings WHERE action_id LIKE 'session.jump_%' AND is_default=1;",
+                 "remove digit jump shortcuts (v26)", err, cap))
+        return false;
+    return true;
+}
+
+static bool verify_v26(sqlite3 *db, char *err, size_t cap)
+{
+    sqlite3_int64 n = -1;
+    if (!query_one_int(db, "SELECT count(*) FROM keybindings WHERE action_id LIKE 'session.jump_%'", &n, err, cap))
+        return false;
+    if (n != 0)
+    {
+        set_err(err, cap, "v26: digit jump shortcuts still present");
+        return false;
+    }
+    return true;
+}
+
 static const struct edc_migration EDC_MIGRATIONS[] = {
     {7, step_v7_to_v8, verify_v8},
     {8, step_v8_to_v9, verify_v9},
@@ -850,6 +1022,10 @@ static const struct edc_migration EDC_MIGRATIONS[] = {
     {19, step_v19_to_v20, verify_v20},
     {20, step_v20_to_v21, verify_v21},
     {21, step_v21_to_v22, verify_v22},
+    {22, step_v22_to_v23, verify_v23},
+    {23, step_v23_to_v24, verify_v24},
+    {24, step_v24_to_v25, verify_v25},
+    {25, step_v25_to_v26, verify_v26},
     {0, NULL, NULL},
 };
 

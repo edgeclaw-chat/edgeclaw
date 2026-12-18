@@ -17,6 +17,7 @@
 
 #include <ftxui/dom/elements.hpp>
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -39,6 +40,10 @@ class WorkingIndicatorView : public Widget
     // A transient hint shown between the elapsed label and the right-hand stop hint
     // (e.g. "Ctrl+C again to quit"). Empty hides it.
     void SetHint(std::string hint);
+
+    // Optional content rendered at the right end of the row (e.g. the status-bar nerd icons
+    // that this row otherwise hides while a task runs). Empty means no right-hand content.
+    void SetRight(std::function<::ftxui::Element()> right);
 
     // True while counting from the last Restart().
     bool Running() const
@@ -65,6 +70,7 @@ class WorkingIndicatorView : public Widget
     port::IClock::TimePoint started_{};
     bool running_ = false;
     std::string hint_;
+    std::function<::ftxui::Element()> right_;
 };
 
 } // namespace edc::ui

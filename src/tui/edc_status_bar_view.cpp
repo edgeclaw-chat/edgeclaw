@@ -1,5 +1,6 @@
 #include "edc_status_bar_view.hpp"
 
+#include "edc_icons.hpp"
 #include "edc_style.hpp"
 
 #include "ftxui/dom/elements.hpp"
@@ -17,6 +18,43 @@ namespace edc::ui
 
 namespace
 {
+
+// Footer glyphs now come from edc_icons.hpp (nerd by default, ASCII fallback on
+// terminals without a Nerd Font). Short local aliases keep the render code terse;
+// they are resolved per call so EDGECLAW_ICONS is honoured.
+const char *FolderIcon()
+{
+    return icons::Icon(icons::Id::Folder); // nf-fa-folder: present in MesloLGS NF
+}
+const char *SandboxOnIcon()
+{
+    return icons::Icon(icons::Id::SandboxOn);
+}
+const char *SandboxOffIcon()
+{
+    return icons::Icon(icons::Id::SandboxOff);
+}
+const char *CtxIcon()
+{
+    return icons::Icon(icons::Id::Context);
+}
+const char *CtxHighIcon()
+{
+    return icons::Icon(icons::Id::ContextHigh);
+}
+const char *ModelIcon()
+{
+    return icons::Icon(icons::Id::Model);
+}
+const char *CacheIcon()
+{
+    return icons::Icon(icons::Id::Cache);
+}
+
+// A group folds when its context exceeds context_window - reserve. Mirror the kernel's
+// EDC_FOLD_RESERVE_TOKENS here (the TUI must not include kernel headers) so the ctx field can
+// warn when the context is near that water line.
+constexpr long long kFoldReserveTokens = 16384;
 
 // Replace a leading $HOME with "~" so a deep directory stays readable in the
 // one-line footer. Falls back to the raw path when HOME is unset or the path is
@@ -82,6 +120,12 @@ void StatusBarView::SetContextUsage(long long tokens, bool estimated)
     ctx_estimated_ = estimated;
 }
 
+void StatusBarView::SetCacheUsage(long long prompt_tokens, long long cached_tokens)
+{
+    cache_prompt_ = prompt_tokens;
+    cache_hit_ = cached_tokens;
+}
+
 void StatusBarView::SetHint(std::string hint)
 {
     hint_ = std::move(hint);
@@ -93,7 +137,7 @@ std::string StatusBarView::LeftText(const std::string &dir, const std::string &h
     // run), so the footer keeps exactly the same shape.
     if (!hint.empty())
         return " " + hint;
-    return " " + dir;
+    return std::string(" ") + FolderIcon() + " " + dir;
 }
 
 std::string StatusBarView::WithRecovery(const std::string &left)
@@ -108,45 +152,89 @@ std::string StatusBarView::ContextText(long long used, bool estimated, int windo
 {
     if (used <= 0)
         return "";
-    std::string s = std::string("ctx ") + (estimated ? "~" : "") + CompactTokens(used);
+    // Near the fold water line (context_window - reserve), use the warning glyph; otherwise the
+    // normal context glyph. A non-positive/unknown window never warns.
+    const bool near_fold = window > 0 && used >= static_cast<long long>(window) - kFoldReserveTokens;
+    std::string s = std::string(near_fold ? CtxHighIcon() : CtxIcon()) + " " + (estimated ? "~" : "") +
+                    CompactTokens(used);
     if (window > 0)
         s += "/" + CompactTokens(window);
     return s;
 }
 
-std::string StatusBarView::RightText(int pane_width, const std::string &left, const std::string &model,
-                                     const std::string &ctx, bool sandbox_on)
+std::string StatusBarView::CacheText(long long prompt, long long cached)
 {
-    // Right end: what changes (the model in use, the current context size) and the one
-    // state that is a safety report (the sandbox), joined by middle dots so they read as
-    // one compact unit. Everything else deliberately stays out: a switch that changes
-    // once in a blue moon does not earn a permanent cell, and "/help" lives in the
-    // input's placeholder, where the reader is about to type.
-    // Flush to the pane's right edge with the filler; as the pane narrows, drop fields
-    // from the front outward -- the model first, then ctx -- and never drop the sandbox.
-    const std::string sandbox = std::string("sandbox:") + (sandbox_on ? "on" : "off");
+    if (prompt <= 0 || cached <= 0)
+        return "";
+    // A provider may over-report cached tokens; clamp so the rate never exceeds 100%.
+    if (cached > prompt)
+        cached = prompt;
+    const double rate = 100.0 * static_cast<double>(cached) / static_cast<double>(prompt);
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.1f%%", rate);
+    return std::string(CacheIcon()) + " " + buf;
+}
 
-    std::vector<std::string> fields;
+std::vector<StatusBarView::Field> StatusBarView::RightFields(int pane_width, const std::string &left,
+                                                             const std::string &model, const std::string &cache,
+                                                             const std::string &ctx, bool sandbox_on)
+{
+    // Right end: model, cache, context, sandbox. Each field has an icon (semantically coloured)
+    // and text (normal ink). As the pane narrows, drop fields from the front -- model first, then
+    // cache, then ctx -- and never drop the sandbox (the one safety report).
+    std::vector<Field> fields;
     if (!model.empty())
-        fields.push_back(model);
+        fields.push_back({ModelIcon(), model});
+    if (!cache.empty())
+    {
+        std::string text = cache.substr(std::string(CacheIcon()).size()); // drop the glyph
+        if (!text.empty() && text[0] == ' ')
+            text.erase(text.begin());
+        fields.push_back({CacheIcon(), text});
+    }
     if (!ctx.empty())
-        fields.push_back(ctx);
-    fields.push_back(sandbox);
+    {
+        const bool warn = ctx.find(CtxHighIcon()) != std::string::npos;
+        std::string text = ctx.substr(warn ? std::string(CtxHighIcon()).size() : std::string(CtxIcon()).size());
+        if (!text.empty() && text[0] == ' ')
+            text.erase(text.begin()); // the single space ContextText puts after the glyph
+        fields.push_back({warn ? CtxHighIcon() : CtxIcon(), text, warn});
+    }
+    fields.push_back({sandbox_on ? SandboxOnIcon() : SandboxOffIcon(), "", false, sandbox_on, !sandbox_on});
 
     const int budget = pane_width - ::ftxui::string_width(left) - 1;
-    for (size_t first = 0; first < fields.size(); first++)
+    while (fields.size() > 1)
     {
-        std::string cand;
-        for (size_t i = first; i < fields.size(); i++)
+        int width = 0;
+        for (size_t i = 0; i < fields.size(); i++)
         {
-            if (!cand.empty())
-                cand += " · ";
-            cand += fields[i];
+            width += ::ftxui::string_width(fields[i].icon);
+            if (!fields[i].text.empty())
+                width += 1 + ::ftxui::string_width(fields[i].text); // the space after the icon
+            if (i > 0)
+                width += 2; // two-space separator
         }
-        if (::ftxui::string_width(cand) <= budget || first + 1 == fields.size())
-            return cand;
+        if (width <= budget)
+            break;
+        fields.erase(fields.begin()); // drop the front field (model, then cache, then ctx)
     }
-    return sandbox; // unreachable: the loop returns on its last iteration
+    return fields;
+}
+
+std::string StatusBarView::RightText(int pane_width, const std::string &left, const std::string &model,
+                                     const std::string &cache, const std::string &ctx, bool sandbox_on)
+{
+    const auto fields = RightFields(pane_width, left, model, cache, ctx, sandbox_on);
+    std::string out;
+    for (size_t i = 0; i < fields.size(); i++)
+    {
+        if (i > 0)
+            out += "  ";
+        out += fields[i].icon;
+        if (!fields[i].text.empty())
+            out += " " + fields[i].text;
+    }
+    return out;
 }
 
 std::string StatusBarView::CurrentDir() const
@@ -162,30 +250,70 @@ std::string StatusBarView::CurrentDir() const
     return ::getcwd(cwd_buf, sizeof(cwd_buf)) ? ShortenHome(cwd_buf) : std::string();
 }
 
+::ftxui::Element StatusBarView::RightElements(int left_width)
+{
+    const auto &pal = style::palette();
+    const int pane_w = terminal_->width() - sidebar_width_() - 2;
+    const bool sandbox_on = sandbox_enabled_();
+    const std::string cache = CacheText(cache_prompt_, cache_hit_);
+    const std::string ctx = ContextText(ctx_tokens_, ctx_estimated_, context_window_ ? context_window_() : 0);
+    // Fake a short left text of |left_width| so the same drop policy applies to the caller's row.
+    const std::string left(left_width, 'x');
+    const auto fields = RightFields(pane_w, left, model_, cache, ctx, sandbox_on);
+
+    const ::ftxui::Color &chrome_icon = pal.accent;
+    ::ftxui::Elements out;
+    for (const auto &f : fields)
+    {
+        const ::ftxui::Color icon_col = f.bad ? pal.error : f.warn ? pal.warn : f.good ? pal.ok : chrome_icon;
+        out.push_back(::ftxui::text("  " + f.icon) | ::ftxui::color(icon_col));
+        if (!f.text.empty())
+            out.push_back(::ftxui::text(" " + f.text) | ::ftxui::color(pal.text));
+    }
+    out.push_back(::ftxui::text(" ") | ::ftxui::color(pal.text));
+    return ::ftxui::hbox(std::move(out));
+}
+
 ::ftxui::Element StatusBarView::Draw(const Frame &)
 {
     const auto &pal = style::palette();
 
     const std::string dir = CurrentDir();
-    /* The recovery marker is prefixed per frame from the app-private env var the launcher
-     * sets; the logic lives in WithRecovery() so it is unit-testable. */
-    const std::string left = WithRecovery(LeftText(dir, hint_));
+    // The recovery marker (from the launcher's env var) leads the footer when set.
+    const bool recovery = std::getenv("EDGECLAW_RECOVERY") && std::getenv("EDGECLAW_RECOVERY")[0];
 
-    // Columns available to the footer: the chat pane, i.e. the terminal minus the
-    // sidebar and the two-cell split separator. The width comes from the injected
-    // terminal port (the real tty by default, a fixed one in tests).
+    // Width budget for the right end: the chat pane minus the left text and the split gutter.
+    const std::string left_text = recovery ? " RECOVERY ·" + LeftText(dir, hint_) : LeftText(dir, hint_);
     const int pane_w = terminal_->width() - sidebar_width_() - 2;
     const bool sandbox_on = sandbox_enabled_();
+    const std::string cache = CacheText(cache_prompt_, cache_hit_);
     const std::string ctx = ContextText(ctx_tokens_, ctx_estimated_, context_window_ ? context_window_() : 0);
-    const std::string right = RightText(pane_w, left, model_, ctx, sandbox_on);
+    const auto fields = RightFields(pane_w, left_text, model_, cache, ctx, sandbox_on);
 
-    // The left end is one dim run: the working directory -- or, while a hint is up, the
-    // hint in its place (same style: no highlight, same corner).
-    return ::ftxui::hbox({
-        ::ftxui::text(left) | ::ftxui::color(pal.text_dim),
-        ::ftxui::filler(),
-        ::ftxui::text(right + " ") | ::ftxui::color(pal.text_dim),
-    });
+    // Regular footer icons use the theme accent; only real state changes (sandbox on/off, ctx
+    // near fold) use their semantic colours. Text stays normal foreground ink.
+    const ::ftxui::Color &chrome_icon = pal.accent;
+    ::ftxui::Elements out;
+    if (recovery)
+        out.push_back(::ftxui::text(" RECOVERY") | ::ftxui::color(pal.warn));
+    if (!hint_.empty())
+        out.push_back(::ftxui::text(" " + hint_) | ::ftxui::color(pal.text));
+    else
+    {
+        out.push_back(::ftxui::text(std::string(" ") + FolderIcon()) | ::ftxui::color(chrome_icon));
+        out.push_back(::ftxui::text(" " + dir) | ::ftxui::color(pal.text));
+    }
+    out.push_back(::ftxui::filler());
+
+    for (const auto &f : fields)
+    {
+        const ::ftxui::Color icon_col = f.bad ? pal.error : f.warn ? pal.warn : f.good ? pal.ok : chrome_icon;
+        out.push_back(::ftxui::text("  " + f.icon) | ::ftxui::color(icon_col));
+        if (!f.text.empty())
+            out.push_back(::ftxui::text(" " + f.text) | ::ftxui::color(pal.text));
+    }
+    out.push_back(::ftxui::text(" ") | ::ftxui::color(pal.text));
+    return ::ftxui::hbox(std::move(out));
 }
 
 } // namespace edc::ui

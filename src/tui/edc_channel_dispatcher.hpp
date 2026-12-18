@@ -46,6 +46,16 @@ class IChannelHost
     // + ChatModel).
     virtual void LoadSessionTranscript(const std::string &session_id) = 0;
 
+    // The open-session tab list was refreshed in SessionModel; repaint the tab strip.
+    virtual void RefreshSessionTabs()
+    {
+    }
+
+    // Ask the app/scheduler for a fresh tab list (after a session structure change).
+    virtual void RequestSessionTabs()
+    {
+    }
+
     // Write a tree into the sidebar (TaskWidget).
     virtual void SetTaskTree(const TaskSnapshot &snap) = 0;
     // Let the tree decide whether the foreground task is running (working animation).
@@ -82,6 +92,7 @@ class ChannelDispatcher : public port::IChannelSink
     void OnTreeChanged(const std::string &session_id, const std::string &reason) override;
     void OnTaskHistory(const std::string &payload) override;
     void OnChatBubblePage(const std::string &session_id, const std::string &payload_json) override;
+    void OnSessionTabs(const std::string &payload_json) override;
     void OnMessagePayload(const std::string &mid, const std::string &payload_json) override;
 
   private:

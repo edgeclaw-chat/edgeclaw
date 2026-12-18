@@ -364,7 +364,9 @@ static const struct edc_cmd_doc k_cmd_docs[] = {
      "start a new session bound to <dir> (the name is optional, the directory is not)",
      "Command arguments are split like a shell splits them, so a value containing spaces has to "
      "be quoted: `/session new dev 'D:\\my repo'`."},
-    {"Session", "/session switch <name>", "switch to another session", NULL},
+    {"Session", "/session switch <name>", "switch to another session (reopens a closed one)", NULL},
+    {"Session", "/session open <name>", "open a closed session as a new tab", NULL},
+    {"Session", "/session close [name]", "close a tab (keeps its data; default: current)", NULL},
     {"Session", "/session list", "list all sessions", NULL},
     {"Session", "/session info", "show the current session's details (name, id, directory)", NULL},
     {"Session", "/session status [id]", "show a session's runtime state (no id = the active session)",
@@ -426,6 +428,12 @@ static const struct edc_cmd_doc k_cmd_docs[] = {
     {"Display", "/sidebar on|off|toggle", "show or hide the task sidebar (persisted)", NULL},
     {"Display", "/sidebar left|right", "move the sidebar to the left or right edge (persisted)", NULL},
     {"Display", "/sidebar status", "show whether the sidebar is visible and which side", NULL},
+    {"General", "/keymap list [scope]", "show the current key bindings", NULL},
+    {"General", "/keymap set <action> <chord> [scope]", "bind an action to a key (persisted)",
+     "Chords are bracketed key names such as `<C-PageDown>`, `<A-1>`, `<Esc>`. "
+     "Scope is normal (default), palette, history or modal. One chord is unique per scope."},
+    {"General", "/keymap unset <action>", "restore one action to its default key", NULL},
+    {"General", "/keymap reset", "restore all key bindings to defaults", NULL},
 };
 
 #define EDC_CMD_DOC_COUNT (sizeof(k_cmd_docs) / sizeof(k_cmd_docs[0]))
@@ -730,30 +738,26 @@ static bool edc_commands_handle_session_switch(struct edc_session_manager *sm, s
         edc_commands_reply(to, "Usage: `/session switch <name_or_id>`");
         return true;
     }
-    struct edc_session *new_sess = edc_session_manager_find(sm, arg);
-    if (!new_sess)
-    {
-        sds reply = sdscatprintf(sdsempty(), "Session not found: `%s`", arg);
-        edc_commands_reply(to, reply);
-        sdsfree(reply);
-        return true;
-    }
     struct edc_session *old = edc_session_manager_get_active(sm);
-    if (old == new_sess)
+    /* B scheme: switch() reopens a closed-but-stored session when it is not among the tabs.
+     * Detect "already on it" without blocking that path: only short-circuit when the name/id
+     * resolves to the current tab. */
+    struct edc_session *resolved = edc_session_manager_find(sm, arg);
+    if (resolved && resolved == old)
     {
         sds reply =
-            sdscatprintf(sdsempty(), "Already on `[%s]` %s", edc_id_str(new_sess->session_id),
-                         edc_session_get_name(new_sess));
+            sdscatprintf(sdsempty(), "Already on `[%s]` %s", edc_id_str(resolved->session_id),
+                         edc_session_get_name(resolved));
         edc_commands_reply(to, reply);
         sdsfree(reply);
         return true;
     }
+
+    bool reopened = (resolved == NULL); /* may have been closed; switch() will reopen if so */
     /* The old session keeps running in the background, so no task is cancelled;
      * persist once now, since it will keep progressing. */
     if (old)
-    {
         edc_session_save_state_tagged(old, sched, "cmd:switch");
-    }
 
     if (!edc_session_manager_switch(sm, arg))
     {
@@ -762,7 +766,9 @@ static bool edc_commands_handle_session_switch(struct edc_session_manager *sm, s
         sdsfree(reply);
         return true;
     }
-    /* P3 ③: active_index is already updated by the switch; nothing else to change. */
+    struct edc_session *new_sess = edc_session_manager_get_active(sm);
+    if (!new_sess)
+        return true;
     /* Deserialize disk state only on first activation this run; an already-loaded
      * session keeps its in-memory object. */
     if (!new_sess->state_loaded)
@@ -773,7 +779,83 @@ static bool edc_commands_handle_session_switch(struct edc_session_manager *sm, s
     edc_commands_reply(to, reply);
     sdsfree(reply);
     cmd_notify_if_active_session_changed(sm, to.channel_actor, old);
+    /* A reopened session added a tab: tell the frontend to refresh the tab strip too. */
+    if (reopened)
+        edc_channel_notify_sessions_changed(to.channel_actor, edc_id_str(new_sess->session_id));
     edc_session_manager_evict_idle(sm, sched, 0);
+    return true;
+}
+
+/* v23: open a closed session as a new tab (without switching to it). */
+static bool edc_commands_handle_session_open(struct edc_session_manager *sm, struct edc_reply_to to, sds arg)
+{
+    if (!arg || sdslen(arg) == 0)
+    {
+        edc_commands_reply(to, "Usage: `/session open <name_or_id>`");
+        return true;
+    }
+    struct edc_session *old = edc_session_manager_get_active(sm);
+    struct edc_session *s = edc_session_manager_find(sm, arg);
+    if (s)
+    {
+        edc_commands_reply(to, "Session is already open.");
+        return true;
+    }
+    s = edc_session_manager_open(sm, arg);
+    if (!s)
+    {
+        sds reply = sdscatprintf(sdsempty(), "Session not found: `%s`", arg);
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+    sds reply = sdscatprintf(sdsempty(), "**Session opened** — `[%s]` %s (use `/session switch %s` to go there)",
+                             edc_id_str(s->session_id), edc_session_get_name(s), arg);
+    edc_commands_reply(to, reply);
+    sdsfree(reply);
+    (void)old;
+    edc_channel_notify_sessions_changed(to.channel_actor, edc_id_str(s->session_id));
+    return true;
+}
+
+/* v23: close a tab while keeping its data; reopenable with open/switch. */
+static bool edc_commands_handle_session_close(struct edc_session_manager *sm, struct edc_scheduler *sched,
+                                              struct edc_reply_to to, sds arg)
+{
+    struct edc_session *target = arg && sdslen(arg) ? edc_session_manager_find(sm, arg)
+                                                    : edc_session_manager_get_active(sm);
+    if (!target)
+    {
+        sds reply = sdscatprintf(sdsempty(), "Session not found: `%s`", arg ? arg : "(current)");
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+    /* Closing the active tab changes which session is displayed; capture it for the active
+     * notification. A closed background tab only changes the tab strip. */
+    struct edc_session *old = edc_session_manager_get_active(sm);
+    const bool was_active = (target == old);
+    sds stopped_id = sdsnew(edc_id_str(target->session_id));
+    sds stopped_name = sdsnew(edc_session_get_name(target));
+
+    if (!edc_session_manager_close(sm, stopped_id))
+    {
+        edc_commands_reply(to, "**Session** — cannot close the last tab.");
+        sdsfree(stopped_id);
+        sdsfree(stopped_name);
+        return true;
+    }
+    (void)sched;
+    sds reply = sdscatprintf(sdsempty(), "**Session tab closed** — `[%s]` %s (data kept, reopen with "
+                                         "`/session open %s`)",
+                             stopped_id, stopped_name, stopped_name);
+    edc_commands_reply(to, reply);
+    sdsfree(reply);
+    if (was_active)
+        cmd_notify_if_active_session_changed(sm, to.channel_actor, old);
+    edc_channel_notify_sessions_changed(to.channel_actor, NULL);
+    sdsfree(stopped_id);
+    sdsfree(stopped_name);
     return true;
 }
 
@@ -1033,6 +1115,28 @@ static void sub_session_switch(struct edc_session_manager *sm, struct edc_schedu
     (void)edc_commands_handle_session_switch(sm, sched, to, args->argv[0]);
 }
 
+static void sub_session_open(struct edc_session_manager *sm, struct edc_scheduler *sched, struct edc_reply_to to,
+                             struct edc_channel_message *message, const struct edc_sub_argv *args)
+{
+    (void)sched;
+    (void)message;
+    if (!sub_argv_exactly(to, args, 1, "Usage: `/session open <name_or_id>` (quote a name that contains spaces)"))
+        return;
+    (void)edc_commands_handle_session_open(sm, to, args->argv[0]);
+}
+
+static void sub_session_close(struct edc_session_manager *sm, struct edc_scheduler *sched, struct edc_reply_to to,
+                              struct edc_channel_message *message, const struct edc_sub_argv *args)
+{
+    (void)message;
+    if (args->argc > 1)
+    {
+        edc_commands_reply(to, "Usage: `/session close [name_or_id]`");
+        return;
+    }
+    (void)edc_commands_handle_session_close(sm, sched, to, args->argc == 1 ? args->argv[0] : NULL);
+}
+
 static void sub_session_list(struct edc_session_manager *sm, struct edc_scheduler *sched, struct edc_reply_to to,
                              struct edc_channel_message *message, const struct edc_sub_argv *args)
 {
@@ -1127,10 +1231,10 @@ struct edc_sub_argv_entry
 };
 
 static const struct edc_sub_argv_entry k_session_subs[] = {
-    {"new", sub_session_new},       {"switch", sub_session_switch}, {"list", sub_session_list},
-    {"info", sub_session_info},     {"status", sub_session_status}, {"save", sub_session_save},
-    {"stop", sub_session_stop},     {"remove", sub_session_remove}, {"rename", sub_session_rename},
-    {"memo", sub_session_memo},
+    {"new", sub_session_new},       {"switch", sub_session_switch}, {"open", sub_session_open},
+    {"close", sub_session_close},   {"list", sub_session_list},     {"info", sub_session_info},
+    {"status", sub_session_status}, {"save", sub_session_save},     {"stop", sub_session_stop},
+    {"remove", sub_session_remove}, {"rename", sub_session_rename}, {"memo", sub_session_memo},
 };
 
 static bool edc_commands_handle_session(struct edc_config *cfg, struct edc_session_manager *sm,
@@ -1143,9 +1247,9 @@ static bool edc_commands_handle_session(struct edc_config *cfg, struct edc_sessi
     /* No verb at all: the usage line, same shape as bare `/task` and `/group`. */
     if (!cmd || cmd->argc == 0)
     {
-        edc_commands_reply(to, "Usage: `/session` knows `new [name] <dir>`, `switch <name>`, `list`, `info`, "
-                               "`status [id]`, `save`, `stop`, `remove <name>`, `rename <old> <new>`, `memo`. "
-                               "Type `/help /session`.");
+        edc_commands_reply(to, "Usage: `/session` knows `new [name] <dir>`, `switch <name>`, `open <name>`, "
+                               "`close [name]`, `list`, `info`, `status [id]`, `save`, `stop`, `remove <name>`, "
+                               "`rename <old> <new>`, `memo`. Type `/help /session`.");
         return true;
     }
 
@@ -1158,8 +1262,8 @@ static bool edc_commands_handle_session(struct edc_config *cfg, struct edc_sessi
         return true;
     }
 
-    edc_commands_reply(to, "**Unknown `/session` subcommand.** Try: `new`, `switch`, `list`, `info`, `status`, "
-                           "`save`, `stop`, `remove`, `rename`.");
+    edc_commands_reply(to, "**Unknown `/session` subcommand.** Try: `new`, `switch`, `open`, `close`, `list`, "
+                           "`info`, `status`, `save`, `stop`, `remove`, `rename`.");
     return true;
 }
 
@@ -4381,9 +4485,9 @@ struct cs_list_sds
 static void cs_list_append(const char *name, void *ud)
 {
     struct cs_list_sds *ctx = ud;
-    if (!ctx->first)
-        ctx->text = sdscat(ctx->text, ", ");
-    ctx->text = sdscat(ctx->text, name);
+    /* One markdown bullet per theme: replies render through md4c, which collapses
+     * bare newlines, so `- ` is what actually yields one theme per line. */
+    ctx->text = sdscatprintf(ctx->text, "%s- `%s`\n", ctx->first ? "\n" : "", name);
     ctx->first = false;
 }
 
@@ -4445,10 +4549,10 @@ static bool edc_commands_handle_theme(struct edc_config *cfg, struct edc_session
 
     if (*sub == '\0' || strcmp(sub, "list") == 0)
     {
-        struct cs_list_sds ctx = {sdsnew("## Themes\n\nInstalled: "), true};
+        struct cs_list_sds ctx = {sdsnew("## Themes\n\nInstalled:"), true};
         size_t n = edc_colorscheme_list(cfg->edc_home, cs_list_append, &ctx);
         if (n == 0)
-            ctx.text = sdscat(ctx.text, "(none)");
+            ctx.text = sdscat(ctx.text, "\n\n(none)");
         const char *active = cfg->theme ? cfg->theme : "";
         reply = sdscatprintf(ctx.text, "\n\nActive: `%s`\n\n"
                                        "`/theme use <name>` · `/theme off` · `/theme reload`",
@@ -4619,6 +4723,159 @@ static bool edc_commands_handle_sidebar(struct edc_config *cfg, struct edc_sessi
     return true;
 }
 
+/* ── /keymap ───────────────────────────────────────────────────────────────── */
+/* v24: inspect and edit the persisted key bindings. Chords are canonical vim-style strings
+ * like "<C-PageDown>"; the C++ keymap layer maps real terminal events to them. This command
+ * only validates shape/scope/action existence and writes through the store CRUD. */
+static bool keymap_action_known(const char *action)
+{
+    int n = 0;
+    const struct edc_keybinding_default *defs = edc_keybinding_defaults(&n);
+    for (int i = 0; i < n; i++)
+        if (strcmp(defs[i].action_id, action) == 0)
+            return true;
+    return false;
+}
+
+static bool keymap_chord_valid(const char *chord)
+{
+    const size_t len = strlen(chord);
+    return len >= 3 && chord[0] == '<' && chord[len - 1] == '>';
+}
+
+static bool edc_commands_handle_keymap(struct edc_config *cfg, struct edc_session_manager *sm,
+                                       struct edc_scheduler *sched, struct edc_reply_to to,
+                                       struct edc_channel_message *message, const struct edc_ast_cmd *cmd)
+{
+    (void)cfg;
+    (void)sm;
+    (void)sched;
+    (void)message;
+    const char *sub = cmd->argc > 0 ? cmd->argv[0] : "";
+    sds reply = NULL;
+
+    if (*sub == '\0' || strcmp(sub, "list") == 0)
+    {
+        /* Markdown bullet list: each row starts with "- ", so the renderer keeps one row per
+         * line and does not fold the whitespace. A padded plain-text table used to collapse
+         * into one paragraph. The optional scope arg filters the sections. */
+        const char *want_scope = cmd->argc >= 2 ? cmd->argv[1] : NULL;
+        if (want_scope && *want_scope && strcmp(want_scope, "normal") != 0 && strcmp(want_scope, "palette") != 0 &&
+            strcmp(want_scope, "history") != 0 && strcmp(want_scope, "modal") != 0)
+        {
+            edc_commands_reply(to, "**Keymap** — scope must be normal, palette, history or modal.");
+            return true;
+        }
+
+        int n = 0;
+        const struct edc_keybinding_default *defs = edc_keybinding_defaults(&n);
+        struct edc_keybinding_row *rows = NULL;
+        int rn = 0;
+        edc_state_store_keybinding_list(&rows, &rn);
+        reply = sdsnew("## Keymap\n");
+        const char *section = NULL;
+        for (int i = 0; i < n; i++)
+        {
+            const char *scope = defs[i].scope;
+            if (want_scope && strcmp(scope, want_scope) != 0)
+                continue;
+            if (!section || strcmp(section, scope) != 0)
+            {
+                section = scope;
+                reply = sdscatprintf(reply, "\n### %s\n", scope);
+            }
+            const char *chord = defs[i].chord;
+            bool enabled = true;
+            for (int j = 0; j < rn; j++)
+                if (strcmp(rows[j].action_id, defs[i].action_id) == 0 && strcmp(rows[j].scope, scope) == 0)
+                {
+                    chord = rows[j].chord;
+                    enabled = rows[j].enabled;
+                    break;
+                }
+            reply = sdscatprintf(reply, "- `%s` — `%s`%s\n", chord, defs[i].action_id,
+                                 enabled ? "" : " (disabled)");
+        }
+        edc_keybinding_rows_free(rows, rn);
+        reply = sdscat(reply, "\n`/keymap set|unset|reset` · only the window-level bindings "
+                              "(session / help) are currently applied by the TUI.");
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+
+    if (strcmp(sub, "set") == 0)
+    {
+        if (cmd->argc < 3)
+        {
+            edc_commands_reply(to, "Usage: `/keymap set <action> <chord> [scope]`");
+            return true;
+        }
+        const char *action = cmd->argv[1];
+        const char *chord = cmd->argv[2];
+        const char *scope = cmd->argc >= 4 ? cmd->argv[3] : "normal";
+        if (!keymap_action_known(action))
+        {
+            reply = sdscatprintf(sdsempty(), "**Keymap** — unknown action `%s`. Use `/keymap list`.", action);
+            edc_commands_reply(to, reply);
+            sdsfree(reply);
+            return true;
+        }
+        if (!keymap_chord_valid(chord))
+        {
+            edc_commands_reply(to, "**Keymap** — chord must be a bracketed key name like `<C-PageDown>`.");
+            return true;
+        }
+        if (strcmp(scope, "normal") != 0 && strcmp(scope, "palette") != 0 && strcmp(scope, "history") != 0 &&
+            strcmp(scope, "modal") != 0)
+        {
+            edc_commands_reply(to, "**Keymap** — scope must be normal, palette, history or modal.");
+            return true;
+        }
+        if (!edc_state_store_keybinding_set(action, chord, scope, true))
+        {
+            edc_commands_reply(to, "**Keymap** — could not bind that key (already used in this scope?).");
+            return true;
+        }
+        reply = sdscatprintf(sdsempty(), "**Keymap** — `%s` → `%s` (%s).", action, chord, scope);
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+
+    if (strcmp(sub, "unset") == 0)
+    {
+        if (cmd->argc < 2)
+        {
+            edc_commands_reply(to, "Usage: `/keymap unset <action>`");
+            return true;
+        }
+        const int changed = edc_state_store_keybinding_reset(cmd->argv[1]);
+        reply = sdscatprintf(sdsempty(), "**Keymap** — `%s` restored to default (%d changed).", cmd->argv[1],
+                             changed < 0 ? 0 : changed);
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+
+    if (strcmp(sub, "reset") == 0)
+    {
+        const int changed = edc_state_store_keybinding_reset(NULL);
+        reply = sdscatprintf(sdsempty(), "**Keymap** — restored all defaults (%d changed).",
+                             changed < 0 ? 0 : changed);
+        edc_commands_reply(to, reply);
+        sdsfree(reply);
+        return true;
+    }
+
+    reply = sdscatprintf(sdsempty(), "**Unknown `/keymap` subcommand** — `%s`. Use `list`, `set`, `unset`, "
+                                     "`reset`.",
+                         sub);
+    edc_commands_reply(to, reply);
+    sdsfree(reply);
+    return true;
+}
+
 struct edc_cmd_entry
 {
     const char *name; /* 不含斜杠 */
@@ -4636,6 +4893,7 @@ static const struct edc_cmd_entry k_commands[] = {
     {"jobs", false, edc_commands_handle_jobs},
     {"theme", false, edc_commands_handle_theme},
     {"sidebar", false, edc_commands_handle_sidebar},
+    {"keymap", false, edc_commands_handle_keymap},
     {"session", false, edc_commands_handle_session},
     {"help", false, edc_commands_handle_help_cmd},
 };

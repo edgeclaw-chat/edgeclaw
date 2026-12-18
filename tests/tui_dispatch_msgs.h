@@ -26,6 +26,7 @@ enum
      * after live bubbles are already on screen, to pin the "do not let a stale
      * startup page rebuild the model" rule without waiting for a timeout. */
     HARNESS_MSG_CHAT_BUBBLE_PAGE = 9,
+    HARNESS_MSG_SESSION_TABS = 10,
     /* 认不出来的类型: 前端必须什么都不做 (兜底分支)。 */
     HARNESS_MSG_GARBAGE = 99
 };

@@ -96,6 +96,11 @@ int edc_app_message_is_chat_bubble_page(const struct edc_channel_message *messag
     return message ? message->message_type == EDC_CHANNEL_MESSAGE_CHAT_BUBBLE_PAGE_TYPE : 0;
 }
 
+int edc_app_message_is_session_tabs(const struct edc_channel_message *message)
+{
+    return message ? message->message_type == EDC_CHANNEL_MESSAGE_SESSION_TABS_TYPE : 0;
+}
+
 const char *edc_app_message_mid(const struct edc_channel_message *message)
 {
     return message ? message->header : NULL;
@@ -607,6 +612,19 @@ void edc_app_request_task_snapshot(struct edc_app *app, const char *session_id)
     sds tag = sdsnew(session_id);
     edc_actor_msg_t *msg = edc_actor_msg_new(BC_ACTOR_MSG_TASK_SNAPSHOT, channel, NULL, tag,
                                              (edc_actor_data_free_fn)sdsfree);
+    edc_actor_send(state->observer, msg);
+}
+
+/* The store lives on the scheduler thread, so the UI asks and waits for SESSION_TABS. */
+void edc_app_request_session_tabs(struct edc_app *app)
+{
+    edc_actor_t *channel = edc_app_channel_actor(app);
+    if (!channel)
+        return;
+    edc_channel_actor_state_t *state = channel->state;
+    if (!state || !state->observer)
+        return;
+    edc_actor_msg_t *msg = edc_actor_msg_new(BC_ACTOR_MSG_SESSION_TABS, channel, NULL, NULL, NULL);
     edc_actor_send(state->observer, msg);
 }
 

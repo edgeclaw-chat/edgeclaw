@@ -1,5 +1,6 @@
 #include "edc_input.hpp"
 
+#include "edc_icons.hpp"
 #include "edc_style.hpp"
 #include "edc_token_style.hpp"
 #include "edc_text_util.hpp"
@@ -258,6 +259,26 @@ std::string InputModeLabel(edc_input_mode mode)
     case EDC_INPUT_TEXT:
     default:
         return "message"; /* the common case gets a name too -- silence reads as "unclassified" */
+    }
+}
+
+std::string InputModeIcon(edc_input_mode mode)
+{
+    // One glyph per mode from the central icon table (nerd by default, ASCII on
+    // terminals without a Nerd Font).
+    switch (mode)
+    {
+    case EDC_INPUT_COMMAND:
+        return icons::Icon(icons::Id::ModeCommand);
+    case EDC_INPUT_LOCALSHELL:
+        return icons::Icon(icons::Id::ModeLocalShell);
+    case EDC_INPUT_SHELL:
+        return icons::Icon(icons::Id::ModeShell);
+    case EDC_INPUT_REJECTED:
+        return icons::Icon(icons::Id::ModeRejected);
+    case EDC_INPUT_TEXT:
+    default:
+        return icons::Icon(icons::Id::ModeText);
     }
 }
 

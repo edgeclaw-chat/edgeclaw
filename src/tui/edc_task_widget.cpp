@@ -1,4 +1,5 @@
 #include "edc_task_widget.hpp"
+#include "edc_icons.hpp"
 #include "edc_style.hpp"
 #include "edc_text_util.hpp"
 #include "ftxui/component/mouse.hpp"
@@ -20,21 +21,76 @@ bool StateIsProcessing(const std::string &state)
     return style::TaskStateProcessing(state);
 }
 
-// A task's marker in the tree: one shape per meaning. The block is the active task, the
-// dot is everything else, the star means "finished while you were not looking". The rest
-// answer "why is this one over?" -- the colour already says CANCELLED/ERROR, and these
-// shapes keep a stop, a `||` skip and a dependency cascade from looking alike.
-// style::kBlockGlyph is the same glyph the working bar is made of.
-constexpr const char *kStateDot = "●";
-constexpr const char *kActiveMarker = style::kBlockGlyph;
-constexpr const char *kInterruptedMarker = "□"; /* the process went down underneath it */
-constexpr const char *kStoppedMarker = "×";     /* the user stopped it */
-constexpr const char *kSkippedMarker = "–";     /* `||`: the branch is not taken */
-constexpr const char *kBlockedMarker = "⊘";     /* a dependency ended without producing */
-/* Finished while the user was not looking at it. A glyph of its own rather than a
- * colour change: the colour already says which state the task is in, and two signals
- * in one cell would overwrite each other. */
-constexpr const char *kUnreadMarker = "*";
+// A task's marker in the tree: one shape per meaning. Selection order:
+//   unread > end reason (why it is over) > state glyph > active > plain dot.
+// Unread leads because a finished task's state glyph (e.g. COMPLETED's) would otherwise
+// always hide the "you have not seen this output" marker -- and unread tasks are by
+// definition terminal. Once read, the normal end/state glyph shows through again.
+// The tint (TaskStateColor / the breath for processing states) carries the mood;
+// the shape carries the meaning, so two states that share a colour still read apart.
+// Every glyph is one terminal cell (kMarkerCells), which the layout depends on.
+// Glyphs come from edc_icons.hpp: nerd by default, ASCII on fonts without PUA
+// glyphs. Resolved per call so the mode switch is honoured. Every fallback is a
+// single cell, which is what kMarkerCells and the layout below assume.
+const char *StateDot()
+{
+    return icons::Icon(icons::Id::StateDot); /* fallback: a state with no glyph of its own */
+}
+const char *ActiveMarker()
+{
+    return icons::Icon(icons::Id::ActiveMarker);
+}
+const char *UnreadMarker()
+{
+    return icons::Icon(icons::Id::UnreadMarker); /* finished while the user was not looking */
+}
+// End reasons -- "why is this one over?" (the colour already says CANCELLED/ERROR).
+const char *InterruptedMarker()
+{
+    return icons::Icon(icons::Id::InterruptedMarker); /* the process went down underneath it */
+}
+const char *StoppedMarker()
+{
+    return icons::Icon(icons::Id::StoppedMarker); /* the user stopped it */
+}
+const char *SkippedMarker()
+{
+    return icons::Icon(icons::Id::SkippedMarker); /* `||`: the branch is not taken */
+}
+const char *BlockedMarker()
+{
+    return icons::Icon(icons::Id::BlockedMarker); /* a dependency ended without producing */
+}
+// Per-state glyphs. INTERRUPTED is deliberately absent: EndMarker() owns it, so the
+// "process died" shape survives regardless of how the snapshot encodes the ending.
+const char *IdleMarker()
+{
+    return icons::Icon(icons::Id::IdleMarker);
+}
+const char *WaitingDepsMarker()
+{
+    return icons::Icon(icons::Id::WaitingDepsMarker);
+}
+const char *ProcessingMarker()
+{
+    return icons::Icon(icons::Id::ProcessingMarker);
+}
+const char *ToolCallingMarker()
+{
+    return icons::Icon(icons::Id::ToolCallingMarker);
+}
+const char *CompletedMarker()
+{
+    return icons::Icon(icons::Id::CompletedMarker);
+}
+const char *ErrorMarker()
+{
+    return icons::Icon(icons::Id::ErrorMarker);
+}
+const char *CancelledMarker()
+{
+    return icons::Icon(icons::Id::CancelledMarker);
+}
 constexpr int kMarkerCells = 1; // any of the markers is a single terminal cell
 
 /* The shape for a task that has ENDED, by WHY (nullptr = no reason-specific shape). An
@@ -43,13 +99,38 @@ constexpr int kMarkerCells = 1; // any of the markers is a single terminal cell
 const char *EndMarker(const std::string &end, const std::string &state)
 {
     if (end == "INTERRUPTED" || (end.empty() && state == "INTERRUPTED"))
-        return kInterruptedMarker;
+        return InterruptedMarker();
     if (end == "STOPPED")
-        return kStoppedMarker;
+        return StoppedMarker();
     if (end == "SKIPPED")
-        return kSkippedMarker;
+        return SkippedMarker();
     if (end == "BLOCKED")
-        return kBlockedMarker;
+        return BlockedMarker();
+    return nullptr;
+}
+
+/* The shape for a state (what the task is doing / how it finished), independent of
+ * the tint. INTERRUPTED is absent on purpose: EndMarker() already owns it, and an
+ * old producer with no `end` still needs that shape. WAITING_INPUT is included for
+ * completeness though the scheduler never emits it today. */
+const char *StateMarker(const std::string &state)
+{
+    if (state == "IDLE")
+        return IdleMarker();
+    if (state == "WAITING_DEPS" || state == "WAITING_INPUT")
+        return WaitingDepsMarker();
+    if (state == "LLM_PROCESSING")
+        return ProcessingMarker();
+    if (state == "TOOL_CALLING")
+        return ToolCallingMarker();
+    if (state == "COMPLETED")
+        return CompletedMarker();
+    if (state == "ERROR")
+        return ErrorMarker();
+    if (state == "CANCELLED")
+        return CancelledMarker();
+    // INTERRUPTED: EndMarker handles it (see above); leaving it out keeps that
+    // shape authoritative whether `end` is set or only the state is.
     return nullptr;
 }
 
@@ -91,34 +172,40 @@ std::string FormatTokens(long long n)
     return s;
 }
 
-// The group's usage line: ↑ input, ↓ output, cache hit rate, current context.
-// Fields with nothing to say are dropped. The context is marked "~" when it
-// carries an estimate (the provider's own count is the anchor, the tail is ours).
+// Usage-footer glyphs, from the same central table the status bar uses, so the
+// ctx and cache icons stay identical in both places (and both honour the mode).
+
+// The group's usage line: upload input, download output, cache hit rate, current
+// context. Fields with nothing to say are dropped. Fields are separated by two
+// spaces (like the status bar's right end) rather than a middot. The context uses
+// the status bar's ctx icon and keeps "~" when the count is an estimate (the
+// provider's own count is the anchor, the tail is ours).
 std::string FormatGroupUsage(long long prompt, long long completion, long long cached, long long ctx,
                              bool ctx_estimated)
 {
     std::string s;
-    // Appends |part| (separated by |sep|) unless there is nothing to say.
-    auto add = [&s](const char *sep, const std::string &part) {
+    // Appends |part| (separated by two spaces) unless there is nothing to say.
+    auto add = [&s](const std::string &part) {
         if (part.empty())
             return;
         if (!s.empty())
-            s += sep;
+            s += "  ";
         s += part;
     };
     if (prompt > 0)
-        add("", std::string("↑") + FormatTokens(prompt));
+        add(std::string(icons::Icon(icons::Id::Upload)) + " " + FormatTokens(prompt));
     if (completion > 0)
-        add(" ", std::string("↓") + FormatTokens(completion));
+        add(std::string(icons::Icon(icons::Id::Download)) + " " + FormatTokens(completion));
     if (prompt > 0 && cached > 0)
     {
         char rate[32];
         std::snprintf(rate, sizeof(rate), "%.1f%%",
                       100.0 * static_cast<double>(cached) / static_cast<double>(prompt));
-        add(" · ", rate);
+        add(std::string(icons::Icon(icons::Id::Cache)) + " " + rate);
     }
     if (ctx > 0)
-        add(" · ", std::string("ctx ") + (ctx_estimated ? "~" : "") + FormatTokens(ctx));
+        add(std::string(icons::Icon(icons::Id::Context)) + " " + (ctx_estimated ? "~" : "") +
+            FormatTokens(ctx));
     return s;
 }
 
@@ -335,8 +422,23 @@ int TaskWidget::RowWidth() const
             if (g.kind == GroupKind::System && g.orphaned)
                 core += " ~";
 
+            // A group is "unread" when any member finished while the user was not looking.
+            // Surface that on the header itself so a FOLDED group still tells which one has
+            // unseen output -- the member markers are hidden while folded.
+            bool group_unread = false;
+            for (const auto &t : g.tasks)
+                if (t.unread)
+                {
+                    group_unread = true;
+                    break;
+                }
+
             const std::string arrow = expanded ? "▾ " : "▸ ";
-            const int core_budget = row_width - kRightPad - StringWidth(arrow) - 1;
+            // An unread group carries a marker between its id and its title: "[id] * <desc>".
+            // It costs two cells (icon + trailing space), taken out of the title's budget.
+            const std::string unread = group_unread ? std::string(UnreadMarker()) + " " : "";
+            const int unread_cells = StringWidth(unread);
+            const int core_budget = row_width - kRightPad - StringWidth(arrow) - unread_cells - 1;
             // Fit id prefix and title together; drop the prefix first if tight so the title
             // keeps its room.
             const int prefix_cells = StringWidth(id_prefix);
@@ -348,19 +450,24 @@ int TaskWidget::RowWidth() const
                 visible_core = TruncateToWidth(core, core_budget - prefix_cells);
             }
 
-            // The title carries the row's weight (foreground group yellow, others dim); a
+            // The title carries the row's weight: the foreground group wears the theme accent
+            // (the same colour that marks "current" everywhere else), others stay dim. A
             // system/fold group was tried with its own hue and sat in the tree like a foreign
             // object -- "System" and its folded-by-default state already say it. The id is a
             // command handle but is NOT singled out: arrow, id and title share one colour AND
             // one (bold) weight, so the row reads as a single line, not an id plus a label.
-            const ::ftxui::Color title_color = g.fg ? pal.warn : pal.text_dim;
-            lines.push_back(hbox({
-                                text(arrow) | bold | color(title_color),
-                                text(visible_prefix) | bold | color(title_color),
-                                text(visible_core) | flex | bold | color(title_color),
-                                text(std::string(kRightPad, ' ')),
-                            }) |
-                            reflect(group_header_boxes_[i]));
+            const ::ftxui::Color title_color = g.fg ? pal.accent : pal.text_dim;
+            ::ftxui::Elements header_elems = {
+                text(arrow) | bold | color(title_color),
+                text(visible_prefix) | bold | color(title_color),
+            };
+            // The unread marker wears the accent hue (not warn -- yellow reads as "error"):
+            // it marks "new output to read", a neutral highlight, and sits left of the title.
+            if (group_unread)
+                header_elems.push_back(text(unread) | color(pal.accent) | bold);
+            header_elems.push_back(text(visible_core) | flex | bold | color(title_color));
+            header_elems.push_back(text(std::string(kRightPad, ' ')));
+            lines.push_back(hbox(std::move(header_elems)) | reflect(group_header_boxes_[i]));
 
             if (!expanded)
                 continue;
@@ -370,9 +477,11 @@ int TaskWidget::RowWidth() const
                 // Indent, the marker glyph and the task id; the description is
                 // appended separately so its length can be measured against the
                 // row width.
-                const char *marker = EndMarker(t.end, t.state);
+                const char *marker = t.unread ? UnreadMarker() : EndMarker(t.end, t.state);
                 if (!marker)
-                    marker = t.is_active ? kActiveMarker : (t.unread ? kUnreadMarker : kStateDot);
+                    marker = StateMarker(t.state);
+                if (!marker)
+                    marker = t.is_active ? ActiveMarker() : StateDot();
                 const std::string head = " " + t.task_id;
                 std::string left = head;
 
@@ -386,9 +495,12 @@ int TaskWidget::RowWidth() const
                         left += "  " + TruncateToWidth(t.description, budget);
                 }
 
-                // Only the marker is tinted; a processing task breathes.
-                const ::ftxui::Color tint = StateIsProcessing(t.state) ? style::breath_accent(breath_ms_)
-                                                                       : style::TaskStateColor(pal, t.state);
+                // Only the marker is tinted; a processing task breathes. An unread marker wears
+                // the accent (a neutral "new output" highlight -- warn yellow reads as an error),
+                // otherwise the tint carries the state's mood.
+                const ::ftxui::Color tint = t.unread ? pal.accent
+                                              : StateIsProcessing(t.state) ? style::breath_accent(breath_ms_)
+                                                                           : style::TaskStateColor(pal, t.state);
                 lines.push_back(hbox({
                                     text("  " + std::string(marker)) | color(tint),
                                     // The task id + description is body text: use the
@@ -404,8 +516,14 @@ int TaskWidget::RowWidth() const
                     FormatGroupUsage(g.tokens_prompt, g.tokens_completion, g.tokens_cached, g.ctx_tokens,
                                      g.ctx_estimated);
                 !usage.empty())
-                lines.push_back(text(TruncateToWidth("  " + usage, row_width - kRightPad)) | dim |
-                                color(pal.text_dim));
+                // Right-align the footer: filler() pushes it to the right edge,
+                // with kRightPad keeping the same inset as the rows above. Normal
+                // text colour, dimmed one step -- not the grey text_dim hints use.
+                lines.push_back(hbox({
+                    filler(),
+                    text(TruncateToWidth(usage, row_width - kRightPad)) | dim | color(pal.text),
+                    text(std::string(kRightPad, ' ')),
+                }));
         }
     }
 

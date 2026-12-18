@@ -1,4 +1,5 @@
 #include "edc_todo_widget.hpp"
+#include "edc_icons.hpp"
 #include "edc_style.hpp"
 #include "edc_text_util.hpp"
 #include "ftxui/dom/elements.hpp"
@@ -153,17 +154,22 @@ int TodoWidget::RowWidth() const
         const bool doing = item.status == "in_progress";
         const bool cancelled = item.status == "cancelled";
 
-        // Bracket marker: "[ ]" pending, "[•]" in_progress, "[✓]" completed,
-        // "[~]" cancelled. Only the in_progress marker wears the row tint.
+        // Nerd-font marker, one cell wide, kept in a 3-cell slot (2 indent + 3 + 1
+        // gap) so kFixedCells / kContentColumn stay put. Only in_progress is tinted.
+        // pending U+F0131, in_progress U+F0856, completed U+F0132, cancelled U+F0158.
         Element marker;
         if (doing)
-            marker = text("  [•] ") | color(doing_tint);
+            marker = text(std::string("  ") + icons::Icon(icons::Id::TodoInProgress) + "  ") |
+                     color(doing_tint);
         else if (done)
-            marker = text("  [✓] ") | color(pal.text_dim) | dim;
+            marker = text(std::string("  ") + icons::Icon(icons::Id::TodoCompleted) + "  ") |
+                     color(pal.text_dim) | dim;
         else if (cancelled)
-            marker = text("  [~] ") | color(pal.text_dim) | dim;
+            marker = text(std::string("  ") + icons::Icon(icons::Id::TodoCancelled) + "  ") |
+                     color(pal.text_dim) | dim;
         else
-            marker = text("  [ ] ") | color(pal.text_dim) | dim;
+            marker = text(std::string("  ") + icons::Icon(icons::Id::TodoPending) + "  ") |
+                     color(pal.text_dim) | dim;
 
         const int budget = row_width - kFixedCells - kRightPad;
 

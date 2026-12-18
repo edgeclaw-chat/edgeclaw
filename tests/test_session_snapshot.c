@@ -24,6 +24,7 @@
 #include "edc_scheduler.h"
 #include "edc_session.h"
 #include "edc_session_manager.h"
+#include "edc_state_store.h"
 #include "edc_task.h"
 #include "edc_task_group.h"
 #include "log.h"
@@ -108,6 +109,18 @@ static void capture_snapshot(struct edc_scheduler *sched, sds json)
     if (g_snapshot)
         sdsfree(g_snapshot);
     g_snapshot = json; /* 接管所有权; 下一次 capture 或收尾时释放 */
+}
+
+static sds g_tabs = NULL;
+static int g_tabs_calls = 0;
+
+static void capture_session_tabs(struct edc_scheduler *sched, sds json)
+{
+    (void)sched;
+    if (g_tabs)
+        sdsfree(g_tabs);
+    g_tabs = json;
+    g_tabs_calls++;
 }
 
 /* ── 这是 P3 改过的**唯一**部分（当初就是按这个预期写的）────────
@@ -359,6 +372,51 @@ static void test_group_usage_rollup(void)
     edc_config_free(cfg);
 }
 
+/* The UI pulls the open-session tab strip via a scheduler actor message. The store read and
+ * the JSON assembly happen on the scheduler thread; pin both the reply path and the early-out
+ * when nothing is listening. */
+static void test_pull_session_tabs(void)
+{
+    TEST("session tabs: SESSION_TABS pull produces a JSON array reply");
+
+    struct edc_config *cfg = make_config();
+    struct edc_session *s = edc_session_new(cfg, edc_test_session_id("sess-tabs"), "Tabs");
+    struct edc_scheduler *sched = edc_scheduler_new(cfg);
+    install_store(sched, s, NULL);
+
+    // With no reply callback the handler returns immediately (no payload assembled).
+    g_tabs_calls = 0;
+    pump(sched, BC_ACTOR_MSG_SESSION_TABS);
+    CHECK(g_tabs_calls == 0, "no reply callback -> no payload");
+
+    // Put an OPEN session row in the store so the reply loop runs and the busy/is_active
+    // fields are computed for a real row.
+    int64_t open_id = 0;
+    CHECK(edc_state_store_insert_session_new("Tabs", &open_id) && open_id > 0,
+          "fixture: an open session row exists in the store");
+
+    // With a callback the handler assembles and delivers a JSON array.
+    sched->session_tabs_reply = capture_session_tabs;
+    pump(sched, BC_ACTOR_MSG_SESSION_TABS);
+    CHECK(g_tabs_calls == 1, "reply callback invoked once");
+    cJSON *arr = g_tabs ? cJSON_Parse(g_tabs) : NULL;
+    CHECK(arr != NULL && cJSON_IsArray(arr), "the tab-strip payload is a JSON array");
+    CHECK(arr != NULL && cJSON_GetArraySize(arr) >= 1, "the open session appears in the tab strip");
+    if (arr && cJSON_GetArraySize(arr) >= 1)
+    {
+        cJSON *item = cJSON_GetArrayItem(arr, 0);
+        CHECK(cJSON_GetObjectItem(item, "session_id") != NULL &&
+                  cJSON_GetObjectItem(item, "name") != NULL && cJSON_GetObjectItem(item, "busy") != NULL,
+              "each tab row has id/name/busy fields");
+    }
+    if (arr)
+        cJSON_Delete(arr);
+
+    edc_session_free(s);
+    edc_scheduler_free(sched);
+    edc_config_free(cfg);
+}
+
 /* ══════════════════════════════════════════════════════════════ */
 
 int main(void)
@@ -369,9 +427,12 @@ int main(void)
     test_snapshot_follows_the_session();
     test_snapshot_of_an_empty_session();
     test_group_usage_rollup();
+    test_pull_session_tabs();
 
     if (g_snapshot)
         sdsfree(g_snapshot);
+    if (g_tabs)
+        sdsfree(g_tabs);
 
     log_info("=== %d passed, %d failed ===", test_passed, test_failed);
     printf("%d passed, %d failed\n", test_passed, test_failed);

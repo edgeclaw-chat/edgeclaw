@@ -34,6 +34,8 @@ typedef enum
     BC_ACTOR_MSG_CHAT_BUBBLE_PAGE, /* TUI asks for one page of its chat log (data = JSON {session_id,
                                    * before_seq, limit}); answered as CHAT_BUBBLE_PAGE. The store
                                    * lives on this thread, so the UI never reads it. */
+    BC_ACTOR_MSG_SESSION_TABS,     /* TUI asks for the open-session tab list; answered as
+                                   * SESSION_TABS. Read on this thread (store invariant). */
     BC_ACTOR_MSG_APP_OP,    /* app-level deferred operation that must run on the runner thread
                              * (e.g. upgrade run start/stop: libuv handles must be created on
                              * the thread that owns the loop). data = opaque app op, freed by

@@ -85,6 +85,14 @@ class FakeHost : public edc::control::IChannelHost
     {
         frames++;
     }
+    void RefreshSessionTabs() override
+    {
+        tab_refreshes++;
+    }
+    void RequestSessionTabs() override
+    {
+        tab_requests++;
+    }
 
     bool in_history = false;
     std::vector<std::string> presented;
@@ -97,6 +105,8 @@ class FakeHost : public edc::control::IChannelHost
     int todos = 0;
     int pulls = 0;
     int frames = 0;
+    int tab_refreshes = 0;
+    int tab_requests = 0;
 
   private:
     edc::model::SessionModel &session_;
@@ -236,6 +246,29 @@ void TestTaskHistory()
     Check(host.history.size() == 1 && host.history.back() == "{\"kind\":\"task\"}", "载荷透传给历史视图");
 }
 
+void TestSessionTabs()
+{
+    std::cout << "OnSessionTabs → tab 列表更新\n";
+    edc::model::ChatModel chat;
+    edc::model::SessionModel session;
+    FakeHost host(session);
+    edc::control::ChannelDispatcher d(chat, session, host);
+    session.Reset("2");
+
+    const char *json = R"([{"session_id":"1","name":"alpha","is_active":false},)"
+                       R"({"session_id":"2","name":"beta","is_active":true}])";
+    d.OnSessionTabs(json);
+    Check(session.tabs().size() == 2, "SESSION_TABS payload → 两个 tab");
+    Check(session.tabs()[0].id == "1" && session.tabs()[0].name == "alpha", "tab 字段解析 (id/name)");
+    Check(session.tabs()[1].active, "is_active 解析");
+    Check(host.tab_refreshes == 1, "收到 tab 列表 → 请求重绘一次");
+    Check(session.displayed_id() == "2", "tab 更新不改变 displayed_id");
+
+    // sessions 结构变化事件即便来自非显示 session，也要重新请求 tab 列表。
+    d.OnTreeChanged("1", "sessions");
+    Check(host.tab_requests == 1, "reason=sessions → 请求一次新 tab 列表");
+}
+
 } // namespace
 
 int main()
@@ -245,6 +278,7 @@ int main()
     TestSnapshot();
     TestTreeChanged();
     TestTaskHistory();
+    TestSessionTabs();
 
     if (g_failures == 0)
     {

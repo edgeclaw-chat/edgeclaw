@@ -161,9 +161,11 @@ long long WorkingIndicatorView::ElapsedMs() const
 
 ::ftxui::Element WorkingIndicatorView::Draw(const Frame &)
 {
-    // The bar says "working", the label says "for how long", and the hint says how to
-    // stop it (Esc). The bar itself stays pure/bar-only (ElementAt) so its geometry
-    // tests keep holding; the row is composed here.
+    // The bar says "working", the label says "for how long", then a dim "Esc to stop" follows
+    // the elapsed time (separated by a dot). The right end keeps the status-bar nerd icons
+    // (via right_), so the footer's chrome does not vanish while a task runs. The bar itself
+    // stays pure/bar-only (ElementAt) so its geometry tests keep holding; the row is composed
+    // here.
     const long long ms = ElapsedMs();
     const auto &pal = style::palette();
 
@@ -171,18 +173,26 @@ long long WorkingIndicatorView::ElapsedMs() const
         ElementAt(ms),
         ::ftxui::text("  " + ElapsedLabel(ms)) | ::ftxui::color(pal.text_dim),
     };
-    // The same transient hint the footer shows (this row replaces the footer while busy).
-    // Same style as everything else on this row: dim, no highlight.
-    if (!hint_.empty())
-        row.push_back(::ftxui::text("  ·  " + hint_) | ::ftxui::color(pal.text_dim));
+    // The transient hint (e.g. "Ctrl+C again to quit") and the standing "Esc to stop" are both
+    // "how to stop" notes. Only show one: the hint is more specific and time-critical, so it
+    // replaces the standing note while it is up -- which also keeps the row from overflowing on a
+    // narrow terminal and truncating the hint.
+    const std::string stop_note = hint_.empty() ? "Esc to stop" : hint_;
+    row.push_back(::ftxui::text("  ·  " + stop_note) | ::ftxui::color(pal.text_dim));
     row.push_back(::ftxui::filler());
-    row.push_back(::ftxui::text("Esc to stop ") | ::ftxui::color(pal.text_dim));
+    if (right_)
+        row.push_back(right_());
     return ::ftxui::hbox(std::move(row));
 }
 
 void WorkingIndicatorView::SetHint(std::string hint)
 {
     hint_ = std::move(hint);
+}
+
+void WorkingIndicatorView::SetRight(std::function<::ftxui::Element()> right)
+{
+    right_ = std::move(right);
 }
 
 std::string WorkingIndicatorView::ElapsedLabel(long long elapsed_ms)

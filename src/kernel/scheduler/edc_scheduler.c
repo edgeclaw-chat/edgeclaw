@@ -1921,6 +1921,68 @@ static void sched_handle_pull_chat_bubble_page(struct edc_scheduler *sched, cons
         sdsfree(payload);
 }
 
+/* Is any task in this session currently running (LLM generating / tool in flight)? Uses the
+ * in-memory tree, which is authoritative on this thread; a session never activated this run has
+ * no loaded groups and is therefore idle. */
+static bool sched_session_running(struct edc_scheduler *sched, int64_t session_id)
+{
+    if (!sched || !sched->sessions || session_id <= 0)
+        return false;
+    char idbuf[32];
+    snprintf(idbuf, sizeof idbuf, "%" PRId64, session_id);
+    struct edc_session *s = edc_session_manager_find(sched->sessions, idbuf);
+    if (!s)
+        return false;
+    struct edc_task_group *g;
+    DL_FOREACH(s->groups, g)
+    {
+        struct edc_task *t;
+        LL_FOREACH2(g->members, t, group_next)
+            if (edc_task_is_running(t))
+                return true;
+    }
+    return false;
+}
+
+/* v23/v24: answer the UI's request for the open-session tab strip. The store read happens
+ * here on the scheduler thread (store invariant); the payload is a JSON array of
+ * {session_id,name,is_active,busy}. */
+static void sched_handle_pull_session_tabs(struct edc_scheduler *sched)
+{
+    if (!sched || !sched->session_tabs_reply)
+        return;
+
+    cJSON *reply = cJSON_CreateArray();
+    if (!reply)
+        return;
+    struct edc_session_row *rows = NULL;
+    int n = 0;
+    if (edc_state_store_list_open_sessions(&rows, &n))
+    {
+        for (int i = 0; i < n; i++)
+        {
+            cJSON *item = cJSON_CreateObject();
+            if (!item)
+                continue;
+            char idbuf[32];
+            snprintf(idbuf, sizeof idbuf, "%" PRId64, rows[i].session_id);
+            cJSON_AddStringToObject(item, "session_id", idbuf);
+            cJSON_AddStringToObject(item, "name", rows[i].name ? rows[i].name : "");
+            cJSON_AddBoolToObject(item, "is_active", rows[i].is_active);
+            cJSON_AddBoolToObject(item, "busy", sched_session_running(sched, rows[i].session_id));
+            cJSON_AddItemToArray(reply, item);
+        }
+        edc_session_rows_free(rows, n);
+    }
+    char *printed = cJSON_PrintUnformatted(reply);
+    cJSON_Delete(reply);
+    if (!printed)
+        return;
+    sds payload = sdsnew(printed);
+    cJSON_free(printed);
+    sched->session_tabs_reply(sched, payload);
+}
+
 void edc_scheduler_actor_handler(edc_actor_t *actor, edc_actor_msg_t *msg)
 {
     struct edc_scheduler *sched = actor->state;
@@ -1955,6 +2017,9 @@ void edc_scheduler_actor_handler(edc_actor_t *actor, edc_actor_msg_t *msg)
         break;
     case BC_ACTOR_MSG_CHAT_BUBBLE_PAGE:
         sched_handle_pull_chat_bubble_page(sched, (const char *)msg->data);
+        break;
+    case BC_ACTOR_MSG_SESSION_TABS:
+        sched_handle_pull_session_tabs(sched);
         break;
     case BC_ACTOR_MSG_APP_OP:
         /* data is owned by the app port; it consumes/frees the op. Do not let
