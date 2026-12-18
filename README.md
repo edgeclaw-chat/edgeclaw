@@ -475,7 +475,9 @@ Environment: `EDGECLAW_MASTER_KEY` (skip the passphrase prompt), `EDGECLAW_MODEL
 
 The UI uses Nerd Font icons by default. If your terminal font has no Nerd Font glyphs
 (the icons show as boxes or break column alignment), set `EDGECLAW_ICONS=ascii` to use
-plain one-cell text icons instead.
+plain one-cell text icons instead. Recommended fonts: **MesloLGS NF**, **JetBrainsMono Nerd
+Font**, or **FiraCode Nerd Font** (install from <https://www.nerdfonts.com/> and select it as
+your terminal's font).
 
 Files live under `~/.edgeclaw/`: `config.json`, the `workspace/edgeclaw.db` state store,
 `workspace/skills/`, `workspace/prompts/`, and the bundled user manual in `docs/`.

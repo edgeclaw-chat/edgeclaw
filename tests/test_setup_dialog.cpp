@@ -481,6 +481,10 @@ static void test_open_lands_on_step_1_and_ticks_the_configured_provider()
     CHECK(Ticked(frame, "Anthropic"), "the configured provider carries the tick");
     CHECK(!Ticked(frame, "OpenAI"), "the other provider does not");
     CHECK(Has(frame, "Up/Down move  |  Enter select  |  Esc exit"), "the footer names the keys");
+    // First-run only surface: the wizard tells the user how to switch to ASCII icons
+    // when their terminal font has no Nerd Font glyphs.
+    CHECK(Has(frame, "Icons use Nerd Font glyphs"), "the footer explains the icon font");
+    CHECK(Has(frame, "EDGECLAW_ICONS=ascii"), "and names the ASCII fallback switch");
 }
 
 static void test_provider_filter_matches_both_the_name_and_the_id()

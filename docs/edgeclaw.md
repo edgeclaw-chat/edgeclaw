@@ -859,6 +859,19 @@ rejected with an explanation. Vim has no group for a few EdgeClaw-specific roles
 surface pairs that would otherwise be indistinguishable are widened to keep pane
 boundaries visible.
 
+## Icons and fonts
+
+The TUI uses **Nerd Font** glyphs for its icons (task states, session tabs, the footer).
+If your terminal font has no Nerd Font glyphs, those icons appear as boxes and can shift
+column alignment. Two options:
+
+- Install a Nerd Font — **MesloLGS NF**, **JetBrainsMono Nerd Font** or **FiraCode Nerd
+  Font** are known to cover every glyph used — and select it as your terminal's font
+  (download from <https://www.nerdfonts.com/>).
+- Or set `EDGECLAW_ICONS=ascii` before launching to use plain one-cell text icons instead.
+  Only the exact value `ascii` switches; anything else keeps the Nerd Font default. The
+  variable is read once at startup, so restart the app after changing it.
+
 ## Output
 
 Only the session's **active task** outputs to the terminal. `/task fg` changes

@@ -697,12 +697,25 @@ bool SetupDialog::OnEvent(::ftxui::Event event)
     const bool list_step = step_ == STEP_PROVIDER || (step_ == STEP_MODEL && !custom_);
     const char *hint = list_step ? "Up/Down move  |  Enter select  |  Esc exit" : "Enter submit  |  Esc exit";
 
+    /* The wizard only opens on a first-run config (onboarded=false), so this is the one
+     * place a new user is guaranteed to look. Pin a short note about the icon font here:
+     * icons are Nerd Font glyphs by default and turn into tofu boxes without one, and the
+     * user cannot be told later (there is no other first-run surface). Two short lines keep
+     * each within kDialogWidth; deliberately dim so it does not compete with the fields. */
+    Elements font_note = {
+        hbox({filler(), text("Icons use Nerd Font glyphs — if they show as boxes,") | color(pal.text_dim),
+              filler()}),
+        hbox({filler(), text("restart with EDGECLAW_ICONS=ascii") | color(pal.text_dim), filler()}),
+    };
+
     Elements rows;
     rows.push_back(hbox({text("  " + std::string(title)) | bold | color(pal.accent), filler(),
                          text(step_no + " ") | color(pal.text_dim)}));
     rows.push_back(separator() | color(pal.line_dim) | bgcolor(pal.dialog_bg));
     rows.push_back(body);
     rows.push_back(separator() | color(pal.line_dim) | bgcolor(pal.dialog_bg));
+    for (auto &note_line : font_note)
+        rows.push_back(std::move(note_line));
     rows.push_back(hbox({filler(), text(hint) | color(pal.text_dim)}));
     return vbox(std::move(rows)) | size(WIDTH, EQUAL, kDialogWidth) | borderStyled(BorderStyle::EMPTY) |
            bgcolor(pal.dialog_bg);
