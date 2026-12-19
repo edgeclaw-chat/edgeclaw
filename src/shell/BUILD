@@ -106,6 +106,11 @@ cc_library(
     deps = [
         ":shell_parse",
         "//src/common:common",
+        # edc_lex serializes the non-reentrant flex scanner with a uv_mutex: it is
+        # called from both the TUI thread (input-mode badge) and the scheduler actor
+        # thread. Without the lock, concurrent scans corrupt flex's global buffer
+        # state and trip "fatal flex scanner internal error--end of buffer missed".
+        "@libuv",
     ],
     linkstatic = True,
     visibility = ["//visibility:public"],
