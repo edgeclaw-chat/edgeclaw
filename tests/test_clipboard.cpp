@@ -96,7 +96,7 @@ void TestToast()
 
     const auto &pal = edc::style::palette();
     const auto cell = screen.CellAt(static_cast<int>(label), 2);
-    Check(cell.background_color == pal.dialog_bg, "the chip has a visible surface");
+    Check(cell.background_color == edc::style::notice_surface_bg(pal), "the chip has a visible tinted surface");
     Check(cell.foreground_color == pal.accent && cell.bold, "bold accent text on it");
 
     // The surface is taller than the text: the blank rows above and below the
@@ -111,8 +111,10 @@ void TestToast()
     Check(screen.CellAt(bar_x, 0).character != "┃", "the bar does not reach the top edge");
 
     const int surface_x = static_cast<int>(label) - 1; // on the surface, over its leading pad
-    Check(screen.CellAt(surface_x, 1).background_color == pal.dialog_bg, "a blank row of surface above the label");
-    Check(screen.CellAt(surface_x, 3).background_color == pal.dialog_bg, "a blank row of surface below the label");
+    Check(screen.CellAt(surface_x, 1).background_color == edc::style::notice_surface_bg(pal),
+          "a blank row of surface above the label");
+    Check(screen.CellAt(surface_x, 3).background_color == edc::style::notice_surface_bg(pal),
+          "a blank row of surface below the label");
     Check(screen.CellAt(surface_x, 0).background_color == ::ftxui::Color::Default,
           "the surface does not reach the top edge");
     Check(screen.CellAt(surface_x, 4).background_color == ::ftxui::Color::Default,

@@ -445,6 +445,21 @@ inline float breath_phase(long long elapsed_ms)
     return 0.5f * (1.0f - static_cast<float>(std::cos(radians)));
 }
 
+// The notice chip's surface: a faint accent wash over the pane, so the
+// "Copied to clipboard" toast and the standing update notice read as a distinct
+// raised field instead of vanishing into the chat (dialog_bg was only ~1.2:1
+// from the pane). Derived from the theme accent, so it follows every theme.
+// Interpolation is in gamma-2.2 light, where the same fraction lifts a dark pane
+// far more than a white one -- hence two fractions for the two palettes.
+constexpr float kNoticeSurfaceFadeDark = 0.14f;
+constexpr float kNoticeSurfaceFadeLight = 0.34f;
+
+inline ::ftxui::Color notice_surface_bg(const Palette &pal)
+{
+    const float fade = theme::IsLight() ? kNoticeSurfaceFadeLight : kNoticeSurfaceFadeDark;
+    return ::ftxui::Color::Interpolate(fade, pal.pane_bg, pal.accent);
+}
+
 // Fraction the accent fades towards the pane surface at the trough; the bright
 // end is exactly the theme accent.
 constexpr float kBreathDimFade = 0.85f;
