@@ -231,7 +231,7 @@ void TestStateGlyphs(void)
 
 void TestActiveTaskIdIsHighlighted(void)
 {
-    std::cout << "the active task's id is accented + bold; other ids stay plain\n";
+    std::cout << "the active task's id is accented + bold + italic; other ids stay plain\n";
     auto widget = MakeWidget({{"1", "IDLE", "active one"}, {"2", "IDLE", "other one"}}, /*active=*/0);
     const auto screen = Render(*widget);
     const auto &pal = edc::style::palette();
@@ -255,8 +255,10 @@ void TestActiveTaskIdIsHighlighted(void)
         return;
     Check(active->foreground_color == pal.accent, "the active task's id wears the accent");
     Check(active->bold, "and is bold");
+    Check(active->italic, "and is italic");
     Check(other->foreground_color == pal.text, "a non-active task's id stays body text");
     Check(!other->bold, "and is not bold");
+    Check(!other->italic, "and is not italic");
 }
 
 void TestMarkerPerStateInItsColor(void)

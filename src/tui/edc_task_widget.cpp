@@ -508,7 +508,7 @@ int TaskWidget::RowWidth() const
                  * band washes over the row. */
                 ::ftxui::Element id_elem = text(head) | color(pal.text);
                 if (t.is_active)
-                    id_elem = text(head) | color(pal.accent) | bold;
+                    id_elem = text(head) | color(pal.accent) | bold | italic;
                 lines.push_back(hbox({
                     text("  " + std::string(marker)) | color(tint),
                     std::move(id_elem),
