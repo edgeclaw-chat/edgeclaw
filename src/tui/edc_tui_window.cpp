@@ -1144,10 +1144,12 @@ void TUIWindow::TickAnimations()
     if (input_text_.empty())
         return ::ftxui::hbox({::ftxui::separator() | ::ftxui::flex | ::ftxui::color(rule)});
 
-    // The mode badge borrows the notice chips' look: a faint accent-tinted surface with
-    // body-colour text (same palette pairing as the copy/update chips, so the two corners
-    // read as one visual language). A syntax error keeps its semantic red ink.
-    const ::ftxui::Color mode_col = mode == EDC_INPUT_REJECTED ? pal.error : pal.text;
+    // The badge sits on the notice chips' faint accent-tinted surface, but its ink is
+    // the input frame colour (accent mixed towards black) -- the same tone as the rule
+    // the badge interrupts, so the three read as one brightness family. A syntax error
+    // keeps its semantic red ink.
+    const ::ftxui::Color mode_col =
+        mode == EDC_INPUT_REJECTED ? pal.error : style::input_frame_color(pal);
     const std::string label = " " + InputModeIcon(mode) + " " + InputModeLabel(mode) + " ";
 
     // The hbox is load-bearing: the flex separator gets a horizontal span and draws "─"
