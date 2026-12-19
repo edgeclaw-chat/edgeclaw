@@ -1,5 +1,7 @@
 #include "edc_clipboard.hpp"
 
+#include "edc_style.hpp"
+
 #include <cstdio>
 #include <memory>
 #include <vector>
@@ -167,11 +169,11 @@ class TranslucentSurfaceNode : public ::ftxui::Node
     float alpha_;
 };
 
-// The chip look: flat and borderless like the section headers, but on the
-// palette's raised surface (dialog_bg) so it reads as a surface of its own instead
-// of vanishing into the message background. A blank row above and below the label
-// lives inside it, and one cell of margin keeps it off the corner. The heavy left
-// rule is the one UserMessage carries, so the chip reads as something just done.
+// The chip look: flat and borderless like the section headers, but on a faint
+// accent wash over the pane (dialog_bg was too close to the chat background to
+// read as a surface of its own). A blank row above and below the label lives
+// inside it, and one cell of margin keeps it off the corner. The heavy left rule
+// is the one UserMessage carries, so the chip reads as something just done.
 //
 // The shell only: no fade, no placement. Two callers wrap it differently -- a toast fades
 // out in the top-right corner, a standing notice sits translucent in the top-left.
@@ -179,7 +181,12 @@ class TranslucentSurfaceNode : public ::ftxui::Node
 {
     const auto &pal = style::palette();
     auto bar = ::ftxui::separatorHeavy() | ::ftxui::color(pal.user_rule);
-    auto text = ::ftxui::text(label) | ::ftxui::bold | ::ftxui::color(pal.accent);
+    // The label is body foreground, not accent: on the accent-tinted surface an
+    // accent label would be the same hue as its own background (unreadable on the
+    // light palette in particular). pal.text is near-white on dark / near-black on
+    // light, so it keeps high contrast on both. The rule keeps the accent-family
+    // user_rule colour, so the chip still reads as "just done".
+    auto text = ::ftxui::text(label) | ::ftxui::bold | ::ftxui::color(pal.text);
     return ::ftxui::hbox({
                std::move(bar),
                ::ftxui::vbox({
@@ -188,7 +195,7 @@ class TranslucentSurfaceNode : public ::ftxui::Node
                    ::ftxui::text(""), // and below it
                }),
            }) |
-           ::ftxui::bgcolor(pal.dialog_bg);
+           ::ftxui::bgcolor(style::notice_surface_bg(pal));
 }
 
 // One column of margin, as an empty element rather than a space: a literal space would write

@@ -501,14 +501,21 @@ int TaskWidget::RowWidth() const
                 const ::ftxui::Color tint = t.unread ? pal.accent
                                               : StateIsProcessing(t.state) ? style::breath_accent(breath_ms_)
                                                                            : style::TaskStateColor(pal, t.state);
+                /* The task id and description are separate runs so the id alone can
+                 * carry the "on screen" highlight. Only its COLOUR changes (accent +
+                 * bold, the same language the foreground group's title uses), so the
+                 * marker's shape/state colour stay authoritative and no background
+                 * band washes over the row. */
+                ::ftxui::Element id_elem = text(head) | color(pal.text);
+                if (t.is_active)
+                    id_elem = text(head) | color(pal.accent) | bold | italic;
                 lines.push_back(hbox({
-                                    text("  " + std::string(marker)) | color(tint),
-                                    // The task id + description is body text: use the
-                                    // theme foreground like chat bubbles, not the bare
-                                    // text() that inherits the terminal default white.
-                                    text(left) | color(pal.text) | flex,
-                                    text(std::string(kRightPad, ' ')),
-                                }));
+                    text("  " + std::string(marker)) | color(tint),
+                    std::move(id_elem),
+                    // Description is body text: the theme foreground, like chat bubbles.
+                    text(left.substr(head.size())) | color(pal.text) | flex,
+                    text(std::string(kRightPad, ' ')),
+                }));
             }
 
             // The group's footer: what it has spent and how wide its context is now.

@@ -49,7 +49,7 @@ constexpr const char *kIdle = "󰝦";                       // IDLE (U+F0766)
 constexpr const char *kWaiting = "󰅐";                    // WAITING_DEPS (U+F0150)
 constexpr const char *kProcessing = "";                 // LLM_PROCESSING (U+F51B)
 constexpr const char *kToolCalling = "󰖷";                // TOOL_CALLING (U+F05B7)
-constexpr const char *kCompleted = "󰗡";                  // COMPLETED (U+F05E1)
+constexpr const char *kCompleted = "";                  // COMPLETED (U+F058 nf-fa-check_circle)
 constexpr const char *kError = "";                      // ERROR (U+E654)
 constexpr const char *kCancelled = "󰜺";                  // CANCELLED (U+F073A)
 constexpr const char *kUnreadMarker = "";               // finished unseen (U+F52B)
@@ -227,6 +227,38 @@ void TestStateGlyphs(void)
         Check(markers.size() == 1 && screen.CellAt(markers[0].first, markers[0].second).character == c.second,
               std::string("active ") + c.first + " shows its own glyph, not the active marker");
     }
+}
+
+void TestActiveTaskIdIsHighlighted(void)
+{
+    std::cout << "the active task's id is accented + bold + italic; other ids stay plain\n";
+    auto widget = MakeWidget({{"1", "IDLE", "active one"}, {"2", "IDLE", "other one"}}, /*active=*/0);
+    const auto screen = Render(*widget);
+    const auto &pal = edc::style::palette();
+
+    // Find the cell drawing a given single-char id on the row that mentions its
+    // description (descriptions are unique here, so rows cannot be confused).
+    auto id_cell = [&](const char *desc, char id) -> const ::ftxui::Cell * {
+        const int y = RowWith(screen, desc);
+        if (y < 0)
+            return nullptr;
+        for (int x = 0; x < kW; x++)
+            if (screen.CellAt(x, y).character == std::string(1, id))
+                return &screen.CellAt(x, y);
+        return nullptr;
+    };
+
+    const auto *active = id_cell("active one", '1');
+    const auto *other = id_cell("other one", '2');
+    Check(active != nullptr && other != nullptr, "both task ids are on screen");
+    if (!active || !other)
+        return;
+    Check(active->foreground_color == pal.accent, "the active task's id wears the accent");
+    Check(active->bold, "and is bold");
+    Check(active->italic, "and is italic");
+    Check(other->foreground_color == pal.text, "a non-active task's id stays body text");
+    Check(!other->bold, "and is not bold");
+    Check(!other->italic, "and is not italic");
 }
 
 void TestMarkerPerStateInItsColor(void)
@@ -747,7 +779,7 @@ void TestFoldedGroupShowsUnreadMarker(void)
 }
 
 // Unread leads the completed state glyph: an unseen finished task shows , and only after it is
-// read does its normal COMPLETED glyph 󰗡 show through.
+// read does its normal COMPLETED glyph  show through.
 void TestUnreadBeatsCompletedGlyph(void)
 {
     auto tree = std::make_shared<edc::model::TaskTreeModel>();
@@ -792,7 +824,7 @@ void TestUnreadBeatsCompletedGlyph(void)
     };
 
     const auto before = Render(widget);
-    Check(find_marker(before, "42") == kUnreadMarker, "unread finished task shows , not 󰗡");
+    Check(find_marker(before, "42") == kUnreadMarker, "unread finished task shows , not ");
     {
         const int row = RowWith(before, "42");
         bool accent_tinted = false;
@@ -805,7 +837,7 @@ void TestUnreadBeatsCompletedGlyph(void)
 
     tree->MarkRead("42");
     const auto after = Render(widget);
-    Check(find_marker(after, "42") == kCompleted, "once read, the task shows its COMPLETED glyph 󰗡");
+    Check(find_marker(after, "42") == kCompleted, "once read, the task shows its COMPLETED glyph ");
 }
 
 struct FixedPalette : edc::style::IPalette
@@ -842,6 +874,7 @@ void TestDescriptionWearsThemeText()
 int main()
 {
     TestStateGlyphs();
+    TestActiveTaskIdIsHighlighted();
     TestMarkerPerStateInItsColor();
     TestDescriptionWearsThemeText();
     TestMarkerShapeFollowsTheEndReason();

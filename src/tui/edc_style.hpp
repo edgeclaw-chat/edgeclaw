@@ -339,6 +339,16 @@ inline ::ftxui::Color input_prompt_color(const Palette &pal)
     return ::ftxui::Color::Interpolate(kInputPromptFade, pal.accent, ::ftxui::Color::RGB(0, 0, 0));
 }
 
+// Ink for the mode badge, which sits on `notice_surface_bg` (a faint accent wash).
+// It is a FONT colour, not an accent: normal body text dimmed one step toward
+// text_dim so near-white/near-black is not glaring on the tinted chip. At 0.35
+// it stays readable on both palettes (~4.8:1 dark, ~5.0:1 light).
+constexpr float kBadgeTextFade = 0.35f;
+inline ::ftxui::Color badge_text_color(const Palette &pal)
+{
+    return ::ftxui::Color::Interpolate(kBadgeTextFade, pal.text, pal.text_dim);
+}
+
 // The badge's glyphs: pure black on the accent fill (~12:1 on the dark palette's cyan, ~9:1 on
 // the light one's deeper blue). Fixed black rather than a palette slot on purpose -- the fill
 // is light in both themes, so black is the ink that always works.
@@ -443,6 +453,21 @@ inline float breath_phase(long long elapsed_ms)
     constexpr double kPi = 3.14159265358979323846;
     const double radians = 2.0 * kPi * static_cast<double>(phase) / static_cast<double>(kBreathPeriodMs);
     return 0.5f * (1.0f - static_cast<float>(std::cos(radians)));
+}
+
+// The notice chip's surface: a faint accent wash over the pane, so the
+// "Copied to clipboard" toast and the standing update notice read as a distinct
+// raised field instead of vanishing into the chat (dialog_bg was only ~1.2:1
+// from the pane). Derived from the theme accent, so it follows every theme.
+// Interpolation is in gamma-2.2 light, where the same fraction lifts a dark pane
+// far more than a white one -- hence two fractions for the two palettes.
+constexpr float kNoticeSurfaceFadeDark = 0.14f;
+constexpr float kNoticeSurfaceFadeLight = 0.34f;
+
+inline ::ftxui::Color notice_surface_bg(const Palette &pal)
+{
+    const float fade = theme::IsLight() ? kNoticeSurfaceFadeLight : kNoticeSurfaceFadeDark;
+    return ::ftxui::Color::Interpolate(fade, pal.pane_bg, pal.accent);
 }
 
 // Fraction the accent fades towards the pane surface at the trough; the bright

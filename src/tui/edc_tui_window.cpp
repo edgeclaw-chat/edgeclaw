@@ -1144,17 +1144,20 @@ void TUIWindow::TickAnimations()
     if (input_text_.empty())
         return ::ftxui::hbox({::ftxui::separator() | ::ftxui::flex | ::ftxui::color(rule)});
 
-    // A light-weight bracketed label on the rule -- no filled chip. The whole thing, brackets
-    // included, wears the theme accent, except a syntax error which is flagged in red.
-    const ::ftxui::Color mode_col = mode == EDC_INPUT_REJECTED ? pal.error : pal.accent;
-    const std::string label = " [" + InputModeIcon(mode) + " " + InputModeLabel(mode) + "] ";
+    // The badge sits on the notice chips' faint accent-tinted surface; the label and
+    // icon wear a font colour one step dimmer than body text, so near-white/near-black
+    // is not glaring on the tinted chip (see badge_text_color). A syntax error keeps
+    // its semantic red ink.
+    const ::ftxui::Color mode_col = mode == EDC_INPUT_REJECTED ? pal.error : style::badge_text_color(pal);
+    const std::string label = " " + InputModeIcon(mode) + " " + InputModeLabel(mode) + " ";
 
     // The hbox is load-bearing: the flex separator gets a horizontal span and draws "─"
     // (a bare separator in a vbox gets one column and draws "│"). Fixed runs either side keep
     // the label near the left, where reading starts, instead of floating to the middle.
     return ::ftxui::hbox({::ftxui::separator() | ::ftxui::size(::ftxui::WIDTH, ::ftxui::EQUAL, 3) |
                               ::ftxui::color(rule),
-                          ::ftxui::text(label) | ::ftxui::color(mode_col) | ::ftxui::bold,
+                          ::ftxui::text(label) | ::ftxui::color(mode_col) | ::ftxui::bold |
+                              ::ftxui::bgcolor(style::notice_surface_bg(pal)),
                           ::ftxui::separator() | ::ftxui::flex | ::ftxui::color(rule)});
 }
 

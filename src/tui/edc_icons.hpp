@@ -117,7 +117,7 @@ inline const char *Nerd(Id id)
     case Id::WaitingDepsMarker: return "\xF3\xB0\x85\x90";      // U+F0150
     case Id::ProcessingMarker:  return "\xEF\x94\x9B";          // U+F51B
     case Id::ToolCallingMarker: return "\xF3\xB0\x96\xB7";      // U+F05B7
-    case Id::CompletedMarker: return "\xF3\xB0\x97\xA1";        // U+F05E1
+    case Id::CompletedMarker: return "\xEF\x81\x98";            // U+F058 nf-fa-check_circle
     case Id::ErrorMarker:     return "\xEE\x99\x94";            // U+E654
     case Id::CancelledMarker: return "\xF3\xB0\x9C\xBA";        // U+F073A
 

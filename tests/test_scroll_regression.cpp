@@ -487,7 +487,7 @@ void test_squeezed_sidebar_keeps_the_working_row_and_both_headings()
     const int height = 22;
     const std::string plain = Plain(sidebar.Draw(width, height));
 
-    ASSERT(plain.find("󰗡 t23") != std::string::npos, "the active task's row was pushed out of the pane");
+    ASSERT(plain.find(" t23") != std::string::npos, "the active task's row was pushed out of the pane");
     ASSERT(plain.find("Group g0") == std::string::npos, "the oldest rows did not scroll out: the top was kept");
     ASSERT(plain.find("Tasks") != std::string::npos, "the pinned Tasks heading was squeezed out");
     ASSERT(plain.find("Todos") != std::string::npos, "the pinned Todos heading was squeezed out");
@@ -512,7 +512,7 @@ void test_squeezed_sidebar_keeps_the_working_row_and_both_headings()
     const std::string scrolled = Plain(sidebar.Draw(width, roomier));
     ASSERT(scrolled.find("TODO-7") != std::string::npos || scrolled.find("TODO-6") != std::string::npos,
            "the todo list's hidden rows are not reachable by scrolling");
-    ASSERT(scrolled.find("󰗡 t23") != std::string::npos,
+    ASSERT(scrolled.find(" t23") != std::string::npos,
            "scrolling the todos disturbed the task tree's bottom anchor");
 
     // A long list -- ten items of three wrapped lines each, so it asks for far more
@@ -539,7 +539,7 @@ void test_squeezed_sidebar_keeps_the_working_row_and_both_headings()
     ASSERT(todo_section <= (2 * tall) / 3 + 1, "the todo list took more than two thirds of the sidebar");
     ASSERT(capped.sidebar->tasks()->ViewportHeight() > 3,
            "the tree was left with almost no body rows by the todo list");
-    ASSERT(capped_frame.find("󰗡 t23") != std::string::npos, "the active row was pushed out of the capped sidebar");
+    ASSERT(capped_frame.find(" t23") != std::string::npos, "the active row was pushed out of the capped sidebar");
 
     // With no list at all the tree stretches into the column: an empty section costs
     // only its own heading.

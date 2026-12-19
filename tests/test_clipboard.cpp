@@ -96,8 +96,8 @@ void TestToast()
 
     const auto &pal = edc::style::palette();
     const auto cell = screen.CellAt(static_cast<int>(label), 2);
-    Check(cell.background_color == pal.dialog_bg, "the chip has a visible surface");
-    Check(cell.foreground_color == pal.accent && cell.bold, "bold accent text on it");
+    Check(cell.background_color == edc::style::notice_surface_bg(pal), "the chip has a visible tinted surface");
+    Check(cell.foreground_color == pal.text && cell.bold, "bold body-colour text on the tinted surface");
 
     // The surface is taller than the text: the blank rows above and below the
     // label are painted with it too, and the block stops before the edges.
@@ -111,8 +111,10 @@ void TestToast()
     Check(screen.CellAt(bar_x, 0).character != "┃", "the bar does not reach the top edge");
 
     const int surface_x = static_cast<int>(label) - 1; // on the surface, over its leading pad
-    Check(screen.CellAt(surface_x, 1).background_color == pal.dialog_bg, "a blank row of surface above the label");
-    Check(screen.CellAt(surface_x, 3).background_color == pal.dialog_bg, "a blank row of surface below the label");
+    Check(screen.CellAt(surface_x, 1).background_color == edc::style::notice_surface_bg(pal),
+          "a blank row of surface above the label");
+    Check(screen.CellAt(surface_x, 3).background_color == edc::style::notice_surface_bg(pal),
+          "a blank row of surface below the label");
     Check(screen.CellAt(surface_x, 0).background_color == ::ftxui::Color::Default,
           "the surface does not reach the top edge");
     Check(screen.CellAt(surface_x, 4).background_color == ::ftxui::Color::Default,
@@ -281,8 +283,8 @@ void TestTranslucentChip()
     if (found)
     {
         const auto &pal = edc::style::palette();
-        Check(shown.fg[label_cell] == pal.accent,
-              "the label keeps the accent colour at alpha 0.35 -- this is what a fade cannot do");
+        Check(shown.fg[label_cell] == pal.text,
+              "the label keeps its body colour at alpha 0.35 -- this is what a fade cannot do");
         Check(shown.fg[label_cell] == opaque.fg[label_cell], "and it is exactly as strong as when fully opaque");
 
         /* Right side, the same corner the toasts use: one place to look for anything

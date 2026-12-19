@@ -1237,6 +1237,34 @@ void TestInputModeTag(edc::TUIWindow &win)
     type("hello");
     Check(Has(FrameOf(win), std::string(kPromptMsg) + " hello"), "prompt 始终是 ❯");
     Check(Has(FrameOf(win), "message"), "普通消息显示 message 徽标");
+
+    // The badge wears the notice chips' pairing: faint accent-tinted background with
+    // body-colour ink (not accent ink, which would be the same hue as its own surface).
+    {
+        auto make_screen = [] {
+            return ::ftxui::Screen::Create(::ftxui::Dimension::Fixed(kW), ::ftxui::Dimension::Fixed(kH));
+        };
+        ::ftxui::Screen screen = make_screen();
+        for (int pass = 0; pass < 3; pass++)
+        {
+            screen = make_screen();
+            ::ftxui::Render(screen, win.OnRender());
+        }
+        const int prompt_row = RowOf(FrameOf(win), kPromptMsg);
+        const int badge_row = prompt_row - 1; // the rule above the prompt carries the badge
+        bool saw_badge_bg = false, saw_badge_ink = false;
+        const auto &pal = edc::style::palette();
+        for (int x = 0; x < kW && badge_row >= 0; x++)
+        {
+            const auto &c = screen.CellAt(x, badge_row);
+            if (c.background_color == edc::style::notice_surface_bg(pal))
+                saw_badge_bg = true;
+            if (c.character == "m" && c.foreground_color == edc::style::badge_text_color(pal))
+                saw_badge_ink = true; // first letter of "message"
+        }
+        Check(saw_badge_bg, "mode badge sits on the notice-tinted background");
+        Check(saw_badge_ink, "mode badge ink is dimmed body text, not glaring");
+    }
     clear();
 
     // A command switches the badge to "command".
