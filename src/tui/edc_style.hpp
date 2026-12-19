@@ -339,6 +339,16 @@ inline ::ftxui::Color input_prompt_color(const Palette &pal)
     return ::ftxui::Color::Interpolate(kInputPromptFade, pal.accent, ::ftxui::Color::RGB(0, 0, 0));
 }
 
+// Ink for the mode badge, which sits on `notice_surface_bg` (a faint accent wash).
+// It is a FONT colour, not an accent: normal body text dimmed one step toward
+// text_dim so near-white/near-black is not glaring on the tinted chip. At 0.35
+// it stays readable on both palettes (~4.8:1 dark, ~5.0:1 light).
+constexpr float kBadgeTextFade = 0.35f;
+inline ::ftxui::Color badge_text_color(const Palette &pal)
+{
+    return ::ftxui::Color::Interpolate(kBadgeTextFade, pal.text, pal.text_dim);
+}
+
 // The badge's glyphs: pure black on the accent fill (~12:1 on the dark palette's cyan, ~9:1 on
 // the light one's deeper blue). Fixed black rather than a palette slot on purpose -- the fill
 // is light in both themes, so black is the ink that always works.
