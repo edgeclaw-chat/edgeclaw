@@ -181,7 +181,12 @@ class TranslucentSurfaceNode : public ::ftxui::Node
 {
     const auto &pal = style::palette();
     auto bar = ::ftxui::separatorHeavy() | ::ftxui::color(pal.user_rule);
-    auto text = ::ftxui::text(label) | ::ftxui::bold | ::ftxui::color(pal.accent);
+    // The label is body foreground, not accent: on the accent-tinted surface an
+    // accent label would be the same hue as its own background (unreadable on the
+    // light palette in particular). pal.text is near-white on dark / near-black on
+    // light, so it keeps high contrast on both. The rule keeps the accent-family
+    // user_rule colour, so the chip still reads as "just done".
+    auto text = ::ftxui::text(label) | ::ftxui::bold | ::ftxui::color(pal.text);
     return ::ftxui::hbox({
                std::move(bar),
                ::ftxui::vbox({
