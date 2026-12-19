@@ -1259,11 +1259,11 @@ void TestInputModeTag(edc::TUIWindow &win)
             const auto &c = screen.CellAt(x, badge_row);
             if (c.background_color == edc::style::notice_surface_bg(pal))
                 saw_badge_bg = true;
-            if (c.character == "m" && c.foreground_color == edc::style::input_frame_color(pal))
+            if (c.character == "m" && c.foreground_color == edc::style::badge_ink_color(pal))
                 saw_badge_ink = true; // first letter of "message"
         }
         Check(saw_badge_bg, "mode badge sits on the notice-tinted background");
-        Check(saw_badge_ink, "mode badge ink matches the input-rule brightness");
+        Check(saw_badge_ink, "mode badge ink is legible on the tinted surface");
     }
     clear();
 
