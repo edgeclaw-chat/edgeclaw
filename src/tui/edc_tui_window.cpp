@@ -1148,7 +1148,7 @@ void TUIWindow::TickAnimations()
     // body-colour text (same palette pairing as the copy/update chips, so the two corners
     // read as one visual language). A syntax error keeps its semantic red ink.
     const ::ftxui::Color mode_col = mode == EDC_INPUT_REJECTED ? pal.error : pal.text;
-    const std::string label = " [" + InputModeIcon(mode) + " " + InputModeLabel(mode) + "] ";
+    const std::string label = " " + InputModeIcon(mode) + " " + InputModeLabel(mode) + " ";
 
     // The hbox is load-bearing: the flex separator gets a horizontal span and draws "─"
     // (a bare separator in a vbox gets one column and draws "│"). Fixed runs either side keep
