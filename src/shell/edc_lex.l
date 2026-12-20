@@ -6,6 +6,28 @@
 #include "edc_cmd_parse.h"
 #include <stdlib.h>
 #include <string.h>
+#include <uv.h>
+
+/* The flex scanner generated below keeps ALL of its state in file-static globals
+ * (yy_c_buf_p, yy_hold_char, yy_n_chars, yy_buffer_stack, yytext, ...), as do our own
+ * g_chunks / g_pos further down. It is therefore NOT reentrant: two threads scanning at
+ * once overwrite each other's buffer pointers and trip flex's fatal
+ * "end of buffer missed" (plus heap corruption, since the two also free the same buffer).
+ *
+ * edc_lex IS reached from more than one OS thread: the TUI thread calls it on every frame
+ * to pick the input-mode badge (edc_app_input_mode), while the scheduler actor thread
+ * calls it for each inbound command/message. So guard the whole call, not just the scan
+ * loop -- even the g_chunks/g_pos reset at the top races with a scan already in flight.
+ *
+ * A plain (non-recursive) mutex is enough: nothing inside edc_lex calls back into it.
+ * Lazy init via uv_once keeps this target free of a global-constructor ordering problem
+ * and is portable (uv_once_t has a static initializer on both libuv backends). */
+static uv_once_t g_edc_lex_once = UV_ONCE_INIT;
+static uv_mutex_t g_edc_lex_mutex;
+static void edc_lex_mutex_init(void)
+{
+    uv_mutex_init(&g_edc_lex_mutex);
+}
 
 typedef enum
 {
@@ -149,6 +171,10 @@ static void emit(edc_lex_out *out, edc_tok_kind k, sds text, bool refs, int fd, 
 
 bool edc_lex(const char *src, edc_lex_mode mode, edc_lex_out *out)
 {
+    /* Serialize the whole call: the scanner's globals (and ours) are process-wide. */
+    uv_once(&g_edc_lex_once, edc_lex_mutex_init);
+    uv_mutex_lock(&g_edc_lex_mutex);
+
     memset(out, 0, sizeof(*out));
     out->mode = mode;
     g_chunks = NULL;
@@ -161,7 +187,10 @@ bool edc_lex(const char *src, edc_lex_mode mode, edc_lex_out *out)
     {
         out->toks = calloc(3, sizeof(edc_tok));
         if (!out->toks)
+        {
+            uv_mutex_unlock(&g_edc_lex_mutex);
             return false;
+        }
         const char *p = src + 1;
         while (*p == ' ' || *p == '\t')
             p++;
@@ -178,6 +207,7 @@ bool edc_lex(const char *src, edc_lex_mode mode, edc_lex_out *out)
         if (e > (size_t)(p - src))
             emit(out, TK_RAW_REST, sdsnewlen(p, e - (size_t)(p - src)), false, 0, false, (size_t)(p - src), e);
         emit(out, TK_EOF, NULL, false, 0, false, strlen(src), strlen(src));
+        uv_mutex_unlock(&g_edc_lex_mutex);
         return true;
     }
 
@@ -193,7 +223,10 @@ bool edc_lex(const char *src, edc_lex_mode mode, edc_lex_out *out)
 
     out->toks = calloc((size_t)g_nchunks + 1, sizeof(edc_tok));
     if (!out->toks)
+    {
+        uv_mutex_unlock(&g_edc_lex_mutex);
         return false;
+    }
 
     /* ── chunk → token：一个词 = 一个 TEXT 或一个 STRING ─────────────────────
      *
@@ -338,6 +371,7 @@ bool edc_lex(const char *src, edc_lex_mode mode, edc_lex_out *out)
     free(g_chunks);
     g_chunks = NULL;
     g_nchunks = g_cap = 0;
+    uv_mutex_unlock(&g_edc_lex_mutex);
     return true;
 }
 

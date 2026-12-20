@@ -1085,6 +1085,22 @@ cc_test(
         "//src/common:utlist_fix",
         "//src/kernel:kernel",
         "@sds//:sds",
+        "@cjson//:cjson",
+    ],
+    linkopts = LINK_OPTS,
+)
+
+cc_test(
+    name = "test_tools_group_title",
+    srcs = ["test_tools_group_title.c", "test_ws.h"],
+    deps = [
+        "//src/common:common",
+        "//src/common:utlist_fix",
+        "//src/kernel:kernel",
+        "//src/toolbox:toolbox",
+        "@cjson//:cjson",
+        "@sds//:sds",
+        "@uthash//:uthash",
     ],
     linkopts = LINK_OPTS,
 )

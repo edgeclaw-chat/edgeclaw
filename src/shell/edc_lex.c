@@ -764,6 +764,28 @@ char *yytext;
 #include "edc_cmd_parse.h"
 #include <stdlib.h>
 #include <string.h>
+#include <uv.h>
+
+/* The flex scanner generated below keeps ALL of its state in file-static globals
+ * (yy_c_buf_p, yy_hold_char, yy_n_chars, yy_buffer_stack, yytext, ...), as do our own
+ * g_chunks / g_pos further down. It is therefore NOT reentrant: two threads scanning at
+ * once overwrite each other's buffer pointers and trip flex's fatal
+ * "end of buffer missed" (plus heap corruption, since the two also free the same buffer).
+ *
+ * edc_lex IS reached from more than one OS thread: the TUI thread calls it on every frame
+ * to pick the input-mode badge (edc_app_input_mode), while the scheduler actor thread
+ * calls it for each inbound command/message. So guard the whole call, not just the scan
+ * loop -- even the g_chunks/g_pos reset at the top races with a scan already in flight.
+ *
+ * A plain (non-recursive) mutex is enough: nothing inside edc_lex calls back into it.
+ * Lazy init via uv_once keeps this target free of a global-constructor ordering problem
+ * and is portable (uv_once_t has a static initializer on both libuv backends). */
+static uv_once_t g_edc_lex_once = UV_ONCE_INIT;
+static uv_mutex_t g_edc_lex_mutex;
+static void edc_lex_mutex_init(void)
+{
+    uv_mutex_init(&g_edc_lex_mutex);
+}
 
 typedef enum
 {
@@ -823,8 +845,8 @@ static void push_unquoted(const char *raw, size_t len)
     chunk_t *c = push(C_UNQUOTED);
     c->text = sdsnewlen(raw, len);
 }
-#line 827 "edc_lex.c"
-#line 828 "edc_lex.c"
+#line 849 "edc_lex.c"
+#line 850 "edc_lex.c"
 
 #define INITIAL 0
 
@@ -1044,9 +1066,9 @@ YY_DECL
 		}
 
 	{
-#line 69 "edc_lex.l"
+#line 91 "edc_lex.l"
 
-#line 71 "edc_lex.l"
+#line 93 "edc_lex.l"
     /* bash quoting (see edc_cmd_parse.c): '…' is RAW, "…" carries only \" and \\, and the
      * escape-carrying form is ANSI-C -- spelled $'…' the way bash spells it, or '''…'''
      * (the in-tree alias). """…""" is "…" with a body that may hold a bare ".
@@ -1066,7 +1088,7 @@ YY_DECL
      * must hand it a body that may hold one or two. A trailing run of four or more still
      * behaves as it does in Python: the first three close the block and the leftovers
      * start the next token. */
-#line 1070 "edc_lex.c"
+#line 1092 "edc_lex.c"
 
 	while ( /*CONSTCOND*/1 )		/* loops until end-of-file is reached */
 		{
@@ -1127,31 +1149,31 @@ do_action:	/* This label is used only to access EOF actions. */
 case 1:
 /* rule 1 can match eol */
 YY_RULE_SETUP
-#line 90 "edc_lex.l"
+#line 112 "edc_lex.l"
 { push_quoted(yytext, false); }
 	YY_BREAK
 case 2:
 /* rule 2 can match eol */
 YY_RULE_SETUP
-#line 91 "edc_lex.l"
+#line 113 "edc_lex.l"
 { push_quoted(yytext, false); }
 	YY_BREAK
 case 3:
 /* rule 3 can match eol */
 YY_RULE_SETUP
-#line 92 "edc_lex.l"
+#line 114 "edc_lex.l"
 { push_quoted(yytext, true); }
 	YY_BREAK
 case 4:
 /* rule 4 can match eol */
 YY_RULE_SETUP
-#line 93 "edc_lex.l"
+#line 115 "edc_lex.l"
 { push_quoted(yytext, true); }
 	YY_BREAK
 case 5:
 /* rule 5 can match eol */
 YY_RULE_SETUP
-#line 94 "edc_lex.l"
+#line 116 "edc_lex.l"
 { push_quoted(yytext, false); }
 	YY_BREAK
 case 6:
@@ -1161,7 +1183,7 @@ YY_LINENO_REWIND_TO(yy_cp - 1);
 (yy_c_buf_p) = yy_cp -= 1;
 YY_DO_BEFORE_ACTION; /* set up yytext again */
 YY_RULE_SETUP
-#line 95 "edc_lex.l"
+#line 117 "edc_lex.l"
 { chunk_t *c = push(C_BADQ); c->text = sdsnewlen(yytext, (size_t)yyleng); }
 	YY_BREAK
 case 7:
@@ -1171,7 +1193,7 @@ YY_LINENO_REWIND_TO(yy_cp - 1);
 (yy_c_buf_p) = yy_cp -= 1;
 YY_DO_BEFORE_ACTION; /* set up yytext again */
 YY_RULE_SETUP
-#line 96 "edc_lex.l"
+#line 118 "edc_lex.l"
 { chunk_t *c = push(C_BADQ); c->text = sdsnewlen(yytext, (size_t)yyleng); }
 	YY_BREAK
 case 8:
@@ -1181,7 +1203,7 @@ YY_LINENO_REWIND_TO(yy_cp - 1);
 (yy_c_buf_p) = yy_cp -= 1;
 YY_DO_BEFORE_ACTION; /* set up yytext again */
 YY_RULE_SETUP
-#line 97 "edc_lex.l"
+#line 119 "edc_lex.l"
 { chunk_t *c = push(C_BADQ); c->text = sdsnewlen(yytext, (size_t)yyleng); }
 	YY_BREAK
 case 9:
@@ -1191,7 +1213,7 @@ YY_LINENO_REWIND_TO(yy_cp - 1);
 (yy_c_buf_p) = yy_cp -= 1;
 YY_DO_BEFORE_ACTION; /* set up yytext again */
 YY_RULE_SETUP
-#line 98 "edc_lex.l"
+#line 120 "edc_lex.l"
 { chunk_t *c = push(C_BADQ); c->text = sdsnewlen(yytext, (size_t)yyleng); }
 	YY_BREAK
 case 10:
@@ -1201,52 +1223,52 @@ YY_LINENO_REWIND_TO(yy_cp - 1);
 (yy_c_buf_p) = yy_cp -= 1;
 YY_DO_BEFORE_ACTION; /* set up yytext again */
 YY_RULE_SETUP
-#line 99 "edc_lex.l"
+#line 121 "edc_lex.l"
 { chunk_t *c = push(C_BADQ); c->text = sdsnewlen(yytext, (size_t)yyleng); }
 	YY_BREAK
 case 11:
 YY_RULE_SETUP
-#line 100 "edc_lex.l"
+#line 122 "edc_lex.l"
 { chunk_t *c = push(C_REDIR); c->fd = 2; c->append = true; }
 	YY_BREAK
 case 12:
 YY_RULE_SETUP
-#line 101 "edc_lex.l"
+#line 123 "edc_lex.l"
 { chunk_t *c = push(C_REDIR); c->fd = 2; }
 	YY_BREAK
 case 13:
 YY_RULE_SETUP
-#line 102 "edc_lex.l"
+#line 124 "edc_lex.l"
 { chunk_t *c = push(C_REDIR); c->fd = 1; c->append = true; }
 	YY_BREAK
 case 14:
 YY_RULE_SETUP
-#line 103 "edc_lex.l"
+#line 125 "edc_lex.l"
 { chunk_t *c = push(C_REDIR); c->fd = 1; }
 	YY_BREAK
 case 15:
 YY_RULE_SETUP
-#line 104 "edc_lex.l"
+#line 126 "edc_lex.l"
 { chunk_t *c = push(C_REDIR); c->fd = 0; }
 	YY_BREAK
 case 16:
 YY_RULE_SETUP
-#line 105 "edc_lex.l"
+#line 127 "edc_lex.l"
 { push(C_OROR); }
 	YY_BREAK
 case 17:
 YY_RULE_SETUP
-#line 106 "edc_lex.l"
+#line 128 "edc_lex.l"
 { push(C_PIPE); }
 	YY_BREAK
 case 18:
 YY_RULE_SETUP
-#line 107 "edc_lex.l"
+#line 129 "edc_lex.l"
 { push(C_SEQ); }
 	YY_BREAK
 case 19:
 YY_RULE_SETUP
-#line 108 "edc_lex.l"
+#line 130 "edc_lex.l"
 { push(C_ANDAND); }
 	YY_BREAK
 case 20:
@@ -1254,7 +1276,7 @@ case 20:
 (yy_c_buf_p) = yy_cp -= 1;
 YY_DO_BEFORE_ACTION; /* set up yytext again */
 YY_RULE_SETUP
-#line 109 "edc_lex.l"
+#line 131 "edc_lex.l"
 { push(C_BG); }
 	YY_BREAK
 /* The trailing space is TRAILING CONTEXT (`/`), not part of the match: it must survive as
@@ -1276,7 +1298,7 @@ YY_LINENO_REWIND_TO(yy_bp + 4);
 (yy_c_buf_p) = yy_cp = yy_bp + 4;
 YY_DO_BEFORE_ACTION; /* set up yytext again */
 YY_RULE_SETUP
-#line 122 "edc_lex.l"
+#line 144 "edc_lex.l"
 { chunk_t *c = push(C_OPT); c->text = sdsnew("--bg"); }
 	YY_BREAK
 case 22:
@@ -1286,7 +1308,7 @@ YY_LINENO_REWIND_TO(yy_bp + 11);
 (yy_c_buf_p) = yy_cp = yy_bp + 11;
 YY_DO_BEFORE_ACTION; /* set up yytext again */
 YY_RULE_SETUP
-#line 123 "edc_lex.l"
+#line 145 "edc_lex.l"
 { chunk_t *c = push(C_OPT); c->text = sdsnew("--new-group"); }
 	YY_BREAK
 case 23:
@@ -1296,7 +1318,7 @@ YY_LINENO_REWIND_TO(yy_bp + 7);
 (yy_c_buf_p) = yy_cp = yy_bp + 7;
 YY_DO_BEFORE_ACTION; /* set up yytext again */
 YY_RULE_SETUP
-#line 124 "edc_lex.l"
+#line 146 "edc_lex.l"
 { chunk_t *c = push(C_OPTARG); c->text = sdsnew("--group"); }
 	YY_BREAK
 case 24:
@@ -1306,7 +1328,7 @@ YY_LINENO_REWIND_TO(yy_bp + 2);
 (yy_c_buf_p) = yy_cp = yy_bp + 2;
 YY_DO_BEFORE_ACTION; /* set up yytext again */
 YY_RULE_SETUP
-#line 125 "edc_lex.l"
+#line 147 "edc_lex.l"
 { chunk_t *c = push(C_OPTARG); c->text = sdsnew("-d"); }
 	YY_BREAK
 case 25:
@@ -1316,18 +1338,18 @@ YY_LINENO_REWIND_TO(yy_bp + 2);
 (yy_c_buf_p) = yy_cp = yy_bp + 2;
 YY_DO_BEFORE_ACTION; /* set up yytext again */
 YY_RULE_SETUP
-#line 126 "edc_lex.l"
+#line 148 "edc_lex.l"
 { chunk_t *c = push(C_OPTARG); c->text = sdsnew("-g"); }
 	YY_BREAK
 case 26:
 YY_RULE_SETUP
-#line 127 "edc_lex.l"
+#line 149 "edc_lex.l"
 { chunk_t *c = push(C_SLASH); c->text = sdsnewlen(yytext + 1, (size_t)yyleng - 1); }
 	YY_BREAK
 case 27:
 /* rule 27 can match eol */
 YY_RULE_SETUP
-#line 128 "edc_lex.l"
+#line 150 "edc_lex.l"
 { push(C_WS); }
 	YY_BREAK
 /* `$` is EXCLUDED from the bare-text run so `$'...` can start its own chunk.
@@ -1339,20 +1361,20 @@ YY_RULE_SETUP
      * `a$b`). It only lets the ANSI-C rule match where the form actually starts. */
 case 28:
 YY_RULE_SETUP
-#line 136 "edc_lex.l"
+#line 158 "edc_lex.l"
 { push_unquoted(yytext, (size_t)yyleng); }
 	YY_BREAK
 case 29:
 YY_RULE_SETUP
-#line 137 "edc_lex.l"
+#line 159 "edc_lex.l"
 { push_unquoted(yytext, 1); }
 	YY_BREAK
 case 30:
 YY_RULE_SETUP
-#line 138 "edc_lex.l"
+#line 160 "edc_lex.l"
 YY_FATAL_ERROR( "flex scanner jammed" );
 	YY_BREAK
-#line 1356 "edc_lex.c"
+#line 1378 "edc_lex.c"
 case YY_STATE_EOF(INITIAL):
 	yyterminate();
 
@@ -2360,7 +2382,7 @@ void yyfree (void * ptr )
 
 #define YYTABLES_NAME "yytables"
 
-#line 138 "edc_lex.l"
+#line 160 "edc_lex.l"
 
 static void emit(edc_lex_out *out, edc_tok_kind k, sds text, bool refs, int fd, bool append, size_t b, size_t e)
 {
@@ -2376,6 +2398,10 @@ static void emit(edc_lex_out *out, edc_tok_kind k, sds text, bool refs, int fd, 
 
 bool edc_lex(const char *src, edc_lex_mode mode, edc_lex_out *out)
 {
+    /* Serialize the whole call: the scanner's globals (and ours) are process-wide. */
+    uv_once(&g_edc_lex_once, edc_lex_mutex_init);
+    uv_mutex_lock(&g_edc_lex_mutex);
+
     memset(out, 0, sizeof(*out));
     out->mode = mode;
     g_chunks = NULL;
@@ -2388,7 +2414,10 @@ bool edc_lex(const char *src, edc_lex_mode mode, edc_lex_out *out)
     {
         out->toks = calloc(3, sizeof(edc_tok));
         if (!out->toks)
+        {
+            uv_mutex_unlock(&g_edc_lex_mutex);
             return false;
+        }
         const char *p = src + 1;
         while (*p == ' ' || *p == '\t')
             p++;
@@ -2405,6 +2434,7 @@ bool edc_lex(const char *src, edc_lex_mode mode, edc_lex_out *out)
         if (e > (size_t)(p - src))
             emit(out, TK_RAW_REST, sdsnewlen(p, e - (size_t)(p - src)), false, 0, false, (size_t)(p - src), e);
         emit(out, TK_EOF, NULL, false, 0, false, strlen(src), strlen(src));
+        uv_mutex_unlock(&g_edc_lex_mutex);
         return true;
     }
 
@@ -2420,7 +2450,10 @@ bool edc_lex(const char *src, edc_lex_mode mode, edc_lex_out *out)
 
     out->toks = calloc((size_t)g_nchunks + 1, sizeof(edc_tok));
     if (!out->toks)
+    {
+        uv_mutex_unlock(&g_edc_lex_mutex);
         return false;
+    }
 
     /* ── chunk → token：一个词 = 一个 TEXT 或一个 STRING ─────────────────────
      *
@@ -2565,6 +2598,7 @@ bool edc_lex(const char *src, edc_lex_mode mode, edc_lex_out *out)
     free(g_chunks);
     g_chunks = NULL;
     g_nchunks = g_cap = 0;
+    uv_mutex_unlock(&g_edc_lex_mutex);
     return true;
 }
 
