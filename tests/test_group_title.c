@@ -1,10 +1,8 @@
-/* Regression: an LLM-generated group title is sanitized into a single short display line, and a
- * group stores/persists exactly one title.
- *
- * The sidebar used to show only "Group <id>". Titles come from a one-shot system task whose raw
- * model answer can carry quotes, markdown headings, newlines or control characters. Those must be
- * flattened before they reach the sidebar (a newline would break the tree row), and an empty
- * answer must not erase a title that already landed.
+/* Regression: a group title is owned by edc_group_title — the tool calls set() to write it and
+ * inject() makes the current title visible to the model on every request. This pins:
+ *  - sanitizing (single short display line, no control chars / markdown / broken UTF-8);
+ *  - set(): first title lands, cooldown/rate-limit and no-op/illegal-group refusals;
+ *  - inject(): an untitled group gets the "name it" hint, a titled group gets its current title.
  */
 
 #include "edc_group_title.h"
@@ -14,6 +12,7 @@
 #include "edc_task_group.h"
 #include "test_ws.h"
 #include "sds.h"
+#include <cJSON.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -27,6 +26,13 @@ static int g_failed = 0;
             g_failed++;                                                                                                \
         }                                                                                                              \
     } while (0)
+
+static struct edc_task_group *new_group(const char *id)
+{
+    struct edc_task *leader = edc_task_new(edc_test_id(id), edc_test_session_id("s1"), edc_test_id(id),
+                                           "leader", edc_channel_adapter);
+    return edc_task_group_new(leader);
+}
 
 static void test_sanitize(void)
 {
@@ -67,153 +73,101 @@ static void test_sanitize(void)
     sdsfree(t);
 }
 
-static void test_build_prompt(void)
+static void test_set(void)
 {
-    printf("\n── the title prompt wraps raw input as data ──\n");
+    printf("\n── set(): the single title write entry point ──\n");
 
-    /* The raw input is a command fragment: weak followers must be told to NAME it, not run it,
-     * and the sigil is syntax that must not leak into the title. */
-    sds p = edc_group_title_build_prompt("+现在还有哪些待完成");
-    CHECK(strstr(p, "short title") != NULL, "the prompt asks for a title");
-    CHECK(strstr(p, "DATA") != NULL, "the prompt marks the text as data, not an instruction");
-    CHECK(strstr(p, "现在还有哪些待完成") != NULL, "the request text itself is present");
-    CHECK(!strstr(p, "\"+现在"), "the leading + sigil is stripped");
-    sdsfree(p);
-
-    p = edc_group_title_build_prompt("  !fix the camera rotation");
-    CHECK(strstr(p, "fix the camera rotation") != NULL, "the ! shell sigil is stripped too");
-    CHECK(!strstr(p, "\"!fix"), "the sigil does not leak into the quoted data");
-    sdsfree(p);
-
-    p = edc_group_title_build_prompt(NULL);
-    CHECK(sdslen(p) > 0, "NULL input still yields a well-formed prompt");
-    sdsfree(p);
-}
-
-static void test_group_title_storage(void)
-{
-    printf("\n── a group stores exactly one title ──\n");
-
-    struct edc_task *leader = edc_task_new(edc_test_id("42"), edc_test_session_id("s1"), edc_test_id("42"),
-                                           "leader", edc_channel_adapter);
-    struct edc_task_group *g = edc_task_group_new(leader);
+    struct edc_task_group *g = new_group("42");
     CHECK(g != NULL, "group created");
     CHECK(strcmp(edc_task_group_get_title(g), "") == 0, "a fresh group is untitled");
+    CHECK(g->title_updated_at == 0, "a fresh group has no rename timestamp");
 
-    CHECK(edc_task_group_set_title(g, "Fix camera rotation"), "set title succeeds");
-    CHECK(strcmp(edc_task_group_get_title(g), "Fix camera rotation") == 0, "title reads back");
+    /* First title lands immediately, even though the cooldown timestamp is 0. */
+    CHECK(edc_group_title_set(g, "  Fix camera rotation  "), "first title lands (sanitized)");
+    CHECK(strcmp(edc_task_group_get_title(g), "Fix camera rotation") == 0, "sanitized title reads back");
+    CHECK(g->title_updated_at > 0, "landing records the timestamp");
 
-    CHECK(!edc_task_group_set_title(g, "   "), "empty title refused");
-    CHECK(strcmp(edc_task_group_get_title(g), "Fix camera rotation") == 0, "a failed round cannot erase a good title");
+    /* A second rename within the cooldown is refused, title untouched. */
+    CHECK(!edc_group_title_set(g, "Another topic"), "rename inside cooldown refused");
+    CHECK(strcmp(edc_task_group_get_title(g), "Fix camera rotation") == 0, "refused rename leaves the title intact");
 
-    CHECK(edc_task_group_set_title(g, "Rename the thing"), "a new title replaces the old");
-    CHECK(strcmp(edc_task_group_get_title(g), "Rename the thing") == 0, "the replacement reads back");
+    /* Force the timestamp back to simulate a later turn. */
+    g->title_updated_at -= EDC_GROUP_TITLE_COOLDOWN_SECS + 1;
+    CHECK(edc_group_title_set(g, "A different topic"), "rename after cooldown lands");
+    CHECK(strcmp(edc_task_group_get_title(g), "A different topic") == 0, "new title reads back");
 
-    /* Delivery resets the failure streak; failures accumulate (the due() predicate uses the cap). */
-    struct edc_task title_task;
-    memset(&title_task, 0, sizeof(title_task));
-    title_task.sink = EDC_SINK_GROUP_TITLE;
-    title_task.sink_group = g;
-    CHECK(edc_group_title_deliver(&title_task, "A good title"), "deliver lands a clean title");
-    edc_group_title_note_failure(g);
-    edc_group_title_note_failure(g);
-    CHECK(g->title_failures == 2, "failed rounds accumulate");
-    CHECK(edc_group_title_deliver(&title_task, "Another good title"), "a later success lands");
-    CHECK(g->title_failures == 0, "a landed title clears the failure streak");
+    /* An unchanged title is a no-op and does not reset the cooldown. */
+    const uint64_t stamped = g->title_updated_at;
+    CHECK(!edc_group_title_set(g, "A different topic"), "setting the same title is a no-op");
+    CHECK(g->title_updated_at == stamped, "a no-op does not reset the cooldown timestamp");
 
-    CHECK(strcmp(edc_task_group_get_title(NULL), "") == 0, "NULL group has an empty title");
-    CHECK(!edc_task_group_set_title(NULL, "x"), "set on NULL is refused");
+    /* Empty/whitespace sanitizes to nothing and is refused without erasing a good title. */
+    CHECK(!edc_group_title_set(g, "   "), "empty title refused");
+    CHECK(!edc_group_title_set(g, NULL), "NULL title refused");
+    CHECK(strcmp(edc_task_group_get_title(g), "A different topic") == 0, "a refused empty title cannot erase a good one");
 
+    /* Illegal targets: NULL, system group, orphaned, archived. */
+    g->title_updated_at -= EDC_GROUP_TITLE_COOLDOWN_SECS + 1;
+    CHECK(!edc_group_title_set(NULL, "x"), "set on NULL is refused");
+    struct edc_task_group *sg = new_group("sys");
+    sg->kind = EDC_GROUP_KIND_SYSTEM;
+    CHECK(!edc_group_title_set(sg, "x"), "set on a system group is refused");
+    sg->kind = EDC_GROUP_KIND_USER;
+    sg->is_orphaned = true;
+    CHECK(!edc_group_title_set(sg, "x"), "set on an orphaned group is refused");
+    sg->is_orphaned = false;
+    edc_task_group_set_archived(sg, true);
+    CHECK(!edc_group_title_set(sg, "x"), "set on an archived group is refused");
+    edc_task_group_set_archived(sg, false);
+
+    edc_task_group_free(sg);
     edc_task_group_free(g);
 }
 
-/* The auto-title gate: only a user group with a finished, input-bearing turn, no title yet,
- * not archived/orphaned, and below the retry cap is due. Every rejection branch is pinned here
- * (and each flips its coverage line). */
-static void test_due(void)
+static void test_inject(void)
 {
-    printf("\n── the auto-title gate ──\n");
+    printf("\n── inject(): current title is visible to the model every request ──\n");
 
-    struct edc_session sess;
-    memset(&sess, 0, sizeof(sess));
-    sess.session_id = edc_test_id("s-due");
-    /* groups=NULL => no system group => no pending system task. */
+    struct edc_task_group *g = new_group("77");
 
-    struct edc_task *leader = edc_task_new(edc_test_id("100"), sess.session_id, edc_test_id("100"),
-                                           "leader", edc_channel_adapter);
-    struct edc_task_group *g = edc_task_group_new(leader);
-    leader->raw_input = sdsnew("+fix the camera preview");
+    /* Untitled group: the hint asks the model to name it on its first reply. */
+    cJSON *msgs = cJSON_CreateArray();
+    edc_group_title_inject(g, msgs);
+    CHECK(cJSON_GetArraySize(msgs) == 1, "one system message injected for an untitled group");
+    cJSON *m = cJSON_GetArrayItem(msgs, 0);
+    const char *role = cJSON_GetStringValue(cJSON_GetObjectItem(m, "role"));
+    const char *content = cJSON_GetStringValue(cJSON_GetObjectItem(m, "content"));
+    CHECK(role && strcmp(role, "system") == 0, "injected message is a system message");
+    CHECK(content && strstr(content, "group_title_update") != NULL, "the untitled hint names the tool");
+    CHECK(content && strstr(content, "FIRST reply") != NULL, "the untitled hint asks for a first-reply title");
+    cJSON_Delete(msgs);
 
-    CHECK(!edc_group_title_due(NULL, &sess), "NULL group is not due");
-    CHECK(!edc_group_title_due(g, NULL), "NULL session is not due");
-    CHECK(!edc_group_title_due(g, &sess), "a group with no finished turn is not due");
-    leader->life = EDC_LIFE_COMPLETED;
-    CHECK(edc_group_title_due(g, &sess), "a finished leader with input is due");
+    /* Titled group: the hint shows the exact current title. */
+    CHECK(edc_group_title_set(g, "Debug camera rotation"), "land a title");
+    msgs = cJSON_CreateArray();
+    edc_group_title_inject(g, msgs);
+    CHECK(cJSON_GetArraySize(msgs) == 1, "one system message injected for a titled group");
+    m = cJSON_GetArrayItem(msgs, 0);
+    content = cJSON_GetStringValue(cJSON_GetObjectItem(m, "content"));
+    CHECK(content && strstr(content, "Debug camera rotation") != NULL, "the current title is present verbatim");
+    CHECK(content && strstr(content, "substantially different") != NULL, "the hint gates renames on a topic shift");
+    cJSON_Delete(msgs);
 
-    g->kind = EDC_GROUP_KIND_SYSTEM;
-    CHECK(!edc_group_title_due(g, &sess), "a system group is never due");
-    g->kind = EDC_GROUP_KIND_USER;
-
-    CHECK(edc_task_group_set_title(g, "Some title"), "set a title");
-    CHECK(!edc_group_title_due(g, &sess), "a group that already has a title is not due");
-    /* Clear it directly (set_title refuses empty) to continue testing the remaining gates. */
-    sdsfree(g->title);
-    g->title = sdsempty();
-
-    g->is_orphaned = true;
-    CHECK(!edc_group_title_due(g, &sess), "an orphaned group is not due");
-    g->is_orphaned = false;
-    edc_task_group_set_archived(g, true);
-    CHECK(!edc_group_title_due(g, &sess), "an archived group is not due");
-    edc_task_group_set_archived(g, false);
-
-    g->title_failures = EDC_GROUP_TITLE_MAX_FAILURES;
-    CHECK(!edc_group_title_due(g, &sess), "a group past the retry cap is not due");
-    g->title_failures = 0;
-
-    /* A memory-sink member does not count as a finished user turn. */
-    leader->life = EDC_LIFE_ALIVE;
-    leader->sink = EDC_SINK_GROUP_TITLE;
-    CHECK(!edc_group_title_due(g, &sess), "a memory-sink member does not make the group due");
-    leader->sink = EDC_SINK_CHANNEL;
-    leader->life = EDC_LIFE_COMPLETED;
-    sdsfree(leader->raw_input);
-    leader->raw_input = sdsempty();
-    CHECK(!edc_group_title_due(g, &sess), "a finished turn with no input is not due");
+    /* Guards: no group / no array is a no-op. */
+    edc_group_title_inject(NULL, NULL); /* no crash */
+    msgs = cJSON_CreateArray();
+    edc_group_title_inject(NULL, msgs);
+    CHECK(cJSON_GetArraySize(msgs) == 0, "NULL group injects nothing");
+    cJSON_Delete(msgs);
 
     edc_task_group_free(g);
-}
-
-/* Cheap early-return paths of the scan/delivery entry points. */
-static void test_entry_guards(void)
-{
-    printf("\n── the scan/delivery guards ──\n");
-
-    struct edc_session_manager empty;
-    memset(&empty, 0, sizeof(empty));
-    CHECK(!edc_group_title_try(NULL, &empty, NULL), "try with NULL scheduler is false");
-    CHECK(!edc_group_title_try((struct edc_scheduler *)1, NULL, NULL), "try with NULL manager is false");
-
-    struct edc_session *out = (struct edc_session *)1;
-    CHECK(!edc_group_title_try(NULL, NULL, &out), "try clears the out-session on the guard path");
-    CHECK(out == NULL, "out-session was reset");
-
-    struct edc_task t;
-    memset(&t, 0, sizeof(t));
-    CHECK(!edc_group_title_deliver(NULL, "title"), "deliver with NULL task is false");
-    CHECK(!edc_group_title_deliver(&t, "title"), "deliver with a non-title sink is false");
-    t.sink = EDC_SINK_GROUP_TITLE;
-    CHECK(!edc_group_title_deliver(&t, "title"), "deliver with no sink group is false");
-    edc_group_title_note_failure(NULL); /* no crash */
 }
 
 int main(void)
 {
     test_sanitize();
-    test_entry_guards();
-    test_build_prompt();
-    test_due();
-    test_group_title_storage();
+    test_set();
+    test_inject();
     printf("\ngroup title: %s\n", g_failed == 0 ? "PASS" : "FAIL");
     return g_failed == 0 ? 0 : 1;
 }

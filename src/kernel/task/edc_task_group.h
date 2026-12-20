@@ -39,9 +39,9 @@ struct edc_task_group
      * persisted (groups.title). '' means "no title yet" (the sidebar falls back to the id). Only
      * user groups get one; system/fold groups are never titled. */
     sds title;
-    /* Consecutive failed title rounds. Auto-titling pauses after EDC_GROUP_TITLE_MAX_FAILURES so a
-     * group the model cannot name cannot spawn a system task forever. In-memory only. */
-    int title_failures;
+    /* Epoch seconds of the last accepted title change; drives the rename cooldown. 0 = never.
+     * In-memory only -- a restart simply allows one fresh rename. */
+    uint64_t title_updated_at;
 
     /* Retirement (a user decision, independent of is_orphaned and of the system kind). An archived
      * group STAYS in session->groups with all its tasks and edges -- only display and placement

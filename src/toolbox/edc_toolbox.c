@@ -9,6 +9,7 @@
 #include "edc_tools_device_file.h"
 #include "edc_tools_device_shell.h"
 #include "edc_tools_fs.h"
+#include "edc_tools_group_title.h"
 #include "edc_tools_search.h"
 #include "edc_tools_shell.h"
 #include "edc_tools_todo.h"
@@ -257,6 +258,7 @@ void edc_toolbox_register_defaults(struct edc_toolbox *tb)
     edc_tools_crontab_register(tb);
     edc_tools_todo_register(tb);
     edc_tools_memory_register(tb);
+    edc_tools_group_title_register(tb);
 
     /* The device tools (device_shell / device_upload / device_download) are NOT registered.
      *
@@ -325,9 +327,7 @@ static uint32_t edc_tool_scope_for_task(const struct edc_task *task)
     case EDC_SINK_SESSION_MEMORY:
         return EDC_TOOL_SCOPE_MEMORY;
     case EDC_SINK_GROUP_MEMORY:
-    case EDC_SINK_GROUP_TITLE:
-        /* A fold's one-shot summary / a group title declares no tools at all; a stray call must
-         * not run. */
+        /* A fold's one-shot summary declares no tools at all; a stray call must not run. */
         return 0;
     default:
         return EDC_TOOL_SCOPE_NORMAL;

@@ -113,14 +113,15 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
         const char *sys_prompt = edc_group_fold_system_prompt();
         if (task->sink == EDC_SINK_SESSION_MEMORY)
             sys_prompt = memo_prompt;
-        else if (task->sink == EDC_SINK_GROUP_TITLE)
-            sys_prompt = edc_group_title_system_prompt();
         cJSON_AddStringToObject(sys, "content", sys_prompt);
         cJSON_AddItemToArray(msgs, sys);
     }
     else
     {
         edc_context_append_system_part(msgs, sched->config, task->group, workdir, &pristine);
+        /* The group's current title, rebuilt fresh each request so a renamed group is always
+         * visible to the model and fold pruning of old history cannot leave a stale title. */
+        edc_group_title_inject(task->group, msgs);
     }
 
     if (pristine)
@@ -252,8 +253,8 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
     }
 
     cJSON *tools = NULL;
-    /* The new extract's L1 and a group title are one-shot answers, not tool loops: no tools. */
-    if (task->memo_kind == EDC_MEMO_KIND_EXTRACT_SUMMARY || task->sink == EDC_SINK_GROUP_TITLE)
+    /* The new extract's L1 is a one-shot answer, not a tool loop: no tools. */
+    if (task->memo_kind == EDC_MEMO_KIND_EXTRACT_SUMMARY)
         tools = NULL;
     else if (task->sink == EDC_SINK_SESSION_MEMORY)
         tools = memory_schemas;
@@ -274,13 +275,9 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
         req->cache_key = sdscatprintf(sdsempty(), "%" PRId64, task->group->group_id);
     if (is_memory_sink)
         /* Paired with EDC_FOLD_MAX_CORPUS_TOKENS to keep a fold's ratio achievable. The only
-         * reason a request ever sends max_tokens. A title needs room for a reasoning model's
-         * hidden thinking before its one-line answer (EDC_GROUP_TITLE_MAX_TOKENS) -- 64 was
-         * swallowed by the thinking trace and every title came back finish_reason=length. */
-        req->max_tokens = (task->sink == EDC_SINK_GROUP_TITLE)
-                              ? EDC_GROUP_TITLE_MAX_TOKENS
-                              : ((task->sink == EDC_SINK_SESSION_MEMORY) ? EDC_SESSION_MEMORY_MAX_TOKENS
-                                                                         : EDC_FOLD_SUMMARY_MAX_TOKENS);
+         * reason a request ever sends max_tokens. */
+        req->max_tokens = (task->sink == EDC_SINK_SESSION_MEMORY) ? EDC_SESSION_MEMORY_MAX_TOKENS
+                                                                  : EDC_FOLD_SUMMARY_MAX_TOKENS;
     req->history_owned = true;
     req->tail_parts = NULL;
     /* Session-memory notice is for normal replies (so a running conversation learns that the

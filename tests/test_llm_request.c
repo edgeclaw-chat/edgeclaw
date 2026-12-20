@@ -31,6 +31,7 @@
 #include <cJSON.h>
 #include "sds.h"
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <uv.h>
@@ -981,22 +982,43 @@ static void test_summary_request_is_capped(void)
         g_req = NULL;
     }
 
-    /* 标题任务 (sink = GROUP_TITLE): 推理模型的思考会吃掉 max_tokens, 必须留够预算,
-     * 否则 finish_reason=length 且正文为空, 每个标题都失败 (旧值 64 就是这个 bug)。 */
-    struct edc_task *title = edc_scheduler_spawn_system_task_as(h.sched, h.sess, "title group",
-                                                                EDC_SINK_GROUP_TITLE);
-    CHECK(title != NULL && title->sink == EDC_SINK_GROUP_TITLE, "拿到一个标题任务");
-    edc_scheduler_attach_input(h.sched, title, "name this request");
-    g_req_msgs = 0;
-    edc_llm_request_send(h.sched, title, NULL, NULL, h.llm_actor, NULL);
-    pump(&h);
-    CHECK(g_req_msgs == 1 && g_req != NULL, "标题请求发出去了");
-    if (g_req)
+    harness_down(&h);
+}
+
+/* A normal reply always carries the group-title hint so the model can name a new group on its
+ * first reply and see the current title on later ones. The hint is injected per request (not
+ * stored in history), so it cannot go stale when old messages are folded away. */
+static void test_group_title_hint_in_request(void)
+{
+    struct harness h;
+    harness_up(&h);
+
+    struct edc_task *leader = NULL;
+    make_group(&h, &leader, edc_test_session_id("sess-req"));
+    CHECK(leader != NULL, "a normal leader task was created");
+    if (leader)
     {
-        CHECK(g_req->max_tokens == EDC_GROUP_TITLE_MAX_TOKENS,
-              "标题请求带 max_tokens = 标题预算 (足够容纳推理, 不再是 64)");
-        CHECK(g_req->max_tokens >= 512, "标题预算至少 512 —— 64 会被推理痕迹吃光导致全部失败");
-        CHECK(g_req->tools == NULL, "标题调用不带工具定义");
+        attach_turn(&h, leader, "name this group");
+        edc_llm_request_send(h.sched, leader, NULL, NULL, h.llm_actor, NULL);
+        pump(&h);
+        CHECK(g_req != NULL && g_req->history != NULL, "the reply request has a history array");
+
+        bool found = false;
+        if (g_req && g_req->history)
+        {
+            for (int i = 0; i < cJSON_GetArraySize(g_req->history); i++)
+            {
+                const char *content = cJSON_GetStringValue(
+                    cJSON_GetObjectItem(cJSON_GetArrayItem(g_req->history, i), "content"));
+                if (content && strstr(content, "<group-title>") != NULL &&
+                    strstr(content, "group_title_update") != NULL)
+                {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        CHECK(found, "the request carries the group-title hint naming the update tool");
     }
 
     harness_down(&h);
@@ -1198,7 +1220,8 @@ static void test_no_tool_message_without_its_assistant(void)
     struct edc_task *leader = NULL;
     struct edc_task_group *g = make_group(&h, &leader, edc_test_session_id("sess-tool-pair"));
 
-    /* slot 0 是 system prompt 的位置 (见 edc_llm_request.c: 它被单独取走, 历史切片从 1 起) */
+    /* slot 0 是 system prompt 的位置 (见 edc_llm_request.c: 它被单独取走, 历史切片从 1 起;
+     * 装配时还会加一条 role=system 的 group-title 提示, 所以最终 msgs 前部有多条 system) */
     history_add_role(g, "system", "you are EdgeClaw", 0);
     history_add_role(g, "assistant", "let me look", 1); /* 发起工具调用 */
     history_add_role(g, "tool", "file contents", 0);    /* 它的结果 */
@@ -1242,10 +1265,21 @@ static void test_no_tool_message_without_its_assistant(void)
 
     CHECK(tool_seen == 1, "那条 tool 消息确实进了请求 (否则本用例什么都没测到)");
     CHECK(orphan == 0, "没有孤儿 tool 消息 —— 有的话 provider 会整条 400");
-    /* 起点仍是 slot 1 (那条 assistant), 不是被跳过、也不是越到 slot 2 的 tool */
-    const char *first_role = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetArrayItem(g_req->history, 1), "role"));
+    /* The first non-system message must be the assistant that opened the tool sequence, not its
+     * tool result. Skip the leading system messages (the pristine prompt AND the per-request
+     * group-title hint, both role=system) rather than pinning a fixed index. */
+    int first_non_system = 0;
+    while (first_non_system < n)
+    {
+        const char *r = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetArrayItem(g_req->history, first_non_system), "role"));
+        if (!r || strcmp(r, "system") != 0)
+            break;
+        first_non_system++;
+    }
+    const char *first_role = cJSON_GetStringValue(
+        cJSON_GetObjectItem(cJSON_GetArrayItem(g_req->history, first_non_system), "role"));
     CHECK(first_role && strcmp(first_role, "assistant") == 0,
-          "历史切片从那条 assistant 开始, 不从它的 tool 结果开始");
+          "历史切片从那条 assistant 开始 (跳过前置 system), 不从它的 tool 结果开始");
 
     harness_down(&h);
 }
@@ -1307,6 +1341,7 @@ int main(void)
     test_compact_request_gets_notice();
     test_summary_request_is_capped();
     test_extract_summary_request_has_no_tools();
+    test_group_title_hint_in_request();
     test_fold_request_is_self_contained();
     test_tool_only_turn_reaches_the_next_request();
     test_no_tool_message_without_its_assistant();

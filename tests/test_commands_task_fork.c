@@ -14,7 +14,6 @@
 #include "edc_channel_actor.h"
 #include "test_ws.h"
 #include "edc_commands.h"
-#include "edc_group_title.h"
 #include "edc_compat.h"
 #include "edc_config.h"
 #include "edc_scheduler.h"
@@ -196,19 +195,11 @@ int main(void)
         const char *c = first_user_content(child->active_turn);
         CHECK(c && strcmp(c, "child work") == 0, "the input is desc");
 
-        /* ── ③b 标题 ──────────────────────────────────────────────
-         * A forked group is a brand-new conversation and must be auto-titled like one.
-         * The title gate needs the leader's raw_input; without it the fork group is never due. */
+        /* ── ③b raw_input ──────────────────────────────────────────
+         * A forked group's desc is the child's first user request. Keep it as raw_input so the
+         * TUI echoes the user's own input and the snapshot's "input" key is populated. */
         CHECK(child->raw_input && strcmp(child->raw_input, "child work") == 0,
-              "the child records desc as raw_input for auto-titling");
-        {
-            /* No system task is pending in this harness, so a completed input-bearing leader
-             * makes the group due. Restore the life state afterwards. */
-            edc_task_life saved_life = child->life;
-            child->life = EDC_LIFE_COMPLETED;
-            CHECK(edc_group_title_due(child->group, sess), "the fork group is title-due once its leader finishes");
-            child->life = saved_life;
-        }
+              "the child records desc as raw_input");
 
         /* ── ④ 派发 ─────────────────────────────────────────────── */
 

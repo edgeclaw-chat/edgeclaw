@@ -1951,9 +1951,8 @@ static void edc_commands_handle_task_fork(struct edc_session_manager *sm, struct
     struct edc_task *child = edc_task_fork(parent, child_id, desc, fork_point_seq, EDC_COMMANDS_CHANNEL);
 
     /* The fork's desc is the child's first user request, exactly like the input on a normal
-     * /task new. Record it as raw_input: group auto-titling only names a group whose leader has
-     * a raw_input to summarize (edc_group_title_due / edc_group_title_start). Without this the
-     * child leads a brand-new group that can never be titled. desc is freed at the end of this
+     * /task new. Record it as raw_input so the TUI shows the user's own echoed input for this
+     * task (raw_input also feeds the snapshot's "input" key). desc is freed at the end of this
      * handler, so keep an owned copy. */
     if (child && desc && *desc)
         child->raw_input = sdsnew(desc);
