@@ -37,4 +37,4 @@ std::shared_ptr<const TerminalInfo> TerminalInfo::Shared()
     return kInstance;
 }
 
-} // namespace edc::port
+}

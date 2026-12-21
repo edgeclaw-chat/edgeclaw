@@ -6,18 +6,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* First check at launch, then every interval. The worker blocks for up to one timeout, so it
- * cannot be the UI thread nor the actor loop; it gets its own thread and posts the result back
- * with uv_async. A repeat timer on the caller's loop posts the semaphore for each later round.
- * The delay before the FIRST request is load-bearing: a semaphore makes the worker WAIT rather
- * than merely postponing the report. */
 struct edc_update_service
 {
     uv_thread_t worker;
     bool worker_started;
     uv_sem_t go;
     bool sem_ready;
-    bool stopping; /* set by stop() before posting, read by the looping worker */
+    bool stopping;
 
     uv_async_t found;
     uv_timer_t delay;
@@ -33,12 +28,10 @@ struct edc_update_service
     sds current_version;
     bool allow_pre;
 
-    /* One round's result, published by the worker and consumed once on the loop. */
     sds found_tag;
     sds found_asset;
     bool has_result;
 
-    /* Last announced tag, owned by the loop thread; an unchanged tag is not reported twice. */
     sds last_tag;
 
     edc_update_found_fn on_found;
@@ -104,12 +97,9 @@ static void update_on_delay(uv_timer_t *handle)
 {
     struct edc_update_service *svc = handle->data;
     if (svc)
-        uv_sem_post(&svc->go); /* the timer repeats at |interval| */
+        uv_sem_post(&svc->go);
 }
 
-/* Freed only when BOTH closes have come back: uv_close is asynchronous, so freeing the struct
- * from stop() left libuv reading a freed handle in uv__run_closing_handles -- the
- * heap-use-after-free ASan reported. The second close to arrive does the teardown. */
 static void update_close_cb(uv_handle_t *handle)
 {
     struct edc_update_service *svc = handle->data;
@@ -135,8 +125,6 @@ void edc_update_service_stop(struct edc_update_service *svc)
     if (!svc)
         return;
 
-    /* Tell the looping worker to exit and release it if parked between rounds. If it is
-     * mid-check it finishes, sees `stopping` at the top of the loop and exits. */
     svc->stopping = true;
     if (svc->sem_ready)
         uv_sem_post(&svc->go);
@@ -144,9 +132,6 @@ void edc_update_service_stop(struct edc_update_service *svc)
     if (svc->worker_started)
         uv_thread_join(&svc->worker);
 
-    /* Close, do not destroy: loop handles belong to libuv until the loop drains. Guarded by the
-     * initialised flags, because stop() is also the failure path out of start() and closing a
-     * handle that was never initialised is undefined. */
     if (!svc->handles_closing)
     {
         svc->handles_closing = true;
@@ -240,7 +225,6 @@ struct edc_update_service *edc_update_service_start(uv_loop_t *loop, const char 
     }
     svc->worker_started = true;
 
-    /* First firing at |delay_ms|, then repeat at |interval_ms| (0 = one shot). */
     uv_timer_start(&svc->delay, update_on_delay, delay_ms, interval_ms);
     return svc;
 }

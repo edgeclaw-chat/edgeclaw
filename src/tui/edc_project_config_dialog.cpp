@@ -18,9 +18,6 @@ namespace edc::ui
 namespace
 {
 
-/* Flat, borderless checkbox styling in the /connect wizard's visual language: a U+2713 tick for
- * checked, and the focused row painted as an accent background fill (not a font colour), exactly
- * like SetupDialog::RowElement. */
 ::ftxui::Element FlatCheckbox(const ::ftxui::EntryState &s)
 {
     using namespace ::ftxui;
@@ -29,15 +26,10 @@ namespace
     return s.focused ? (row | bold | bgcolor(pal.accent) | color(pal.dialog_bg)) : (row | color(pal.text));
 }
 
-/* Flat button: no border (unlike ButtonOption::Simple's borderLight); the focused one becomes an
- * accent chip. */
 ::ftxui::Element FlatButton(const ::ftxui::EntryState &s)
 {
     using namespace ::ftxui;
     const auto &pal = style::palette();
-    /* The pair is centred as a group: Load carries the left pad, Cancel is tight behind it.
-     * Padding is a SEPARATE element so the focus highlight covers only the label, not the
-     * leading blank run (otherwise the whole left half of the panel lights up). */
     const std::string pad = (s.label == "Load") ? "                       " : "  ";
     auto label = text(" " + s.label + " ");
     label = s.focused ? (label | bold | bgcolor(pal.accent) | color(pal.dialog_bg))
@@ -45,7 +37,7 @@ namespace
     return hbox({text(pad), label});
 }
 
-} // namespace
+}
 
 ProjectConfigDialog::ProjectConfigDialog(DecideFn on_decide) : on_decide_(std::move(on_decide))
 {
@@ -61,8 +53,6 @@ void ProjectConfigDialog::RebuildControls()
     select_all_ = false;
     std::vector<Component> rows;
 
-    /* One native checkbox per discovered server. Its checked state is a Ref<bool> into checked_,
-     * and on_change keeps the Select-all box in sync. */
     for (size_t i = 0; i < findings_.size(); i++)
     {
         CheckboxOption opt;
@@ -116,8 +106,6 @@ void ProjectConfigDialog::RebuildControls()
     };
     cancel_button_ = Button(cancel_opt);
 
-    /* The buttons sit side by side, centred (the pad is in FlatButton). A selector-backed
-     * Horizontal makes Down land directly on Load (selector 0); Left/Right switch to Cancel. */
     button_selector_ = 0;
     rows.push_back(Container::Horizontal({load_button_, cancel_button_}, &button_selector_));
     container_ = Container::Vertical(std::move(rows));
@@ -127,7 +115,6 @@ void ProjectConfigDialog::Open(const std::string &workdir, const std::string &fi
 {
     workdir_ = workdir;
     findings_.clear();
-    /* findings = newline-separated "key|display-name". */
     size_t start = 0;
     while (start < findings.size())
     {
@@ -141,7 +128,7 @@ void ProjectConfigDialog::Open(const std::string &workdir, const std::string &fi
         start = end + 1;
     }
     if (findings_.empty())
-        return; /* nothing to offer */
+        return;
     RebuildControls();
     open_ = true;
 }
@@ -184,4 +171,4 @@ bool ProjectConfigDialog::OnEvent(::ftxui::Event event)
            bgcolor(pal.dialog_bg);
 }
 
-} // namespace edc::ui
+}

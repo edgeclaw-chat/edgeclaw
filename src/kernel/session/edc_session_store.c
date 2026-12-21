@@ -197,7 +197,6 @@ void edc_session_store_drop_in_flight_requests(struct edc_session_manager *sm, s
     edc_session_manager_foreach_task(sm, drop_in_flight_request, NULL);
 }
 
-/* Any ALIVE task in any group -- what makes a session unsafe to unload. */
 bool edc_session_has_live_work(struct edc_session *session)
 {
     if (!session)
@@ -248,8 +247,6 @@ static bool session_referenced_elsewhere(struct edc_session_manager *sm, struct 
     return c.referenced;
 }
 
-/* Drops an idle session's in-memory tree. Refuses for the active session and for one that still
- * has live work -- the first would strand the UI, the second would drop running tasks. */
 bool edc_session_unload(struct edc_session_manager *sm, struct edc_scheduler *sched,
                         struct edc_session *session)
 {

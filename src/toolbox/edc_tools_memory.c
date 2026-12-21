@@ -13,14 +13,11 @@
 #include "edc_tools.h"
 #include "sds.h"
 #include <cJSON.h>
-#include <inttypes.h> /* PRId64 / PRIu64 */
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* The four tools' shared precondition: calling task -> its owning session's session
- * memory. A non-task path (ctx->task == NULL) or a session with no memory = error, do
- * not guess. */
 static struct edc_session_memory *memory_of(struct edc_toolbox_call_ctx *ctx, sds *err_out)
 {
     if (!ctx || !ctx->task || !ctx->task->group || !ctx->task->group->session ||
@@ -33,8 +30,6 @@ static struct edc_session_memory *memory_of(struct edc_toolbox_call_ctx *ctx, sd
     return ctx->task->group->session->memo;
 }
 
-/* Which group an entry written by this call is sourced from: a curation task carries
- * the just-folded group in sink_group; any other task is sourced from its own group. */
 static int64_t memo_sources_of(struct edc_toolbox_call_ctx *ctx)
 {
     struct edc_task *t = ctx ? ctx->task : NULL;
@@ -47,11 +42,6 @@ static int64_t memo_sources_of(struct edc_toolbox_call_ctx *ctx)
     return 0;
 }
 
-/* Non-blocking duplicate nudge for memory_write: index lines of EXISTING entries that
- * look related to what is about to be written (substring match on the title, falling
- * back to the summary). Called BEFORE the create so the new entry cannot name itself.
- * Returns NULL when nothing looks related; caller sdsfree. It never blocks the write --
- * the model still decides merge-vs-create. */
 static sds memo_related_hint(struct edc_session_memory *m, const char *title, const char *summary)
 {
     size_t hits = 0;
@@ -91,7 +81,6 @@ static int json_int(cJSON *args, const char *key, int def)
     return (int)cJSON_GetNumberValue(v);
 }
 
-/* Read a required unsigned 64-bit field (revs are small; exact below 2^53). */
 static bool json_u64(cJSON *args, const char *key, uint64_t *out)
 {
     cJSON *v = cJSON_GetObjectItem(args, key);
@@ -101,7 +90,6 @@ static bool json_u64(cJSON *args, const char *key, uint64_t *out)
     return true;
 }
 
-/* Same, for a bare number array element (the parallel `expected_revs` array). */
 static bool json_num(cJSON *v, uint64_t *out)
 {
     if (!v || !cJSON_IsNumber(v))
@@ -110,10 +98,6 @@ static bool json_num(cJSON *v, uint64_t *out)
     return true;
 }
 
-/* Parse the optional `expected_revs` array that parallels `ids` for delete/supersede.
- * Returns NULL on success (revs = NULL if the field is absent = no version check), else an
- * error string the caller must sdsfree. A PRESENT but malformed array is an error, never a
- * partial check: a half-parsed rev of 0 could stale-refuse or, worse, match by accident. */
 static sds parse_expected_revs(cJSON *args, int n, uint64_t **out_revs)
 {
     *out_revs = NULL;
@@ -138,16 +122,6 @@ static sds parse_expected_revs(cJSON *args, int n, uint64_t **out_revs)
     return NULL;
 }
 
-/* ── echo header = the CALL, not just the tool name ──────────
- * The TOOL echo's header is the line the user reads to know WHICH question was asked;
- * the result alone does not say it (index rows / "Stored as m1" never name what was
- * searched, fetched or written). Same convention as the shell tools, whose header is
- * the command itself. Pure function over the request's args (never touches the entry
- * table), so it is unit-testable on its own. */
-
-/* Append a bracketed list: the string items of `arr`, or the `id` of its object items
- * (memory_update's entries). Missing/ill-typed items degrade to "?" -- the header is
- * display-only and must never fail a call. */
 static sds memo_header_add_list(sds h, cJSON *arr, bool objects)
 {
     h = sdscat(h, "[");
@@ -183,7 +157,6 @@ sds edc_tools_memory_call_header(const char *name, cJSON *args)
     }
     else if (strcmp(h, "memory_list") == 0)
     {
-        /* the requested window (the page is also in the result's first line) */
         h = sdscatprintf(h, " offset=%d n=%d", json_int(args, "offset", 0), json_int(args, "n", 20));
     }
     else if (strcmp(h, "memory_write") == 0)
@@ -198,8 +171,6 @@ sds edc_tools_memory_call_header(const char *name, cJSON *args)
     }
     return h;
 }
-
-/* ── memory_search ─────────────────────────────────────────── */
 
 static void memory_search_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool *tool, cJSON *args,
                                void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *))
@@ -242,7 +213,6 @@ static void memory_search_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool
         {
             out = sdscatprintf(out, "__MEMORY_SEARCH__ %zu hit(s) for /%s/\n%s", hits, pat,
                                sdslen(lines) ? lines : "(no match)");
-            /* Each hit shown to the model counts as one search use for that entry. */
             for (size_t k = 0; ids && ids[k]; k++)
                 edc_session_memory_note_search(m, ids[k]);
         }
@@ -259,8 +229,6 @@ static void memory_search_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool
     sdsfree(header);
     callback(ctx, out, NULL);
 }
-
-/* ── memory_list ───────────────────────────────────────────── */
 
 static void memory_list_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool *tool, cJSON *args,
                              void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *))
@@ -293,8 +261,6 @@ static void memory_list_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool *
     sdsfree(header);
     callback(ctx, out, NULL);
 }
-
-/* ── memory_get ────────────────────────────────────────────── */
 
 static void memory_get_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool *tool, cJSON *args,
                             void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *))
@@ -334,12 +300,7 @@ static void memory_get_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool *t
             out = sdscatprintf(out, "- [%s] (no such entry; list ids with memory_list)", id);
             continue;
         }
-        /* A real detail read: count it once per requested id. Persisted with the
-         * entry on the next state flush so usage can be analysed across sessions.
-         * Discovery tools (list / search) deliberately do NOT count. */
         edc_session_memory_note_get(m, id);
-        /* Surface the entry's rev: memory_update needs it as expected_rev, so a write
-         * built on this read cannot clobber a newer edit. */
         out = sdscatprintf(out, "- [%s] rev %" PRIu64 "\n%s", id, e ? e->updated_seq : 0, detail);
         sdsfree(detail);
     }
@@ -348,8 +309,6 @@ static void memory_get_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool *t
     sdsfree(header);
     callback(ctx, out, NULL);
 }
-
-/* ── memory_write (foreground direct write) ────────────────── */
 
 static void memory_write_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool *tool, cJSON *args,
                               void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *))
@@ -372,9 +331,6 @@ static void memory_write_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool 
     const char *summary = cJSON_GetStringValue(cJSON_GetObjectItem(args, "summary"));
     const char *detail = cJSON_GetStringValue(cJSON_GetObjectItem(args, "detail"));
 
-    /* summary ⊆ detail (see edc_session_memory_uncovered_facts): refuse BEFORE writing.
-     * A fact that lives only in the summary is unresolvable for every reader that does not
-     * fetch the detail -- and the summary is exactly what they stop at. */
     sds uncovered_rep = NULL;
     size_t uncovered = edc_session_memory_uncovered_facts(summary, detail, &uncovered_rep);
     if (uncovered > 0)
@@ -390,8 +346,6 @@ static void memory_write_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool 
     }
     sdsfree(uncovered_rep);
 
-    /* Search for related entries BEFORE creating, so the nudge cannot name the new entry
-     * itself. Non-blocking: the write still happens; the model decides what to do. */
     sds related = memo_related_hint(m, title, summary);
 
     sds id = edc_session_memory_create_entry(
@@ -434,10 +388,6 @@ static void memory_write_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool 
     callback(ctx, out, NULL);
 }
 
-/* ── memory_update (merge into an existing entry) ──────────── */
-
-/* ── memory_update (update one or more entries; atomic) ────── */
-
 static void memory_update_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool *tool, cJSON *args,
                                void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *))
 {
@@ -474,7 +424,6 @@ static void memory_update_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool
         return;
     }
 
-    /* Pass 1: validate the whole batch; any bad item refuses the whole update. */
     sds bad = sdsempty();
     bool ok = true;
     for (int i = 0; i < n; i++)
@@ -487,7 +436,6 @@ static void memory_update_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool
             continue;
         }
         const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(it, "id"));
-        /* Empty strings are "not given": only a non-empty field overwrites. */
         const char *title = cJSON_GetStringValue(cJSON_GetObjectItem(it, "title"));
         const char *summary = cJSON_GetStringValue(cJSON_GetObjectItem(it, "summary"));
         const char *detail = cJSON_GetStringValue(cJSON_GetObjectItem(it, "detail"));
@@ -506,7 +454,6 @@ static void memory_update_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool
                 dup = true;
 
         struct edc_memo_entry *e = (id && id[0]) ? edc_session_memory_entry(m, id) : NULL;
-        /* Detail is DB-only: read this entry's current detail once for the checks below. */
         sds old_detail = (e && m->session_id > 0)
                              ? edc_state_store_memo_detail_load(m->session_id, e->id) : NULL;
         const char *old_det = old_detail ? old_detail : "";
@@ -525,21 +472,6 @@ static void memory_update_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool
         else if (!title && !summary && !detail)
             bad = sdscatprintf(bad, "%s%s: no field to update", pfx, id), ok = false;
         else if (detail && old_detail && strcmp(detail, old_detail) != 0 && !summary)
-            /* A CHANGED detail must be accompanied by a restated summary. summary is the
-             * materialized view of detail: if the base changes and the view is not rebuilt,
-             * the view describes a state that no longer exists -- it says something FALSE,
-             * which is worse than being incomplete. The fact check below cannot catch that
-             * (the old summary's facts may still all be in the new detail; only the MEANING
-             * flipped, e.g. "still in use" -> "obsolete").
-             *
-             * Deliberately ONE-DIRECTIONAL. Forcing detail on every summary change would cost
-             * 1300 tok of OUTPUT per edit where detail is ~11x the size of summary, and L2
-             * curation edits entries in batches. The other direction is cheap (summary is
-             * ~100 tok) and its information is already in the caller's context (L2 is told to
-             * memory_get before rewriting).
-             *
-             * "Same content" is not a change: re-sending an identical detail is not a rewrite
-             * and must not drag the summary along. */
             bad = sdscatprintf(bad,
                                "%s%s: `detail` changed but `summary` was not resent — resend the summary so it "
                                "still describes the new detail",
@@ -547,16 +479,8 @@ static void memory_update_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool
             ok = false;
         else
         {
-            /* summary ⊆ detail on the MERGED result: an update may pass only `summary`,
-             * leaving the existing detail in place (or only `detail`, leaving the summary),
-             * so the invariant is about the pair as it will read AFTER the write, not about
-             * the fields this item happens to carry. */
             const char *eff_sum = summary ? summary : e->summary;
             const char *eff_det = detail ? detail : old_det;
-            /* Grandfather clause: an entry written before this check existed can ALREADY
-             * violate it. Refusing every later write would freeze that entry forever -- even
-             * a title-only fix or a step-by-step repair would be blocked. So compare: a write
-             * is refused only when it makes the gap WORSE than the entry's current state. */
             sds before_rep = NULL;
             sds uncovered_rep = NULL;
             size_t before = edc_session_memory_uncovered_facts(e->summary, old_det, &before_rep);
@@ -595,7 +519,6 @@ static void memory_update_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool
     }
     sdsfree(bad);
 
-    /* Pass 2: apply. Single-threaded, so the revs validated above still hold. */
     sds list = sdsempty();
     for (int i = 0; i < n; i++)
     {
@@ -619,8 +542,6 @@ static void memory_update_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool
     sdsfree(header);
     callback(ctx, out, NULL);
 }
-
-/* ── memory_supersede (retire an entry) ────────────────────── */
 
 static void memory_supersede_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool *tool, cJSON *args,
                                   void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *))
@@ -654,8 +575,6 @@ static void memory_supersede_exec(struct edc_toolbox_call_ctx *ctx, struct edc_t
         ids[i] = (it && cJSON_IsString(it)) ? it->valuestring : NULL;
     }
 
-    /* Optional version guard, parallel to `ids`: the rev each entry had when the caller read it.
-     * Absent => no check (legacy callers); present => every entry must still match, atomically. */
     uint64_t *revs = NULL;
     sds rev_err = parse_expected_revs(args, n, &revs);
     if (rev_err)
@@ -680,7 +599,6 @@ static void memory_supersede_exec(struct edc_toolbox_call_ctx *ctx, struct edc_t
         }
         else
         {
-            /* Atomic refusal (all-or-nothing): name the ids that do not resolve. */
             sds unknown = sdsempty();
             for (int i = 0; i < n; i++)
             {
@@ -709,8 +627,6 @@ static void memory_supersede_exec(struct edc_toolbox_call_ctx *ctx, struct edc_t
     sdsfree(header);
     callback(ctx, out, NULL);
 }
-
-/* ── memory_delete (an entry leaves the views; the row stays in the data) ── */
 
 static void memory_delete_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool *tool, cJSON *args,
                                void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *))
@@ -768,7 +684,6 @@ static void memory_delete_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool
         }
         else
         {
-            /* Atomic refusal (all-or-nothing): name the ids that do not resolve. */
             sds unknown = sdsempty();
             for (int i = 0; i < n; i++)
             {
@@ -800,8 +715,6 @@ static void memory_delete_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool
     callback(ctx, out, NULL);
 }
 
-/* ── Registration ──────────────────────────────────────────── */
-
 void edc_tools_memory_register(struct edc_toolbox *tb)
 {
     const char *scope_note =
@@ -820,10 +733,7 @@ void edc_tools_memory_register(struct edc_toolbox *tb)
                                true),
             memory_search_exec);
         edc_tool_set_snippet(tool, "Search this session's durable notes");
-        edc_tool_set_keep_full_output(tool, true); /* the agent's own store: never cut silently */
-        /* Both scopes on purpose: an ordinary reply may write and search memory (that is how
-         * the agent remembers anything), while the curator's task must see ONLY these. The
-         * MEMORY bit is what makes the curator's set exactly the memory tools. */
+        edc_tool_set_keep_full_output(tool, true);
         edc_tool_set_scope(tool, EDC_TOOL_SCOPE_NORMAL | EDC_TOOL_SCOPE_MEMORY);
         edc_toolbox_register(tb, tool);
     }
@@ -835,10 +745,7 @@ void edc_tools_memory_register(struct edc_toolbox *tb)
         const char *d2 = "List this session's shared memory entries (index lines: id, title, summary).";
         struct edc_tool *tool = edc_tool_new("memory_list", d2, params, memory_list_exec);
         edc_tool_set_snippet(tool, "List this session's durable notes");
-        edc_tool_set_keep_full_output(tool, true); /* the agent's own store: never cut silently */
-        /* Both scopes on purpose: an ordinary reply may write and search memory (that is how
-         * the agent remembers anything), while the curator's task must see ONLY these. The
-         * MEMORY bit is what makes the curator's set exactly the memory tools. */
+        edc_tool_set_keep_full_output(tool, true);
         edc_tool_set_scope(tool, EDC_TOOL_SCOPE_NORMAL | EDC_TOOL_SCOPE_MEMORY);
         edc_toolbox_register(tb, tool);
     }
@@ -853,10 +760,7 @@ void edc_tools_memory_register(struct edc_toolbox *tb)
                                true),
             memory_get_exec);
         edc_tool_set_snippet(tool, "Read notes in full, by id");
-        edc_tool_set_keep_full_output(tool, true); /* the agent's own store: never cut silently */
-        /* Both scopes on purpose: an ordinary reply may write and search memory (that is how
-         * the agent remembers anything), while the curator's task must see ONLY these. The
-         * MEMORY bit is what makes the curator's set exactly the memory tools. */
+        edc_tool_set_keep_full_output(tool, true);
         edc_tool_set_scope(tool, EDC_TOOL_SCOPE_NORMAL | EDC_TOOL_SCOPE_MEMORY);
         edc_toolbox_register(tb, tool);
     }
@@ -881,10 +785,7 @@ void edc_tools_memory_register(struct edc_toolbox *tb)
         struct edc_tool *tool = edc_tool_new("memory_write", desc, params, memory_write_exec);
         sdsfree(desc);
         edc_tool_set_snippet(tool, "Record a durable note");
-        edc_tool_set_keep_full_output(tool, true); /* the agent's own store: never cut silently */
-        /* Both scopes on purpose: an ordinary reply may write and search memory (that is how
-         * the agent remembers anything), while the curator's task must see ONLY these. The
-         * MEMORY bit is what makes the curator's set exactly the memory tools. */
+        edc_tool_set_keep_full_output(tool, true);
         edc_tool_set_scope(tool, EDC_TOOL_SCOPE_NORMAL | EDC_TOOL_SCOPE_MEMORY);
         edc_toolbox_register(tb, tool);
     }
@@ -909,10 +810,7 @@ void edc_tools_memory_register(struct edc_toolbox *tb)
                 true),
             memory_update_exec);
         edc_tool_set_snippet(tool, "Revise a note in place");
-        edc_tool_set_keep_full_output(tool, true); /* the agent's own store: never cut silently */
-        /* Both scopes on purpose: an ordinary reply may write and search memory (that is how
-         * the agent remembers anything), while the curator's task must see ONLY these. The
-         * MEMORY bit is what makes the curator's set exactly the memory tools. */
+        edc_tool_set_keep_full_output(tool, true);
         edc_tool_set_scope(tool, EDC_TOOL_SCOPE_NORMAL | EDC_TOOL_SCOPE_MEMORY);
         edc_toolbox_register(tb, tool);
     }
@@ -935,10 +833,7 @@ void edc_tools_memory_register(struct edc_toolbox *tb)
             false);
         struct edc_tool *tool = edc_tool_new("memory_supersede", desc, sp, memory_supersede_exec);
         edc_tool_set_snippet(tool, "Retire a note (kept, marked obsolete)");
-        edc_tool_set_keep_full_output(tool, true); /* the agent's own store: never cut silently */
-        /* Both scopes on purpose: an ordinary reply may write and search memory (that is how
-         * the agent remembers anything), while the curator's task must see ONLY these. The
-         * MEMORY bit is what makes the curator's set exactly the memory tools. */
+        edc_tool_set_keep_full_output(tool, true);
         edc_tool_set_scope(tool, EDC_TOOL_SCOPE_NORMAL | EDC_TOOL_SCOPE_MEMORY);
         edc_toolbox_register(tb, tool);
     }
@@ -962,10 +857,7 @@ void edc_tools_memory_register(struct edc_toolbox *tb)
             false);
         struct edc_tool *tool = edc_tool_new("memory_delete", desc, dp, memory_delete_exec);
         edc_tool_set_snippet(tool, "Delete a note for real");
-        edc_tool_set_keep_full_output(tool, true); /* the agent's own store: never cut silently */
-        /* Both scopes on purpose: an ordinary reply may write and search memory (that is how
-         * the agent remembers anything), while the curator's task must see ONLY these. The
-         * MEMORY bit is what makes the curator's set exactly the memory tools. */
+        edc_tool_set_keep_full_output(tool, true);
         edc_tool_set_scope(tool, EDC_TOOL_SCOPE_NORMAL | EDC_TOOL_SCOPE_MEMORY);
         edc_toolbox_register(tb, tool);
     }

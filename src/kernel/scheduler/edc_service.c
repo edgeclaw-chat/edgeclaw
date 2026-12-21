@@ -18,8 +18,6 @@ static uint64_t service_now_ms(struct edc_scheduler *sched)
     return 0;
 }
 
-/* One shared uv_timer per scheduler, always armed for the EARLIEST next_due among the registered
- * services; registering a sooner one simply re-arms it (uv_timer_start overrides). */
 static void services_rearm(struct edc_scheduler *sched)
 {
     if (!sched)
@@ -143,8 +141,6 @@ void edc_services_pump(struct edc_scheduler *sched, uint64_t now_ms)
         return;
     for (struct edc_service *s = sched->services; s;)
     {
-        /* Captured before on_tick: a service must not unregister another one, but this keeps a
-         * self-unregister safe too. */
         struct edc_service *next = s->next;
         if (s->next_due_ms <= now_ms)
         {

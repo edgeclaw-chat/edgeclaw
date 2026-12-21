@@ -1,7 +1,7 @@
 #include "edc_compat.h"
 #include "edc_error.h"
 #include "edc_file_utils.h"
-#include "edc_path.h" /* edc_path_norm: the search root has to match the walker's spelling */
+#include "edc_path.h"
 #include "edc_regex.h"
 #include "edc_sandbox.h"
 #include "edc_scheduler.h"
@@ -11,61 +11,14 @@
 #include "log.h"
 #include "sds.h"
 
-#include <inttypes.h> /* PRId64 / PRIu64 */
+#include <inttypes.h>
 #include <ctype.h>
 #include <string.h>
 
-/* Regex matching goes through the shared PCRE2 wrapper (edc_regex.h), so grep and
- * session-memory search compile patterns with identical flags on every platform. */
-
-/* Outside the conditional above: EDC_LL_APPEND is used on every platform. */
 #include "edc_list.h"
 
-/* ── grep / find, in C ──────────────────────────────────────────────────────
- *
- * Earlier versions ran `sh -c 'rg ... || grep ...'` through the shell tool. That worked,
- * but it borrowed a machine it did not need: pipes, a process group, timeouts, SIGPIPE
- * handling and shell quoting all exist for spawning, and none of them are needed if the
- * walk happens here. It also made the arguments shell-fragile (every pattern had to be
- * quoted) and the timeouts coarse. Doing it in C removes the subprocess, removes the
- * quoting question entirely, and lets the search stop the moment it has enough.
- *
- * Two rules this file must respect:
- *
- *  1. NEVER BLOCK THE RUNNER. Traversal and file reads happen on libuv's thread pool
- *     (uv_queue_work), exactly like the fs tools. Only the sandbox check and the final
- *     callback run on the runner.
- *
- *     Cancellation: the call context lives until the tool CALLS BACK (the actor frees it in
- *     its chain tail), so a cancelled search keeps its ctx valid -- it just runs on until a
- *     limit or the deadline and its result is discarded. No abort hook is registered for
- *     that reason: uv_work_t cannot be interrupted, and the timeout already bounds the
- *     overrun. (A hook could set a flag to end the walk early; not worth the state until
- *     searches on huge trees are measured to be a problem.)
- *  2. The sandbox check stays on the runner: it reads conf's ro/rw/deny tables, which
- *     /sandbox mutates on the runner thread. Only the VERIFIED absolute path crosses into
- *     the pool, so a `../..` argument cannot widen the search.
- *
- * Cross-platform notes, because this code has to work on Linux, macOS and Windows:
- *  - Directory iteration goes through edc_dir_foreach (FindFirstFile on Windows,
- *    opendir/readdir elsewhere).
- *  - `d_type` is DT_UNKNOWN on some filesystems, so the type falls back to a stat.
- *  - Symlinks are not followed (a cycle would never terminate); a depth cap backs that up
- *    for the platforms/filesystems that cannot report a link at all.
- *  - Text files may have CRLF line endings, so a trailing '\r' is stripped per line.
- *  - A file with a NUL byte anywhere is treated as binary and skipped, and its hits are rolled
- *    back: the scan streams line by line, so a NUL in line 900 must not leave the matches from
- *    lines 1-899 in the result.
- *  - The glob matcher is case-insensitive on Windows (its filesystems are) and
- *    case-sensitive elsewhere.
- *  - Paths in the result are relative to the search root, joined with '/', so the output
- *    looks the same to the model on every platform. */
-
-#define EDC_SEARCH_MAX_LINE 500        /* characters kept per matching line */
-#define EDC_SEARCH_DEFAULT_LIMIT 100   /* matches, when the caller names no limit */
-/* Total bytes of result text. `limit` bounds the number of matches, not their size: a model
- * that asks for limit=100000 in /usr produced ~9.8 MB, which would blow up the context it is
- * meant to inform. 64 KiB is far more than any useful answer and small enough to be safe. */
+#define EDC_SEARCH_MAX_LINE 500
+#define EDC_SEARCH_DEFAULT_LIMIT 100
 #define EDC_SEARCH_MAX_OUTPUT (64u * 1024u)
 #define EDC_SEARCH_MAX_DEPTH 64
 
@@ -89,15 +42,12 @@ static bool skip_dir_name(const char *name)
 #define EDC_GLOB_FOLD(c) (c)
 #endif
 
-/* Match `*` and `?` against |s|. `*` does not cross a '/' -- a glob filters within a
- * directory level unless the caller passed a path glob, which is the behaviour the
- * `path` argument already expresses. Recursive with backtracking on `*`. */
 bool edc_search_glob_match(const char *glob, const char *s)
 {
     if (!glob || !s)
         return false;
     if (!*glob)
-        return true; /* an empty glob filters nothing */
+        return true;
 
     const char *g = glob, *p = s;
     const char *star = NULL, *resume = NULL;
@@ -112,21 +62,19 @@ bool edc_search_glob_match(const char *glob, const char *s)
         else if (*g == '?')
         {
             if (*p == '/')
-                return false; /* ? is one character within a level */
+                return false;
             g++;
             p++;
         }
         else if (*g && EDC_GLOB_FOLD(*g) == EDC_GLOB_FOLD(*p))
         {
-            /* A literal '/', including the one that follows a directory prefix, matches
-             * itself -- only `*` and `?` are forbidden from crossing it. */
             g++;
             p++;
         }
         else if (star)
         {
             if (*resume == '/')
-                return false; /* `*` must not swallow a directory separator */
+                return false;
             g = star + 1;
             p = ++resume;
         }
@@ -138,18 +86,13 @@ bool edc_search_glob_match(const char *glob, const char *s)
     return *g == '\0';
 }
 
-/* Case handling is the platform's: Windows filesystems fold case, POSIX ones do not. */
 static bool glob_match_file(const char *glob, const char *name, const char *rel)
 {
     if (!glob || !*glob)
         return true;
-    /* A glob with a separator is matched against the relative path; otherwise against the
-     * file name alone (so "*.c" means "a .c file anywhere in the tree"). */
     const bool has_dir = strchr(glob, '/') != NULL || strchr(glob, '\\') != NULL;
     return edc_search_glob_match(glob, has_dir ? rel : name);
 }
-
-/* ── literal search (no regex engine involved) ─────────────────────────────── */
 
 static const char *find_literal(const char *hay, const char *needle, bool ignore_case)
 {
@@ -168,17 +111,14 @@ static const char *find_literal(const char *hay, const char *needle, bool ignore
     return NULL;
 }
 
-/* ── the job ──────────────────────────────────────────────────────────────── */
-
 struct search_job
 {
     uv_work_t req;
     struct edc_toolbox_call_ctx *ctx;
     void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *);
 
-    /* Copied on the runner; `args` must never be touched from the pool. */
     bool is_grep;
-    sds root; /* verified absolute path */
+    sds root;
     sds header;
     sds pattern;
     sds glob;
@@ -187,12 +127,11 @@ struct search_job
     int64_t limit;
     uint64_t deadline_ns;
 
-    /* Filled on the pool thread. */
     sds out;
     int64_t matches;
-    bool truncated;   /* stopped because of |limit| */
-    bool timed_out;   /* stopped because of the deadline */
-    bool out_capped;  /* stopped because the result text hit EDC_SEARCH_MAX_OUTPUT */
+    bool truncated;
+    bool timed_out;
+    bool out_capped;
     int files_scanned;
     EdcError *error;
 };
@@ -212,8 +151,6 @@ static void job_free(struct search_job *job)
     free(job);
 }
 
-/* Should the walk stop now? Checked per directory entry, so a --limit or a deadline ends
- * the search promptly instead of after the whole tree. */
 static bool job_stop(struct search_job *job)
 {
     if (job->out_capped)
@@ -231,7 +168,6 @@ static bool job_stop(struct search_job *job)
     return false;
 }
 
-/* The path as the model should see it: relative to the search root, '/'-separated. */
 static sds relative_path(const struct search_job *job, const char *full)
 {
     const size_t root_len = sdslen(job->root);
@@ -253,7 +189,6 @@ static void append_hit(struct search_job *job, const char *full, int lineno, con
 {
     sds rel = relative_path(job, full);
 
-    /* One pathological line must not decide the size of the result. */
     size_t keep = len;
     bool cut = false;
     if (keep > EDC_SEARCH_MAX_LINE)
@@ -268,7 +203,6 @@ static void append_hit(struct search_job *job, const char *full, int lineno, con
         piece = sdscat(piece, " ... [line truncated]");
     piece = sdscat(piece, "\n");
 
-    /* Checked before appending, so a line is never half-written. */
     if (job->out && sdslen(job->out) + sdslen(piece) > EDC_SEARCH_MAX_OUTPUT)
     {
         job->out_capped = true;
@@ -284,13 +218,12 @@ static void append_hit(struct search_job *job, const char *full, int lineno, con
     job->matches++;
 }
 
-/* One file's scan: what the line callback needs, plus the state a binary file has to undo. */
 struct grep_scan
 {
     struct search_job *job;
     struct edc_regex *re;
     const char *full;
-    size_t out_before;   /* sdslen(job->out) when this file started */
+    size_t out_before;
     int64_t matches_before;
     bool binary;
 };
@@ -301,21 +234,15 @@ static bool grep_on_line(const char *line, size_t len, int64_t lineno, void *ctx
     if (job_stop(s->job))
         return false;
 
-    /* A NUL means this is not text. The file was read whole before, so the check ran first and a
-     * binary file produced nothing; streamed, the check rides along and the file's hits are rolled
-     * back below, so a NUL in line 900 cannot leave the first 899 lines' matches in the result. */
     if (memchr(line, '\0', len) != NULL)
     {
         s->binary = true;
         return false;
     }
 
-    /* CRLF: the '\r' belongs to the line ending, not to the text. */
     if (len > 0 && line[len - 1] == '\r')
         len--;
 
-    /* The matchers take a C string, and |line| is NUL-terminated; |len| still bounds it, since a
-     * line may hold a NUL of its own (handled above). */
     const bool hit = s->job->literal ? find_literal(line, s->job->pattern, s->job->ignore_case) != NULL
                                      : edc_regex_match(s->re, line, len);
     if (hit)
@@ -323,12 +250,6 @@ static bool grep_on_line(const char *line, size_t len, int64_t lineno, void *ctx
     return true;
 }
 
-/* Scan one file for matches. Runs on the pool thread.
- *
- * Streamed line by line, so the file's size is not a limit: memory is one line, not the file. It used
- * to read the whole file through a reader capped at 8 MiB and, past that, return silently -- the
- * search then reported "no matches" for a file that was never searched. That was a false negative
- * with nothing in the output to reveal it, and it is why there is no ceiling here at all. */
 static void grep_file(struct search_job *job, const char *full, struct edc_regex *re)
 {
     if (job_stop(job))
@@ -347,17 +268,12 @@ static void grep_file(struct search_job *job, const char *full, struct edc_regex
     if (gerror)
         edc_error_free(gerror);
     if (!read_ok)
-        return; /* unreadable (permissions, raced deletion) is not an error of the search */
+        return;
 
-    /* Counted before the binary verdict, which is where it always was: the file WAS read, and
-     * "N files read" is a report about I/O, not about how many were text. */
     job->files_scanned++;
 
     if (s.binary)
     {
-        /* Undo this file's hits: it is not text, so none of them were real matches. Note the empty
-         * case -- sdsrange(out, 0, -1) KEEPS everything, so a binary file found first in the walk
-         * used to leave its hits in the result. */
         if (job->out)
         {
             if (s.out_before == 0)
@@ -369,9 +285,6 @@ static void grep_file(struct search_job *job, const char *full, struct edc_regex
     }
 }
 
-/* edc_dir_foreach's callback carries no "which directory am I in", so each level passes
- * its own frame through the userdata pointer. (A global would race: several searches can
- * run on different pool threads at once.) */
 struct dir_frame
 {
     struct search_job *job;
@@ -386,17 +299,12 @@ static void on_entry(const char *name, int type, void *ud)
     struct search_job *job = f->job;
     if (job_stop(job))
         return;
-    /* edc_dir_foreach does not filter these (POSIX readdir hands them out). */
     if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
         return;
-    /* A symlink is not followed: a link to an ancestor would make the walk never end. */
     if (type == UV_DIRENT_LINK)
         return;
 
     sds full = edc_path_join(f->dir, name, NULL);
-    /* DT_UNKNOWN happens on some filesystems (and on Windows for anything unusual), so
-     * everything the dirent does not classify falls back to a stat. FIFOs, sockets and
-     * devices end up "not a dir, not a regular file" below and are skipped. */
     bool is_dir;
     switch (type)
     {
@@ -422,8 +330,6 @@ static void on_entry(const char *name, int type, void *ud)
         return;
     }
 
-    /* A dirent that already says "regular file" needs no second stat; only the ambiguous
-     * cases do (FIFOs, sockets, devices, DT_UNKNOWN). */
     if (type != UV_DIRENT_FILE && !edc_file_is_regular(full))
     {
         sdsfree(full);
@@ -439,8 +345,6 @@ static void on_entry(const char *name, int type, void *ud)
         }
         else if (job->matches < job->limit)
         {
-            /* find: the glob IS the filter, and there is no content to read. Same total
-             * budget as grep -- a path list can be just as long as a match list. */
             sds piece = sdscatprintf(sdsempty(), "%s\n", rel);
             if (job->out && sdslen(job->out) + sdslen(piece) > EDC_SEARCH_MAX_OUTPUT)
                 job->out_capped = true;
@@ -459,14 +363,6 @@ static void on_entry(const char *name, int type, void *ud)
     sdsfree(full);
 }
 
-/* Take the collected output and add the "why it ended" trailer. Shared by the async
- * callback and the blocking entry point so a caller cannot get one without the other. */
-/* Take the collected output and put the "why it ended" notices at the HEAD.
- *
- * Head, not tail: a result long enough to be capped is cut from the front by the toolbox (or
- * by the preview in front of it), so anything appended at the end is exactly the part nobody
- * sees. This was not theoretical -- the 64 KiB note used to sit at the tail and never reached
- * the model at all, because the toolbox's 10 KB cap cut it away. */
 static sds search_finish(struct search_job *job)
 {
     sds body = job->out ? job->out : sdsempty();
@@ -500,18 +396,6 @@ static sds search_finish(struct search_job *job)
 
 static void run_search(struct search_job *job)
 {
-    /* The root is held in its NORMAL form, and this is the one place that guarantees it.
-     *
-     * relative_path() strips this string as a PREFIX from the paths the walk produces, and the
-     * walk builds those with edc_path_join(), which normalises to the platform separator. If
-     * the two spellings differ the prefix never matches, so every hit keeps its ABSOLUTE path
-     * instead of the root-relative one -- the result then leaks the search root to the model
-     * and the "paths are relative" contract quietly stops holding. Both entry points reach
-     * here (the tool path via the sandbox's realpath, the synchronous one straight from its
-     * caller), so normalising here covers both rather than leaving each to remember.
-     *
-     * Only reachable on Windows, where a path has two valid separator spellings; on POSIX
-     * edc_path_norm is a no-op for an absolute path. */
     {
         sds normalised_root = edc_path_norm(job->root);
         sdsfree(job->root);
@@ -537,17 +421,12 @@ static void run_search(struct search_job *job)
         edc_regex_free(rep);
 }
 
-/* Synchronous entry point: the same walk, on the caller's thread. The tool path calls it
- * from the pool (never from the runner); tests call it directly so a search can be checked
- * without a running actor system. Returns the result text (never NULL). */
 sds edc_search_run_blocking(const char *root, bool is_grep, const char *pattern, const char *glob, bool ignore_case,
                             bool literal, int64_t limit)
 {
     struct search_job job;
     memset(&job, 0, sizeof(job));
     job.is_grep = is_grep;
-    /* run_search() normalises job.root, which is what makes relative_path() able to strip it
-     * as a prefix from the walk's (normalised) paths -- see the note there. */
     job.root = sdsnew(root);
     job.pattern = sdsnew(pattern ? pattern : "");
     job.glob = (glob && *glob) ? sdsnew(glob) : NULL;
@@ -560,7 +439,6 @@ sds edc_search_run_blocking(const char *root, bool is_grep, const char *pattern,
     sds out;
     if (job.error)
     {
-        /* A failed search has no text; do not manufacture "(no matches)" for it. */
         if (job.out)
         {
             sdsfree(job.out);
@@ -577,8 +455,6 @@ sds edc_search_run_blocking(const char *root, bool is_grep, const char *pattern,
     return out;
 }
 
-/* ── pool / runner plumbing ───────────────────────────────────────────────── */
-
 static void search_work_cb(uv_work_t *req)
 {
     struct search_job *job = (struct search_job *)req->data;
@@ -592,8 +468,6 @@ static void search_after_cb(uv_work_t *req, int status)
 
     if (job->error)
     {
-        /* A failed search has no result text -- the error says what went wrong, and partial
-         * output would contradict it. */
         if (job->out)
         {
             sdsfree(job->out);
@@ -606,10 +480,6 @@ static void search_after_cb(uv_work_t *req, int status)
         return;
     }
 
-    /* search_finish hands the collected text over, and ownership then moves to the callback
-     * -- the same contract every other tool follows (see edc_fs_after_cb: it never frees
-     * job->result after calling back). Freeing it here too was the crash: the actor took the
-     * string, this function freed it again, and the reader saw a dangling pointer. */
     sds result = search_finish(job);
     if (job->header)
         edc_toolbox_emit_tool_message_plain(job->ctx, job->header, result);
@@ -634,7 +504,6 @@ static int64_t search_limit(cJSON *args)
     return EDC_SEARCH_DEFAULT_LIMIT;
 }
 
-/* Runner half: sandbox check, copy the arguments, hand the work to the pool. */
 static void search_start(struct edc_toolbox_call_ctx *ctx, bool is_grep, cJSON *args,
                          void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *))
 {

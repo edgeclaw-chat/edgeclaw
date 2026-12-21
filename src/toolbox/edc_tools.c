@@ -62,8 +62,6 @@ struct edc_tool *edc_tool_new(const char *name, const char *desc, struct edc_too
     tool->exec = exec;
     tool->priv = NULL;
     tool->priv_free_fn = NULL;
-    /* Defaults keep every existing registration behaving as before: an ordinary tool,
-     * declared in the `tools` field. A setter opts into something narrower. */
     tool->scope = EDC_TOOL_SCOPE_NORMAL;
     tool->exposure = EDC_TOOL_EXPOSURE_DIRECT;
 
@@ -86,7 +84,6 @@ void edc_tool_set_guidelines(struct edc_tool *tool, const char *lines)
     tool->guidelines = lines ? sdsnew(lines) : NULL;
 }
 
-/* Install a raw JSON Schema as the tool's parameter schema (takes ownership). */
 void edc_tool_set_raw_schema(struct edc_tool *tool, cJSON *schema)
 {
     if (!tool)
@@ -116,7 +113,6 @@ void edc_tool_set_owner(struct edc_tool *tool, const char *owner)
     tool->owner = (owner && owner[0]) ? sdsnew(owner) : NULL;
 }
 
-/* Kept out of edc_tool_new so the existing constructions did not have to grow a NULL arg. */
 void edc_tool_set_abort(struct edc_tool *tool, edc_tool_abort_fn abort)
 {
     if (tool)

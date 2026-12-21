@@ -12,8 +12,6 @@
 #include <poll.h>
 #include <termios.h>
 #endif
-/* <unistd.h> is NOT guarded: this file uses STDIN_FILENO on every platform, and on Windows
- * it is satisfied by //src/common:win_compat's stand-in rather than the system header. */
 #include <unistd.h>
 
 namespace edc
@@ -26,14 +24,8 @@ namespace
 
 Mode g_mode = Mode::kDark;
 
-// OSC 11 with the "?" parameter, terminated by ST: "report your background
-// colour". Terminals answer on the same tty, terminated by BEL (xterm,
-// Terminal.app) or ST.
 constexpr char kQuery[] = "\x1b]11;?\x1b\\";
 
-// How long to wait for the reply before keeping the default. A local terminal
-// answers within a millisecond or two; the timeout only exists for terminals
-// that never answer at all, so startup is not held hostage by them.
 constexpr int kQueryTimeoutMs = 100;
 
 bool IsSpace(char c)
@@ -51,8 +43,6 @@ int HexDigit(char c)
     return -1;
 }
 
-// Decode one colour component. Terminals report either 8-bit ("1e") or 16-bit
-// ("1e1e") components; both are scaled to 0..255.
 bool ParseComponent(std::string_view s, unsigned char &out)
 {
     if (s.empty() || s.size() > 4)
@@ -98,7 +88,7 @@ bool ContainsAnyNoCase(std::string_view hay, std::initializer_list<std::string_v
     return false;
 }
 
-} // namespace
+}
 
 bool ParseColorDepth(std::string_view name, ColorDepth &out)
 {
@@ -140,7 +130,6 @@ ColorDepth DetectColorDepth(std::string_view colorterm,
                             std::string_view conemu_ansi,
                             bool windows_console)
 {
-    // 1. The terminal says so itself.
     if (ContainsAnyNoCase(colorterm, {"24bit", "truecolor"}))
         return ColorDepth::kTrueColor;
     if (ContainsAnyNoCase(term, {"direct", "truecolor", "kitty", "alacritty", "foot"}))
@@ -148,23 +137,17 @@ ColorDepth DetectColorDepth(std::string_view colorterm,
     if (ContainsAnyNoCase(term_program,
                           {"vscode", "wezterm", "iterm", "ghostty", "warp", "apple_terminal"}))
         return ColorDepth::kTrueColor;
-    // iTerm2 sets LC_TERMINAL=iTerm2 but not always TERM_PROGRAM. Check it too,
-    // before the generic xterm-256 rule below downgrades a 24-bit terminal.
     if (ContainsAnyNoCase(lc_terminal, {"iterm", "kitty", "wezterm", "ghostty"}))
         return ColorDepth::kTrueColor;
 
-    // 2. Terminals that do 24-bit but do not fill in $COLORTERM.
     if (!wt_session.empty())
         return ColorDepth::kTrueColor;
     if (ContainsNoCase(conemu_ansi, "on"))
         return ColorDepth::kTrueColor;
 
-    // 3. An explicit "256 colours only" hint beats the platform default below.
     if (ContainsNoCase(colorterm, "256") || ContainsAnyNoCase(term, {"256", "xterm", "screen", "tmux"}))
         return ColorDepth::kPalette256;
 
-    // 4. A Windows console with VT processing on renders 24-bit SGR; $TERM is
-    //    simply never set there, so this is the only signal left.
     if (windows_console && !ContainsNoCase(term, "dumb"))
         return ColorDepth::kTrueColor;
 
@@ -196,7 +179,6 @@ void InitColorSupport()
                                  Safe(std::getenv("ConEmuANSI")),
                                  kWindowsConsole);
 
-    // kUnset deliberately calls nothing: ftxui's own detection then stands.
     switch (depth)
     {
     case ColorDepth::kTrueColor:
@@ -257,13 +239,11 @@ bool IsLight()
 
 bool ParseOsc11(std::string_view buffer, unsigned char &r, unsigned char &g, unsigned char &b)
 {
-    constexpr size_t kPrefix = 4; // "]11;"
+    constexpr size_t kPrefix = 4;
     const size_t start = buffer.find("]11;");
     if (start == std::string_view::npos)
         return false;
 
-    // The reply ends at BEL or at ST, whichever comes first. Neither present
-    // yet means it is still arriving.
     const size_t payload_begin = start + kPrefix;
     size_t payload_end = buffer.find('\x07', payload_begin);
     const size_t st = buffer.find("\x1b\\", payload_begin);
@@ -295,7 +275,6 @@ bool ParseOsc11(std::string_view buffer, unsigned char &r, unsigned char &g, uns
             return ParseComponent(hex.substr(0, 2), r) && ParseComponent(hex.substr(2, 2), g) &&
                    ParseComponent(hex.substr(4, 2), b);
         if (hex.size() == 3)
-            // #rgb: each nibble is doubled, so "f" means 0xff.
             return ParseComponent(std::string(2, hex[0]), r) && ParseComponent(std::string(2, hex[1]), g) &&
                    ParseComponent(std::string(2, hex[2]), b);
     }
@@ -305,8 +284,6 @@ bool ParseOsc11(std::string_view buffer, unsigned char &r, unsigned char &g, uns
 
 bool IsLightBackground(unsigned char r, unsigned char g, unsigned char b)
 {
-    // ITU-R BT.601 luma, scaled to 0..255. The midpoint splits the common
-    // themes cleanly: #1e1e1e and #272822 land near 30, an off-white near 250.
     const int luma = (299 * int(r) + 587 * int(g) + 114 * int(b)) / 1000;
     return luma > 127;
 }
@@ -315,7 +292,7 @@ bool IsLightBackground(unsigned char r, unsigned char g, unsigned char b)
 
 bool QueryTerminalBackground(int, int, unsigned char &, unsigned char &, unsigned char &)
 {
-    return false; // no OSC 11 probe on Windows: the dark default stands.
+    return false;
 }
 
 #else
@@ -324,11 +301,11 @@ bool QueryTerminalBackground(int fd, int timeout_ms, unsigned char &r, unsigned 
 {
     termios saved{};
     if (tcgetattr(fd, &saved) != 0)
-        return false; // not a tty (a pipe, a file, CI) -- nothing to ask
+        return false;
 
     termios raw = saved;
     cfmakeraw(&raw);
-    raw.c_cc[VMIN] = 0; // poll() drives the wait, reads never block
+    raw.c_cc[VMIN] = 0;
     raw.c_cc[VTIME] = 0;
     if (tcsetattr(fd, TCSANOW, &raw) != 0)
         return false;
@@ -348,7 +325,7 @@ bool QueryTerminalBackground(int fd, int timeout_ms, unsigned char &r, unsigned 
 
             pollfd wait{fd, POLLIN, 0};
             if (poll(&wait, 1, static_cast<int>(left)) <= 0)
-                break; // timed out (or the tty went away)
+                break;
 
             char chunk[64];
             const ssize_t n = read(fd, chunk, sizeof(chunk));
@@ -363,8 +340,6 @@ bool QueryTerminalBackground(int fd, int timeout_ms, unsigned char &r, unsigned 
         }
     }
 
-    // Hand the tty back exactly as it was: ftxui sets up its own raw mode when
-    // the app starts, and must see the state it expects.
     tcsetattr(fd, TCSANOW, &saved);
     return answered;
 }
@@ -373,8 +348,6 @@ bool QueryTerminalBackground(int fd, int timeout_ms, unsigned char &r, unsigned 
 
 void Init()
 {
-    // An explicit request wins: no point asking a terminal we have been told
-    // to ignore.
     if (const char *env = std::getenv("EDGECLAW_THEME"))
     {
         Mode parsed;
@@ -389,10 +362,10 @@ void Init()
     unsigned char g = 0;
     unsigned char b = 0;
     if (!QueryTerminalBackground(STDIN_FILENO, kQueryTimeoutMs, r, g, b))
-        return; // silence (or no tty): keep the dark default
+        return;
 
     SetMode(IsLightBackground(r, g, b) ? Mode::kLight : Mode::kDark);
 }
 
-} // namespace theme
-} // namespace edc
+}
+}

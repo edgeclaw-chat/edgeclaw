@@ -12,8 +12,6 @@
 #include <cJSON.h>
 #include <string.h>
 
-/* The tool the command is run through. Named here because "which tool executes a
- * `!cmd`" is this module's decision, not the kernel's. */
 #define EDC_LOCAL_SHELL_TOOL "exec_shell"
 
 static const char *kUsage = "## `!` — run a shell command\n"
@@ -31,9 +29,6 @@ static const char *kUsage = "## `!` — run a shell command\n"
                             "quoting is for the strings of our own syntax. To send the text `!cmd` as an ordinary "
                             "task description instead, write it as a quoted string: `\"!cmd\"`.\n";
 
-/* Create the tool-only task for |cmd|. |raw| is the text the user typed (the turn's
- * user message); `session` owns the task. Returns NULL when the task could not be
- * created. */
 static struct edc_task *spawn_command_task(struct edc_scheduler *sched, struct edc_session *session, sds raw,
                                            const char *cmd, edc_channel_type channel_type)
 {
@@ -43,14 +38,10 @@ static struct edc_task *spawn_command_task(struct edc_scheduler *sched, struct e
     struct edc_task_spec spec;
     memset(&spec, 0, sizeof(spec));
     spec.desc = cmd;
-    /* `raw` is borrowed by the turn (edc_turn_add_user_message copies it), so the caller
-     * may free it as soon as this returns. */
     spec.input = raw;
     spec.channel_type = channel_type;
     spec.place = EDC_TASK_PLACE_FOREGROUND;
     spec.take_foreground = true;
-    /* The whole mechanism: one seeded call instead of an LLM round. The drive then walks
-     * the ordinary tool path (dispatch -> result into the turn -> settle). */
     spec.initial_tool_name = EDC_LOCAL_SHELL_TOOL;
     spec.initial_tool_args = args;
 
@@ -67,11 +58,6 @@ bool edc_local_shell_handle(struct edc_session_manager *sm, struct edc_scheduler
 
     sds raw = sdstrim(sdsnew(message->content), " \t\r\n");
 
-    /* (`\!` used to be the escape here. It is gone: a task description is a QUOTED string
-     * now, so `"!cmd"` says "this is text, not the local shell" -- and this branch was
-     * unreachable anyway, since the `content[0] != '!'` guard above rejects a backslash
-     * before it could run.) */
-
     struct edc_session *session = edc_session_store_resolve_session(sm, message->session_id);
     if (!session)
     {
@@ -80,7 +66,6 @@ bool edc_local_shell_handle(struct edc_session_manager *sm, struct edc_scheduler
         return true;
     }
 
-    /* `!` with nothing after it: say how to use it, create nothing. */
     const char *cmd = raw + 1;
     while (*cmd == ' ' || *cmd == '\t')
         cmd++;
@@ -91,8 +76,6 @@ bool edc_local_shell_handle(struct edc_session_manager *sm, struct edc_scheduler
         return true;
     }
 
-    /* `!!`: run this session's previous `!` command again. Kept in memory only (it is a
-     * convenience, not state the session owns across a restart). */
     if (strcmp(cmd, "!") == 0)
     {
         if (!session->last_local_cmd || sdslen(session->last_local_cmd) == 0)
@@ -107,7 +90,6 @@ bool edc_local_shell_handle(struct edc_session_manager *sm, struct edc_scheduler
     }
     else
     {
-        /* Remember it for `!!` (the command text, without the `!`). */
         sdsfree(session->last_local_cmd);
         session->last_local_cmd = sdsnew(cmd);
     }

@@ -42,17 +42,11 @@ static void sched_handle_task_snapshot(struct edc_scheduler *sched, struct edc_s
 static void sched_trace_notify(const char *reason, const char *session_id);
 static const struct edc_executor_ops sched_executor_ops;
 
-/* Whether a member still holds the front, i.e. whether a task joining behind it must wait. Only
- * work that can actually run counts: a task with no input at all is never runnable, so it must
- * not block the ones behind it forever. */
 static bool sched_task_holds_front(const struct edc_task *task)
 {
     return task && !edc_task_is_finished(task) && (task->active_turn || edc_task_is_running(task));
 }
 
-/* Queue |task| behind the group's unfinished member. The edge is a BARRIER, not a SEQUENCE:
- * order only, so a dead predecessor releases the queue instead of cancelling it. One at a time
- * even for a background group; `&` / `--bg` skips this. Returns true when an edge was added. */
 static bool sched_chain_behind_unfinished(struct edc_task *task)
 {
     struct edc_task *prev = NULL;
@@ -80,7 +74,6 @@ static struct edc_task_group *sched_foreground(struct edc_session *session)
     return session ? session->foreground_group : NULL;
 }
 
-/* Inbound session label -> session object; NULL makes the caller reject the input. */
 static struct edc_session *sched_resolve_session(struct edc_scheduler *sched, const char *session_id)
 {
     if (!sched || !sched->sessions)
@@ -88,7 +81,6 @@ static struct edc_session *sched_resolve_session(struct edc_scheduler *sched, co
     return edc_session_store_resolve_session(sched->sessions, session_id);
 }
 
-/* "Some tree changed": which sessions changed, deduped by pointer, flushed at message end. */
 static void sched_mark_dirty(struct edc_scheduler *sched, struct edc_session *session, const char *reason)
 {
     if (!sched || !session)
@@ -112,7 +104,6 @@ static void sched_mark_dirty(struct edc_scheduler *sched, struct edc_session *se
     sched->dirty_count++;
 }
 
-/* Settle this message's consequences: notify each dirty session, then clear. */
 static void sched_drain_dirty(struct edc_scheduler *sched)
 {
     if (!sched || sched->dirty_count == 0)
@@ -142,8 +133,6 @@ struct edc_scheduler *edc_scheduler_new(struct edc_config *config)
     return sched;
 }
 
-/* Safe here: `sched` is fully constructed, and the load callbacks it triggers (observe_task_id /
- * add_pending_dep) target this same object. */
 bool edc_scheduler_open(struct edc_scheduler *sched)
 {
     if (!sched || sched->sessions)
@@ -168,27 +157,6 @@ bool edc_scheduler_open(struct edc_scheduler *sched)
 #define EDC_MEMO_EXTRACT_SCAN_MS (60 * 1000)
 #define EDC_TASK_REAP_SCAN_MS (60 * 1000)
 
-/* ── Terminal system-task reaper ──────────────────────────────────────────────
- *
- * System tasks are PERSISTENT (they must survive a restart), so they stay in the system
- * group's member list forever. Every flush marks them seen, which means delete_stale can
- * never collect them: without a reaper the group grows without bound (one row per fold /
- * extract / curate / title round, plus its turns and messages).
- *
- * The reaper keeps a bounded sample for troubleshooting and drops the rest. Two buckets so a
- * burst of routine completions cannot squeeze out the (more useful) error samples:
- *   - normal terminal: COMPLETED / CANCELLED
- *   - sticky terminal:  ERROR / INTERRUPTED  (kept just as long, in their own right)
- * Each bucket keeps its newest EDC_TASK_REAP_KEEP by task_id (AUTOINCREMENT = age order).
- *
- * A finished task is only eligible when ALL of its dependents are finished too. Cutting a
- * JOIN source out from under a live curate, or a FOLD_HOLD source out from under a waiting
- * task, would either orphan the consumer or silently release a barrier -- so those stay put
- * until their consumers settle. The consumer will be reaped on a later pass once it is also
- * terminal, and then the source becomes eligible.
- */
-
-/* A task is "normal" terminal if it ended without an error signal, "sticky" otherwise. */
 static bool task_reap_is_sticky(const struct edc_task *t)
 {
     return edc_task_has_failed(t) || edc_task_is_interrupted(t);
@@ -216,8 +184,6 @@ static int cmp_task_by_id(const void *a, const void *b)
     return 0;
 }
 
-/* Reap one system group: collect eligible terminal tasks per bucket, keep the newest K of
- * each, remove + free the rest. Returns how many were reaped. */
 static int reap_system_group(struct edc_task_group *group)
 {
     if (!group || !edc_task_group_is_system(group))
@@ -239,7 +205,7 @@ static int reap_system_group(struct edc_task_group *group)
             size_t next = *cap ? *cap * 2 : 16;
             struct edc_task **grown = realloc(*arr, next * sizeof(**arr));
             if (!grown)
-                continue; /* OOM: skip this candidate, keep the data intact */
+                continue;
             *arr = grown;
             *cap = next;
         }
@@ -259,8 +225,6 @@ static int reap_system_group(struct edc_task_group *group)
             continue;
         }
         qsort(arr, n, sizeof(*arr), cmp_task_by_id);
-        /* Newest K are kept; everything older is reaped. Remove from the group first so the
-         * member walk that follows never sees a freed node. */
         size_t keep_from = n - (size_t)EDC_TASK_REAP_KEEP;
         for (size_t i = 0; i < keep_from; i++)
         {
@@ -292,8 +256,6 @@ int edc_scheduler_reap_system_tasks(struct edc_scheduler *sched)
         if (n > 0)
         {
             reaped += n;
-            /* Flush this session now: its removed tasks must stop being mark_seen so the
-             * next delete_stale collects their rows (and cascades turns/messages). */
             sched_save_session(sched, s, "sm:reap");
         }
     }
@@ -303,17 +265,12 @@ int edc_scheduler_reap_system_tasks(struct edc_scheduler *sched)
     return reaped;
 }
 
-/* Built-in service: periodically reap terminal system tasks. Cheap no-op on a quiet system
- * group, so a 60s interval is just one scan. */
 static void sched_service_task_reaper(struct edc_service *svc, void *ud)
 {
     (void)svc;
     edc_scheduler_reap_system_tasks((struct edc_scheduler *)ud);
 }
 
-/* Built-in service: start one extraction round on an idle group with unfolded history. It only
- * "knocks" -- edc_session_memory_extract_try decides (idle, nothing in flight, no fold due) and
- * is a cheap no-op otherwise, so a short interval costs one function call. */
 static void sched_service_extract_scan(struct edc_service *svc, void *ud)
 {
     (void)svc;
@@ -330,8 +287,6 @@ void edc_scheduler_services_start(struct edc_scheduler *sched)
     if (!sched)
         return;
     edc_service_register(sched, "extract-scan", EDC_MEMO_EXTRACT_SCAN_MS, sched_service_extract_scan, sched);
-    /* Independent opt-out: a missing config defaults to on; only an explicit false disables it.
-     * The tick also checks the flag, so a config flipped at runtime is respected too. */
     if (!sched->config || sched->config->task_reaper)
         edc_service_register(sched, "system-task-reaper", EDC_TASK_REAP_SCAN_MS, sched_service_task_reaper, sched);
 }
@@ -369,9 +324,6 @@ static struct sched_hint_group *hint_group_for(struct sched_hint_ctx *ctx, int64
     return g;
 }
 
-/* Shutdown: nothing will advance any more, so every non-terminal task says so in its own state,
- * READY and waiting ones included -- the queue they sat in is over and each needs a decision
- * now. Memory-sink tasks are the exception: the scan re-dispatches a half-done fold on load. */
 static void sched_interrupt_all(void *ctx, struct edc_task *task)
 {
     if (!task || edc_task_is_finished(task) || edc_task_is_memory_sink(task))
@@ -395,9 +347,6 @@ static void sched_interrupt_all(void *ctx, struct edc_task *task)
     edc_task_drain_moves(task, NULL, NULL);
 }
 
-/* Startup "interrupted" hint, written at shutdown while the store is still open and the actors
- * are already stopped: one durable sys bubble per session listing its interrupted tasks. The
- * next start reads it back through the ordinary chat_bubbles page, so it cannot duplicate. */
 static void sched_write_interrupted_hints(struct edc_scheduler *sched, struct sched_hint_ctx *ctx)
 {
     (void)sched;
@@ -430,11 +379,6 @@ static void sched_write_interrupted_hints(struct edc_scheduler *sched, struct sc
     free(ctx->groups);
 }
 
-/* Exit = closing the process, not a user-driven /session remove, so persist what happened.
- * Every unfinished task is stated as INTERRUPTED first (tool ledger intact) and the user decides
- * whether to resume one by one -- hence no CANCELLED and no second save. The interrupt also
- * broadcasts, so a task queued behind another is not left waiting for a predecessor that will
- * never run on its own. */
 bool edc_scheduler_close(struct edc_scheduler *sched)
 {
     if (!sched || !sched->sessions || sched->sessions_closed)
@@ -445,12 +389,8 @@ bool edc_scheduler_close(struct edc_scheduler *sched)
     sched_write_interrupted_hints(sched, &hints);
     edc_session_store_save_all_sessions_state(sched->sessions, sched);
 
-    /* Nothing is in flight any more: forget the pending requests (a late reply must not land)
-     * without touching the states just written. */
     edc_session_store_drop_in_flight_requests(sched->sessions, sched);
 
-    /* Idempotent with edc_scheduler_free; frees the registry only (no uv -- the timer is closed
-     * by the actor runner's shutdown walk, which runs after this). */
     edc_services_close(sched);
 
     sched->sessions_closed = true;
@@ -479,16 +419,11 @@ void edc_scheduler_free(struct edc_scheduler *sched)
         free(pd);
     }
 
-    /* The dirty list holds session pointers only; sessions belong to session_manager, so only the
-     * array is freed here. */
     free(sched->dirty);
     sched->dirty = NULL;
     sched->dirty_count = 0;
     sched->dirty_cap = 0;
 
-    /* The store is ours only when open() created it; a borrowed one (a test fixture) belongs to
-     * its installer. Released last, after our own arrays are gone, so no session pointer this
-     * object held outlives the sessions. */
     if (sched->sessions_owned && sched->sessions)
         edc_session_manager_free(sched->sessions);
     sched->sessions = NULL;
@@ -616,19 +551,11 @@ struct edc_task *edc_scheduler_task_new(struct edc_scheduler *sched, struct edc_
     return task;
 }
 
-/* The ONE place that decides "a maintenance round holds this task": attach the barrier edges at
- * the two doors that can make a task runnable (creation, resume). Everything else follows from
- * the dep graph, and there is deliberately no drive-time predicate -- two mechanisms deciding
- * the same thing is how they drift apart. */
 static int sched_attach_maintenance_barrier(struct edc_task *task)
 {
     return edc_group_fold_hold_task(task) + edc_session_memory_hold_task(task);
 }
 
-/* A task joining a group whose fold FAILED is the second retry trigger (the first is
- * /group fold). Retry BEFORE the new task is adopted: the corpus is built from the group as it
- * is now, and the barrier then hangs the new task on the live fold, so it parks in AWAIT_DEPS
- * and the corpus being retried cannot grow underneath us. */
 static void sched_retry_fold_before_task(struct edc_scheduler *sched, struct edc_session *session,
                                          struct edc_task *task)
 {
@@ -639,8 +566,6 @@ static void sched_retry_fold_before_task(struct edc_scheduler *sched, struct edc
     (void)sched_restart_failed_fold(sched, session, task->group, "fold:new-task-retry");
 }
 
-/* Choose the group a task lands in and join it: the single answer to "where does a new task
- * go", so create / fork / system all settle through here instead of each deciding for itself. */
 static struct edc_task_group *sched_settle_task(struct edc_scheduler *sched, struct edc_session *session,
                                                 struct edc_task *task, const struct edc_task_spec *spec,
                                                 bool *chained_out)
@@ -815,9 +740,6 @@ struct edc_task *edc_scheduler_spawn_system_task_as(struct edc_scheduler *sched,
     struct edc_task_group *group = edc_session_find_system_group(session);
 
     int64_t tid = 0;
-    /* The row comes FIRST, because that is what allocates the id: `tasks.task_id` is an INTEGER
-     * PRIMARY KEY, and group_id 0 means "this task leads its own group", which the store fills in
-     * from the task id inside the same transaction. */
     if (!edc_state_store_insert_task_new(session->session_id, group ? group->group_id : 0, &tid))
     {
         log_error("system task: the store could not allocate a task id");
@@ -961,8 +883,6 @@ void edc_scheduler_schedule(struct edc_scheduler *sched)
     } while (driven > 0);
 }
 
-/* The between-tasks gate is here, before the executor sees the event: unresolved deps and a
- * non-runnable state stop the drive, so the executor only ever advances a task that may run. */
 static void sched_drive_task(struct edc_scheduler *sched, struct edc_task *task)
 {
     struct edc_session *own = edc_task_session(task);
@@ -1073,8 +993,6 @@ void edc_scheduler_unregister_task(struct edc_scheduler *sched, void *request_id
     }
 }
 
-/* A cancelled task's child process must die with it, or a `!cmd` (which has no timeout) runs
- * forever. */
 static void sched_abort_cancelled_tools(struct edc_scheduler *sched, struct edc_task *task, void *request_id)
 {
     if (sched->abort_tools && edc_task_is_cancelled(task))
@@ -1232,18 +1150,11 @@ static void sched_handle_input(struct edc_scheduler *sched, struct edc_actor_msg
     if (!input)
         return;
 
-    /* An empty line is not a task. The shell layer rejects it by returning false, and the
-     * fall-through below must not turn that rejection into an empty LLM request. */
     if (!input->content || !*input->content)
         return;
 
-    /* A fired scheduled job pins the group it was created in (place_group_id > 0).
-     * Ordinary input (0) keeps the old behaviour exactly: the resolved session's
-     * foreground group, and an unknown explicit session label is still dropped. */
     const int64_t pin_group = input->place_group_id;
     struct edc_session *session = sched_resolve_session(sched, input->session_id);
-    /* A job may name a session that no longer exists. Only a job (place_group_id > 0) is
-     * allowed to fall back; ordinary input with an unknown label is still rejected. */
     const bool captured_session_gone = (pin_group > 0 && !session);
     if (captured_session_gone)
         session = edc_session_manager_get_active(sched->sessions);
@@ -1263,17 +1174,10 @@ static void sched_handle_input(struct edc_scheduler *sched, struct edc_actor_msg
         return;
     }
 
-    /* Resolve the landing zone BEFORE building the spec: the single placement entry
-     * (edc_task_spec.place) still decides the group, we only choose which place it is.
-     * If the captured group is gone or cannot take work, "land back in active" -- the
-     * active session's foreground group, which is exactly the pre-job-pin behaviour. */
     edc_task_place place = EDC_TASK_PLACE_FOREGROUND;
     int64_t place_group_id = 0;
     if (pin_group > 0)
     {
-        /* A group id is only meaningful inside the session it was captured in. If that
-         * session is gone, do NOT look the id up in the active session (it could name an
-         * unrelated group there) -- go straight to the active foreground group. */
         struct edc_task_group *pinned =
             captured_session_gone ? NULL : edc_session_find_group(session, pin_group);
         if (edc_task_group_accepts_work(pinned))
@@ -1285,7 +1189,7 @@ static void sched_handle_input(struct edc_scheduler *sched, struct edc_actor_msg
         {
             struct edc_session *active = edc_session_manager_get_active(sched->sessions);
             if (active)
-                session = active; /* captured group/session gone: land in active */
+                session = active;
             place = EDC_TASK_PLACE_FOREGROUND;
         }
     }
@@ -1307,8 +1211,6 @@ static void sched_handle_input(struct edc_scheduler *sched, struct edc_actor_msg
     spec.input = effective_input ? effective_input : input->content;
     spec.place = place;
     spec.group_id = place_group_id;
-    /* A fired scheduler job is background work: land in its pinned/fallback group but
-     * leave the foreground group and active task exactly where they are. */
     spec.take_foreground = !input->scheduled_job;
     spec.background = input->scheduled_job;
     edc_scheduler_task_create(sched, session, &spec);
@@ -1886,9 +1788,6 @@ static void sched_handle_pull_chat_bubble_page(struct edc_scheduler *sched, cons
         sdsfree(payload);
 }
 
-/* Is any task in this session currently running (LLM generating / tool in flight)? Uses the
- * in-memory tree, which is authoritative on this thread; a session never activated this run has
- * no loaded groups and is therefore idle. */
 static bool sched_session_running(struct edc_scheduler *sched, int64_t session_id)
 {
     if (!sched || !sched->sessions || session_id <= 0)
@@ -1909,9 +1808,6 @@ static bool sched_session_running(struct edc_scheduler *sched, int64_t session_i
     return false;
 }
 
-/* v23/v24: answer the UI's request for the open-session tab strip. The store read happens
- * here on the scheduler thread (store invariant); the payload is a JSON array of
- * {session_id,name,is_active,busy}. */
 static void sched_handle_pull_session_tabs(struct edc_scheduler *sched)
 {
     if (!sched || !sched->session_tabs_reply)
@@ -1987,8 +1883,6 @@ void edc_scheduler_actor_handler(edc_actor_t *actor, edc_actor_msg_t *msg)
         sched_handle_pull_session_tabs(sched);
         break;
     case BC_ACTOR_MSG_APP_OP:
-        /* data is owned by the app port; it consumes/frees the op. Do not let
-         * edc_actor_msg_free free it again: detach it first. */
         if (sched->app_op)
             sched->app_op(sched, msg->data);
         msg->data = NULL;

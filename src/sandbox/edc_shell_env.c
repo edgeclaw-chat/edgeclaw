@@ -3,10 +3,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/*
- * The allowlist. Names that are not set in the parent are simply skipped, so
- * the Windows-required variables below are harmless on POSIX.
- */
 static const char *const shell_env_allowlist[] = {
     /* POSIX */
     "PATH",
@@ -21,7 +17,6 @@ static const char *const shell_env_allowlist[] = {
     "TZ",
     "TMPDIR",
 #ifdef _WIN32
-    /* Windows: cmd.exe and friends fail without these */
     "SystemRoot",
     "windir",
     "ComSpec",

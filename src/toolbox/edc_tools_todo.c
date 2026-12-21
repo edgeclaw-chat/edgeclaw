@@ -15,34 +15,17 @@ static void edc_tools_todo_exec_async(struct edc_toolbox_call_ctx *ctx, struct e
     cJSON *items = cJSON_GetObjectItem(args, "items");
     int total = items ? cJSON_GetArraySize(items) : 0;
 
-    /* Echo one header-carrying TOOL message whether the list is empty or not. When
-     * non-empty the text IS the todo reminder (byte-identical to the request-tail
-     * reminder, see edc_context_render_todo_reminder) and is the tool's result itself;
-     * when empty this sends only a display checklist (the callback result is still "No
-     * todos"). The TUI keeps todowrite messages out of the chat -- TODO display goes
-     * entirely through task snapshots (the scheduler pushes one per echo, rendering the
-     * active task's todos into the sidebar TodoWidget); content is also returned to the
-     * LLM as the tool result, so CLI and other sidebar-less renderers show it normally. */
-
     if (!total)
     {
-        /* An empty list is echoed too: the TUI uses it to push a snapshot clearing the
-         * TodoWidget to 0/0 (the active task's todos were removed). Only the display
-         * message is sent; the callback result is still "No todos" and the LLM sees the
-         * same tool result as before. */
         sds empty = sdsnew("# TODO\n\n0/0 completed");
         edc_toolbox_emit_tool_message_md(ctx, "todowrite", empty);
         sdsfree(empty);
 
-        /* The list was cleared -> the task holds no todos (later requests' tail reminder
-         * falls back to the "no list yet" planning guide). */
         if (ctx->task && ctx->task->todos)
         {
             cJSON_Delete(ctx->task->todos);
             ctx->task->todos = NULL;
         }
-        /* A successful todowrite call (including a clear): reset the todo-sync throttle,
-         * so later LLM requests count the gap afresh. */
         if (ctx->task)
             edc_task_note_todo_sync(ctx->task);
         callback(ctx, sdsnew("No todos"), NULL);
@@ -56,7 +39,6 @@ static void edc_tools_todo_exec_async(struct edc_toolbox_call_ctx *ctx, struct e
         return;
     }
 
-    /* Validate (the render functions assume legal input) */
     int in_progress_count = 0;
     for (int i = 0; i < total; ++i)
     {
@@ -87,22 +69,11 @@ static void edc_tools_todo_exec_async(struct edc_toolbox_call_ctx *ctx, struct e
 
     sds lines = edc_context_render_todo_reminder(items);
 
-    /* Attach this todo list to the calling task (wholesale replacement). The todo list
-     * is part of task state: task->todos is persisted by the state_serializer. When an
-     * LLM request is later assembled for this task, the app applies the throttle (only
-     * after EDC_TODO_SYNC_REMIND_GAP requests without a todowrite) and recomputes the
-     * current list into the tail reminder (edc_context_make_todo_reminder) injected into
-     * the request -- the same source as this tool's returned text
-     * (edc_context_render_todo_reminder), so the model in a multi-round tool loop always
-     * sees a current list byte-identical to the tool result, without depending on a stale
-     * todowrite tool message still in the window. */
     if (ctx->task)
     {
         if (ctx->task->todos)
             cJSON_Delete(ctx->task->todos);
         ctx->task->todos = cJSON_Duplicate(items, 1);
-        /* todowrite succeeded: reset the todo-sync throttle (each tool call is itself a
-         * list sync). */
         edc_task_note_todo_sync(ctx->task);
     }
 

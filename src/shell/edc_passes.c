@@ -2,10 +2,8 @@
 
 #include <stddef.h>
 
-/* 一个 pass：就地改 |ast|。false = 拒绝这条输入（|*out_error| 给用户看）。 */
 typedef bool (*edc_pass_fn)(const struct edc_pass_ctx *ctx, edc_ast *ast, sds *out_error);
 
-/* 注册表 —— 新增 pass 只加一行。顺序＝执行顺序。 */
 static const edc_pass_fn k_passes[] = {
     edc_pass_mentions,
 };

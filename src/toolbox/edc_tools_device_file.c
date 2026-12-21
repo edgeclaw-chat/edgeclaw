@@ -27,10 +27,6 @@
 
 #define DEVICE_FILE_CHUNK_SIZE (256u * 1024u)
 
-/* Windows ANSI CRT APIs (stat/open) interpret paths using the local code page,
- * which mangles non-ASCII (e.g. Chinese) local file names. Use wide-char
- * equivalents via edc_utf8_to_wide() from edc_compat.h. On POSIX these
- * resolve directly to stat()/open(). */
 #ifdef _WIN32
 static int edc_win_stat_utf8(const char *path, struct stat *st)
 {
@@ -77,9 +73,9 @@ struct device_file_ctx
 {
     struct edc_toolbox_call_ctx *tb_ctx;
     void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *);
-    uv_async_t result_async; /* async handle to marshal result back to main loop */
-    sds result;              /* result from worker thread (consumed by main-loop callback) */
-    EdcError *error;         /* error from worker thread (consumed by main-loop callback) */
+    uv_async_t result_async;
+    sds result;
+    EdcError *error;
     sds agent_ip;
     uint16_t agent_port;
 
@@ -106,44 +102,27 @@ static void device_file_ctx_free(struct device_file_ctx *ctx)
     free(ctx);
 }
 
-/*
- * device_file_async_close_cb - Callback invoked when the uv_async_t handle
- * has been fully closed. Frees the device_file_ctx.
- */
 static void device_file_async_close_cb(uv_handle_t *handle)
 {
     struct device_file_ctx *ctx = handle->data;
     device_file_ctx_free(ctx);
 }
 
-/*
- * device_file_on_async_result - Callback invoked on the MAIN event loop
- * thread when the worker thread signals completion via uv_async_send().
- * This is the ONLY place the original callback is invoked.
- */
 static void device_file_on_async_result(uv_async_t *handle)
 {
     struct device_file_ctx *ctx = handle->data;
 
-    /* Surface the result in the originating channel before handing it back. */
     const char *content = ctx->result ? ctx->result : (ctx->error && ctx->error->message ? ctx->error->message : NULL);
     sds header = sdscatprintf(sdsempty(), "device_%s %s", ctx->is_upload ? "upload" : "download",
                               ctx->local_path ? ctx->local_path : "");
     edc_toolbox_emit_tool_message_plain(ctx->tb_ctx, header, content);
     sdsfree(header);
 
-    /* Invoke the original callback on the main loop thread */
     ctx->callback(ctx->tb_ctx, ctx->result, ctx->error);
 
-    /* Close the async handle; ctx is freed in the close callback */
     uv_close((uv_handle_t *)handle, device_file_async_close_cb);
 }
 
-/*
- * device_file_deliver_result - Called from the worker thread to safely
- * marshal the result back to the main loop via uv_async_send().
- * uv_async_send() is thread-safe.
- */
 static void device_file_deliver_result(struct device_file_ctx *ctx, sds result, EdcError *error)
 {
     ctx->result = result;
@@ -202,7 +181,6 @@ static int parse_json_response(sds resp_buf, cJSON **out_json, EdcError **error)
 
     log_error("DEBUG parse_json_response: http_status=%d, body=%.100s", http_status, body);
 
-    /* Try JSON parse first (device agent returns JSON error even on non-200) */
     *out_json = cJSON_Parse(body);
     if (*out_json)
     {
@@ -231,7 +209,6 @@ static int parse_json_response(sds resp_buf, cJSON **out_json, EdcError **error)
         return -1;
     }
 
-    /* Non-JSON body: include text in error message */
     char *trimmed = body;
     while (*trimmed == ' ' || *trimmed == '\r' || *trimmed == '\n')
         trimmed++;
@@ -624,7 +601,6 @@ static bool do_device_upload(struct device_file_ctx *ctx,
     int chunk_idx = 0;
     sds final_result = sdsempty();
 
-    /* Handle empty file: send one empty chunk to create the file on device */
     if (raw_len == 0)
     {
         int ret = do_chunk(ctx, "", 0, 0);
@@ -945,7 +921,6 @@ static void device_file_thread_socket(struct device_file_ctx *ctx)
         do_device_upload(ctx, do_upload_chunk_socket);
     else
         do_device_download(ctx, do_download_chunk_socket);
-    /* ctx will be freed by async close callback */
 }
 
 #ifndef _WIN32
@@ -955,7 +930,6 @@ static void device_file_thread_lwip(struct device_file_ctx *ctx)
         do_device_upload(ctx, do_upload_chunk_lwip);
     else
         do_device_download(ctx, do_download_chunk_lwip);
-    /* ctx will be freed by async close callback */
 }
 #endif
 

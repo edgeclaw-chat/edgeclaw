@@ -1,7 +1,4 @@
 ﻿
-/* The frontend's projection onto the C++ <-> C boundary: message fields, string readers, and
- * the few things the frontend does. No business logic here, only projection; `app->` never
- * appears -- the config/channel accessors are the only way in. */
 #include "edc_api.h"
 #include "edc_compat.h"
 #include "edc_path.h"
@@ -411,8 +408,6 @@ size_t edc_app_file_candidates(struct edc_app *app, const char *workdir, const c
     if (!cfg)
         return 0;
 
-    /* The rw/ro lists do NOT apply here -- this is what the user is looking at, not a
-     * permission check. The deny list does, as for every other reader. */
     sds fallback = NULL;
     const char *root = (workdir && workdir[0]) ? workdir : NULL;
     if (!root)
@@ -430,7 +425,6 @@ size_t edc_app_file_candidates(struct edc_app *app, const char *workdir, const c
     sds safe = edc_path_guard_resolve(&rules, root, &error);
     if (!safe)
     {
-        /* Logged, or the popup silently never opens. */
         log_warn("file candidates: cannot list '%s': %s", root, error && error->message ? error->message : "?");
         if (error)
             edc_error_free(error);
@@ -527,8 +521,6 @@ static void send_user_message_impl(struct edc_app *app, const char *session_id, 
     if (!channel)
         return;
 
-    /* Empty input is a no-op by contract (edc_commands_input_kind). Without this guard
-     * the scheduler's fall-through would turn it into a task with an empty LLM request. */
     if (!content || !*content)
         return;
 
@@ -556,7 +548,6 @@ void edc_app_send_user_message(struct edc_app *app, const char *session_id, cons
     send_user_message_impl(app, session_id, content, payload_json, mid);
 }
 
-/* The channel actor persists before displaying, so the stored bytes are the rendered bytes. */
 void edc_app_publish_bubble(struct edc_app *app, const char *session_id, const char *kind, const char *content)
 {
     edc_actor_t *channel = edc_app_channel_actor(app);
@@ -582,7 +573,6 @@ void edc_app_publish_bubble(struct edc_app *app, const char *session_id, const c
                                               (edc_actor_data_free_fn)edc_channel_message_free));
 }
 
-/* Answered as a MESSAGE_PAYLOAD message: header = |mid|, content = the payload JSON. */
 void edc_app_request_message_payload(struct edc_app *app, const char *mid)
 {
     edc_actor_t *channel = edc_app_channel_actor(app);
@@ -598,7 +588,6 @@ void edc_app_request_message_payload(struct edc_app *app, const char *mid)
     edc_actor_send(state->observer, msg);
 }
 
-/* Built on the scheduler thread; answered as TASK_SNAPSHOT through the adapter. */
 void edc_app_request_task_snapshot(struct edc_app *app, const char *session_id)
 {
     edc_actor_t *channel = edc_app_channel_actor(app);
@@ -615,7 +604,6 @@ void edc_app_request_task_snapshot(struct edc_app *app, const char *session_id)
     edc_actor_send(state->observer, msg);
 }
 
-/* The store lives on the scheduler thread, so the UI asks and waits for SESSION_TABS. */
 void edc_app_request_session_tabs(struct edc_app *app)
 {
     edc_actor_t *channel = edc_app_channel_actor(app);
@@ -628,7 +616,6 @@ void edc_app_request_session_tabs(struct edc_app *app)
     edc_actor_send(state->observer, msg);
 }
 
-/* The store lives on the scheduler thread, so the UI asks and waits for CHAT_BUBBLE_PAGE. */
 void edc_app_request_chat_bubble_page(struct edc_app *app, const char *request_json)
 {
     edc_actor_t *channel = edc_app_channel_actor(app);
@@ -667,8 +654,6 @@ bool edc_app_ensure_parent_dir(struct edc_app *app, const char *path)
     {
         char *parent_real = realpath(parent, NULL);
         char *root_real = realpath(root, NULL);
-        /* Whole-segment aware: "<workspace>-evil" is not inside, and Windows separators and
-         * case are handled. A parent that does not exist yet is compared as given. */
         ok = edc_path_is_within(parent_real ? parent_real : parent, root_real ? root_real : root);
         free(parent_real);
         free(root_real);

@@ -1,7 +1,7 @@
 #include "edc_mcp_project_parse.h"
 
-#include "edc_project_config.h" /* EDC_PROJECT_* bits */
-#include "edc_file_utils.h"     /* edc_path_join, edc_file_exists, edc_file_read */
+#include "edc_project_config.h"
+#include "edc_file_utils.h"
 #include "edc_path.h"
 #include "log.h"
 #include "sds.h"
@@ -10,8 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Strip // line comments and /* block comments * / from JSONC, preserving comment-like text
- * inside strings. Returns a new NUL-terminated buffer (caller frees). */
 static char *strip_jsonc(const char *in)
 {
     if (!in)
@@ -76,11 +74,6 @@ static char *strip_jsonc(const char *in)
     return out;
 }
 
-/* Normalise one server entry in place from a tool's dialect to EdgeClaw's:
- *   - pi/claude: "timeout" (seconds) -> "timeout_ms" (ms).
- *   - opencode: "command" is an array -> command=first element, args=rest;
- *               "type":"local" selects stdio; "disabled" -> enabled inverse.
- * cJSON object is mutated; borrowed. */
 static void normalise_entry(cJSON *entry, unsigned tool_bit)
 {
     if (!cJSON_IsObject(entry))
@@ -92,8 +85,6 @@ static void normalise_entry(cJSON *entry, unsigned tool_bit)
         cJSON *cmd = cJSON_GetObjectItem(entry, "command");
         if (cJSON_IsArray(cmd) && cJSON_GetArraySize(cmd) > 0)
         {
-            /* Copy out BEFORE detaching the old array: cJSON_Add* on a duplicate key frees the
-             * old value, so holding |cmd| across the add would read freed memory. */
             char *program = cJSON_IsString(cJSON_GetArrayItem(cmd, 0))
                                 ? strdup(cJSON_GetArrayItem(cmd, 0)->valuestring)
                                 : NULL;
@@ -112,16 +103,12 @@ static void normalise_entry(cJSON *entry, unsigned tool_bit)
             }
             cJSON_AddItemToObject(entry, "args", args);
         }
-        /* opencode remote servers use type:"remote" with url; pass url through as-is. */
     }
-    /* pi, claude and opencode all express timeout in seconds; convert for the shared parser. */
     cJSON *timeout = cJSON_GetObjectItem(entry, "timeout");
     if (cJSON_IsNumber(timeout) && timeout->valuedouble > 0)
         cJSON_AddNumberToObject(entry, "timeout_ms", timeout->valuedouble * 1000);
 }
 
-/* Common: read |path| (optionally JSONC) and parse a servers object from |section| (NULL =
- * top-level "mcpServers"). */
 static struct edc_mcp_config *load_section(const char *path, const char *section, bool jsonc,
                                            unsigned tool_bit, EdcError **error)
 {
@@ -172,11 +159,9 @@ struct edc_mcp_config *edc_mcp_project_load(const char *workdir, unsigned tool_b
         snprintf(rel, sizeof rel, ".pi/mcp.json");
         break;
     case EDC_PROJECT_CLAUDE:
-        /* Claude Code reads the project-root .mcp.json first. */
         snprintf(rel, sizeof rel, ".mcp.json");
         break;
     case EDC_PROJECT_OPENCODE:
-        /* Prefer .opencode/opencode.jsonc, then the root form; both use the "mcp" section. */
         snprintf(rel, sizeof rel, ".opencode/opencode.jsonc");
         section = "mcp";
         jsonc = true;
@@ -188,7 +173,6 @@ struct edc_mcp_config *edc_mcp_project_load(const char *workdir, unsigned tool_b
     if (!path)
         return NULL;
     struct edc_mcp_config *cfg = load_section(path, section, jsonc, tool_bit, error);
-    /* opencode fallback to the non-jsonc root form. */
     if (!cfg && tool_bit == EDC_PROJECT_OPENCODE && !(error && *error))
     {
         sdsfree(path);

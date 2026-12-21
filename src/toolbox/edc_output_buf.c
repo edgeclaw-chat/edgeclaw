@@ -10,9 +10,6 @@ void edc_output_buf_size_str(size_t n, char *buf, size_t buf_cap)
 
     double v = (double)n;
     int unit = 0;
-    /* Promote as soon as the value would ROUND to 1024.0 at this scale: otherwise a size
-     * just under a unit boundary prints as "1024.0 KiB" instead of "1.0 MiB" (measured with
-     * a real capture of 1 048 570 bytes). */
     while (v >= 1023.95 && unit < 4)
     {
         v /= 1024.0;
@@ -39,8 +36,6 @@ void edc_output_buf_append(struct edc_output_buf *b, const char *p, size_t n)
     if (!b || !p || n == 0)
         return;
 
-    /* Counted before any early return: |total| must be the truth about the volume even
-     * when nothing is kept. */
     b->total += n;
 
     if (b->cap == 0)

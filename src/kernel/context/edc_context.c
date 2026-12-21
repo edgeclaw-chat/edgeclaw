@@ -48,8 +48,6 @@ static void append_context_file(sds *out, sds *seen, size_t *seen_n, const char 
         seen[(*seen_n)++] = sdsnew(path);
 }
 
-/* Walks up from |workdir| collecting project instruction files, skipping any already seen (the
- * same file reached twice would be injected twice). */
 static sds load_project_context(const char *workspace, const char *workdir, bool skip)
 {
     if (skip)
@@ -426,8 +424,6 @@ static const char *kTodoPlanningGuide =
     "- Simple single-step requests or direct conversation do NOT need a todo list — just answer "
     "without creating one.\n";
 
-/* The full reminder text with its <system-reminder> wrapper. Shares the body renderer with the
- * todowrite tool, so the two are byte-identical. */
 sds edc_context_render_todo_reminder(cJSON *items)
 {
     int has_list = items && cJSON_GetArraySize(items) > 0;

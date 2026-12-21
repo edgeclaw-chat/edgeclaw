@@ -13,15 +13,6 @@
 
 static uint64_t g_msg_seq;
 
-/* A stable, session-unique identity for one message, of the form "m<unix_ms>_<seq>".
- *
- * The storage key (task_id, turn_ord, msg_ord) is POSITIONAL: it says where a message sits, not
- * which message it is, and nothing outside can reference it. This id lives INSIDE the message JSON
- * so it travels through every copy and is written back unchanged after a restart -- a regenerated
- * id would break the store's upsert, which keys on it.
- *
- * NOT sent to the model: the request builder allowlists wire keys (kWireMessageKeys in
- * edc_llm_actor.c), so the field cannot reach a payload. */
 static sds edc_message_new_id(void)
 {
     const uint64_t ms = (uint64_t)edc_datetime_now_ms();
@@ -69,9 +60,6 @@ bool edc_turn_add_message(struct edc_turn *turn, cJSON *msg)
     if (!cJSON_HasObjectItem(msg, "render"))
         cJSON_AddStringToObject(msg, "render", "plain");
 
-    /* Position is msg_count: turns only grow at the tail, so this is the msg_ord the store's
-     * unique index expects and a replayed append overwrites instead of duplicating. The parent rows
-     * are created first, since the FK chain must exist before the message row can. */
     const int ord = turn->msg_count;
     const bool ok = edc_state_ensure_turn(turn->session_id, turn->group_id, turn->task_id,
                                           turn->turn_ord) &&

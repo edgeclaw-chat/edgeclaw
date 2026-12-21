@@ -1,17 +1,9 @@
-/*
- * macOS Seatbelt backend. See edc_seatbelt_sandbox.h for the contract and for
- * why this file has no sds/log-formatting dependencies.
- */
 
 #include "edc_seatbelt_sandbox.h"
 
-/* Needed by the non-Apple stubs below, which is the only branch Linux builds.
- * Everything else (stdlib/string/dlfcn) belongs to the Apple branch, so leave
- * them there -- but keep NULL reachable from both. */
 #include <stddef.h>
 
 #if defined(__APPLE__)
-
 
 #include "edc_compat.h"
 #include "log.h"
@@ -24,16 +16,6 @@
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
-
-/* ── sandbox_init() via dlsym ──────────────────────────────────────────────
- *
- * The header declares it API_DEPRECATED("No longer supported", macos(10.5,
- * 10.8)) and says flags "must be SANDBOX_NAMED". That is stale: an inline
- * profile with flags == 0 works (measured on macOS 27.0.1), and it is exactly
- * what /usr/bin/sandbox-exec does -- that binary links only libsbox.1.dylib and
- * libSystem. Looking the symbol up instead of linking -lsandbox keeps the
- * deprecation warning out of the build, keeps the BUILD linkopts unchanged, and
- * turns "Apple finally removed it" into a clean fail-closed error. */
 
 typedef int (*edc_sandbox_init_fn)(const char *profile, uint64_t flags, char **errorbuf);
 typedef void (*edc_sandbox_free_error_fn)(char *errorbuf);
@@ -48,8 +30,6 @@ static bool seatbelt_api_load(struct edc_seatbelt_api *api)
 {
     memset(api, 0, sizeof(*api));
 
-    /* On every shipping macOS libsandbox is already mapped (libSystem
-     * re-exports it), so this normally succeeds without a dlopen. */
     void *h = dlopen("/usr/lib/libsandbox.1.dylib", RTLD_LAZY | RTLD_LOCAL);
 
     api->init = (edc_sandbox_init_fn)dlsym(RTLD_DEFAULT, "sandbox_init");
@@ -60,8 +40,6 @@ static bool seatbelt_api_load(struct edc_seatbelt_api *api)
     if (!api->free_error && h)
         api->free_error = (edc_sandbox_free_error_fn)dlsym(h, "sandbox_free_error");
 
-    /* h is intentionally not dlclose()d: the symbol stays live for the life of
-     * this (short-lived) helper. */
     return api->init != NULL;
 }
 
@@ -101,8 +79,6 @@ bool edc_seatbelt_apply(const char *profile, char **err)
         api.free_error(e);
     return true;
 }
-
-/* ── growable text buffer (no sds: see the header) ───────────────────────── */
 
 struct sbuf
 {
@@ -146,17 +122,6 @@ static void sbuf_adds(struct sbuf *b, const char *s)
     sbuf_addn(b, s, strlen(s));
 }
 
-/* Emit one SBPL path filter: (subpath "escaped") or (literal "escaped").
- *
- * realpath() is mandatory, not cosmetic: SBPL compares the *resolved* path, so
- * "/tmp" silently matches nothing while "/private/tmp" works, and on the
- * case-insensitive default volume realpath() is also what fixes the case of
- * /users/foo → /Users/foo. This mirrors edc_sandbox_report_unresolved_paths().
- *
- * |filter| is "subpath" for the ro/rw/deny lists, whose semantics are prefix
- * matching at a path boundary (edc_sandbox.c:path_prefix_match_len) -- SBPL's
- * subpath is exactly that, component-aware, so /a/b does not match /a/bc.
- * Returns false when the path does not resolve. */
 static bool sbuf_path(struct sbuf *b, const char *filter, const char *path)
 {
     char real[PATH_MAX];
@@ -180,26 +145,13 @@ static bool sbuf_path(struct sbuf *b, const char *filter, const char *path)
     return true;
 }
 
-/* ── profile construction ───────────────────────────────────────────────── */
-
 struct entry
 {
     char *path;   /* resolved */
-    bool rw;      /* grants write; ro entries only grant read */
-    size_t depth; /* strlen(path): a prefix relation implies a shorter string */
+    bool rw;
+    size_t depth;
 };
 
-/* Ascending depth => the deepest rule is written last => it wins. SBPL is
- * last-match-wins, which is how "longest prefix wins" from
- * edc_sandbox.c:path_allowed() is expressed here without any code.
- *
- * At equal depth the rw allow is written last, i.e. rw wins the tie. That is
- * the *kernel* layer's behaviour on Linux -- the mount namespace remounts "/"
- * read-only and binds the rw entries back, and Landlock's rules are additive,
- * so a path in both sets ends up writable. Only the user-space list check in
- * path_allowed() resolves a tie to read-only; the kernel layer must not, or a
- * "/dev" that a user happens to put in both sets would deny file-write* on
- * /dev and break 2>/dev/null for every command. */
 static int entry_cmp(const void *va, const void *vb)
 {
     const struct entry *a = va;
@@ -219,36 +171,19 @@ static size_t count_paths(const char **paths)
     return n;
 }
 
-/* Operations that are not path-scoped. This block is the equivalent of the
- * Linux side's seccomp allow-set, except inverted: (deny default) at the top
- * already refuses ptrace, mount, bpf, module loading, io_uring, keyring and
- * every other escape vector, so only the capabilities a shell genuinely needs
- * are listed. */
 static void emit_capabilities(struct sbuf *b)
 {
     sbuf_adds(b,
               "(allow process-exec)\n"
               "(allow process-fork)\n"
-              /* fork/exec/wait on our own children; not process-info* on others,
-               * which would be the macOS analogue of allowing ptrace. */
               "(allow process-info-pidinfo (target self))\n"
               "(allow signal)\n"
-              /* df / statfs. dyld's CacheFinder reads vfs.disk-space before
-               * anything else runs. */
               "(allow sysctl-read)\n"
               "(allow system-info)\n"
-              /* Without mach-lookup a command does not fail, it blocks until the
-               * tool's timeout kills it -- a sandbox denial that looks like a
-               * hang. */
               "(allow mach-lookup)\n"
               "(allow ipc-posix-shm)\n"
               "(allow pseudo-tty)\n"
-              /* The Linux seccomp filter does not block sockets, so allowing the
-               * network here is what keeps the two platforms equivalent. Denying
-               * it would be a behaviour change, not an alignment. */
               "(allow network-outbound network-inbound system-socket)\n"
-              /* Opening /dev/null, /dev/fd/N (process substitution) and the
-               * inherited stdio streams is not covered by the rw allow-list. */
               "(allow file-write* (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\")"
               " (literal \"/dev/stdin\") (literal \"/dev/tty\"))\n"
               "(allow file-write* (regex #\"^/dev/fd/\"))\n"
@@ -256,10 +191,6 @@ static void emit_capabilities(struct sbuf *b)
               "(allow file-read-metadata)\n");
 }
 
-/* Minimal set of paths a process needs before main() runs. Everything here was
- * found empirically from `log stream --predicate 'sender == "Sandbox"'`; a
- * strict read allow-list without it does not fail with EPERM, it aborts inside
- * dyld4::CacheFinder. */
 static void emit_read_baseline(struct sbuf *b)
 {
     sbuf_adds(b, "(allow file-read* (literal \"/\"))\n");
@@ -288,9 +219,6 @@ char *edc_seatbelt_build_profile(const char **ro_paths, const char **rw_paths, c
         char real[PATH_MAX];
         if (!realpath(rw_paths[i], real))
         {
-            /* Fail closed: an allow entry that does not resolve allows nothing.
-             * A typo here cannot open anything, which is why only deny entries
-             * are worth warning about (edc_sandbox_report_unresolved_paths). */
             continue;
         }
         entries[n].path = strdup(real);
@@ -317,8 +245,6 @@ char *edc_seatbelt_build_profile(const char **ro_paths, const char **rw_paths, c
 
     if (!strict_read)
     {
-        /* Relaxed read side: the write allow-list and the deny masks below are
-         * still exact, only reads are unrestricted. */
         sbuf_adds(&b, "(allow file-read*)\n");
     }
     else
@@ -341,9 +267,6 @@ char *edc_seatbelt_build_profile(const char **ro_paths, const char **rw_paths, c
                 sbuf_path(&b, "subpath", e->path);
                 sbuf_adds(&b, ")\n");
             }
-            /* A read-only path must revoke write even when a *shallower* rw
-             * entry already granted it (rw=/a, ro=/a/b ⇒ /a/b stays read-only).
-             * Emitted in depth order so a deeper rw re-grants it. */
             sbuf_adds(&b, "(deny file-write* ");
             sbuf_path(&b, "subpath", e->path);
             sbuf_adds(&b, ")\n");
@@ -352,8 +275,6 @@ char *edc_seatbelt_build_profile(const char **ro_paths, const char **rw_paths, c
     }
     free(entries);
 
-    /* Deny last, unconditionally: deny wins over any allow regardless of depth,
-     * which is why this block is outside the sorted list. */
     for (size_t i = 0; deny_paths && deny_paths[i]; i++)
     {
         char real[PATH_MAX];
@@ -374,13 +295,10 @@ char *edc_seatbelt_build_profile(const char **ro_paths, const char **rw_paths, c
         free(b.p);
         return NULL;
     }
-    /* Guarantee a non-NULL empty-string-owning pointer even with no rules. */
     if (!b.p)
         b.p = strdup("");
     return b.p;
 }
-
-/* ── probe ──────────────────────────────────────────────────────────────── */
 
 bool edc_seatbelt_probe(const char *profile, char **err)
 {
@@ -389,7 +307,6 @@ bool edc_seatbelt_probe(const char *profile, char **err)
     if (!profile)
         return false;
 
-    /* Safe: the helper is single-threaded (see sandbox_helper.c). */
     pid_t pid = fork();
     if (pid < 0)
     {
@@ -399,13 +316,12 @@ bool edc_seatbelt_probe(const char *profile, char **err)
     }
     if (pid == 0)
     {
-        /* Distinct exit codes so the parent can say WHY nothing started. */
         char *e = NULL;
         if (!edc_seatbelt_apply(profile, &e))
-            _exit(125); /* sandbox_init refused the profile itself */
+            _exit(125);
         free(e);
         execl("/usr/bin/true", "true", (char *)NULL);
-        _exit(127); /* profile applied, exec refused */
+        _exit(127);
     }
 
     int status = 0;
@@ -427,11 +343,6 @@ bool edc_seatbelt_probe(const char *profile, char **err)
     if (WIFSIGNALED(status))
         snprintf(msg, sizeof(msg), "profile cannot start a process (probe killed by signal %d)", WTERMSIG(status));
     else if (code == 125)
-        /* The usual cause is nesting: sandbox_init() is refused when the calling
-         * process is already confined, which is what happens when the helper is
-         * invoked from inside another sandbox (a build sandbox, an App
-         * Sandboxed app, an Xcode test). Worth spelling out -- the kernel's own
-         * message is only "Operation not permitted". */
         snprintf(msg, sizeof(msg),
                  "sandbox_init refused the profile -- already inside a sandbox? Seatbelt profiles cannot be nested");
     else

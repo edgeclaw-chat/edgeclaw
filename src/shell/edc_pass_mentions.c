@@ -9,31 +9,24 @@
 #include <string.h>
 #include <uv.h>
 
-/* 一次引用的上限。文件是**用户显式引用**的，所以给得比"模型自己 read"宽松一点，但仍然
- * 必须有界：一条消息炸掉上下文比少读两行严重得多。 */
 #define EDC_MENTION_MAX_TOKEN 4096
 #define EDC_MENTION_MAX_FILE_LINES 2000
 #define EDC_MENTION_MAX_FILE_BYTES (64 * 1024)
 #define EDC_MENTION_MAX_TOTAL_BYTES (128 * 1024)
-/* 目录清单的条数上限。清单是给模型判断"这个目录里有什么方向"的，不是内容本身：200 条足够，
- * 再多只是烧总预算（一个 Build 产物目录可以轻松上万条）。 */
 #define EDC_MENTION_MAX_DIR_ENTRIES 200
 
 struct mention_state
 {
     const struct edc_pass_ctx *ctx;
-    sds blocks; /* 这一遍累积出的正文（NULL = 还没有）；最后作为一条 part 追加 */
+    sds blocks;
     size_t total;
-    sds *seen; /* 已展开的 "safe#start-end"，同一载荷内去重 */
+    sds *seen;
     size_t nseen;
     size_t cseen;
 };
 
-/* Whitespace and the reference grammar itself live in edc_mention.h: the TUI paints
- * references with the same code, so the two cannot disagree about where one ends. */
 #define is_space edc_mention_is_space
 
-/* JSON 字符串里的最小转义（路径只可能出现 " 与 \ 与个别控制字符）。 */
 static sds json_escape(const char *s)
 {
     sds out = sdsempty();
@@ -67,8 +60,6 @@ static void mark_seen(struct mention_state *st, sds key /* 所有权转移 */)
     st->seen[st->nseen++] = key;
 }
 
-/* 与 read 工具的结果同形："Called the Read tool …" 头 + 正文。模型看到的就是
- * "用户引用了这个文件"，再拿到工具本来会给它的那一段。 */
 static sds block_header(const char *display, int start, int end)
 {
     sds j = json_escape(display);
@@ -86,7 +77,6 @@ static sds block_header(const char *display, int start, int end)
     return h;
 }
 
-/* 1 基、含两端的行切片；|end| < |start| 表示到文件结尾。 */
 static sds slice_lines(const char *content, int start, int end)
 {
     const char *p = content;
@@ -122,7 +112,6 @@ static sds slice_lines(const char *content, int start, int end)
     return sdsnewlen(begin, (size_t)(stop - begin));
 }
 
-/* 行数/字节上限。截断总是落在行边界上（除非文件本身没有换行）。 */
 static sds cap_content(sds content)
 {
     bool truncated = false;
@@ -160,7 +149,7 @@ struct list_ctx
 {
     sds out;
     int n;           /* 已写入的条目数 */
-    bool truncated;  /* 撞到 EDC_MENTION_MAX_DIR_ENTRIES */
+    bool truncated;
 };
 
 static void list_cb(const char *name, int type, void *userdata)
@@ -180,8 +169,6 @@ static sds failed_block(const char *display, const char *reason)
     return sdscatprintf(sdsempty(), "Read tool failed to read %s: %s", display, reason ? reason : "unknown error");
 }
 
-/* 读一个引用，返回一段 block（NULL = 什么都没加，例如重复引用）。
- * |safe| 已过沙箱/路径校验，|display| 是用户写的那个相对路径。 */
 static sds build_block(struct mention_state *st, const char *display, const char *safe, int start, int end)
 {
     sds body = NULL;
@@ -201,18 +188,12 @@ static sds build_block(struct mention_state *st, const char *display, const char
         if (lc.truncated)
             lc.out = sdscat(lc.out, "… [truncated]\n");
         body = lc.out;
-        /* A line range cannot apply to a LISTING: drop it, so the header below does not
-         * advertise an offset/limit the body does not honour (a model told "offset 2,
-         * limit 2" would read the listing as those lines). */
         start = 0;
         end = 0;
     }
     else
     {
         EdcError *err = NULL;
-        /* A pasted `@path` is user input, so the size is not something this process can
-         * trust: ceiling it before allocating (the mention block has its own, smaller cap
-         * further down anyway -- this one keeps a 10 GB file from being read at all). */
         sds content = edc_file_read_capped(safe, 8u * 1024u * 1024u, NULL, &err);
         if (!content)
         {
@@ -222,7 +203,6 @@ static sds build_block(struct mention_state *st, const char *display, const char
             return block;
         }
 
-        /* 二进制不附体：模型拿到一段乱码比拿到一行说明有害得多。 */
         const size_t probe = sdslen(content) < 512 ? sdslen(content) : 512;
         if (memchr(content, '\0', probe))
         {
@@ -247,7 +227,6 @@ static sds build_block(struct mention_state *st, const char *display, const char
     return block;
 }
 
-/* 解析 `path` / `path#12` / `path#12-20`。后缀不合法时整段当路径（文件名里可以有 '#'）。 */
 static void split_range(const char *tok, sds *base, int *start, int *end)
 {
     *start = 0;
@@ -285,7 +264,6 @@ static void split_range(const char *tok, sds *base, int *start, int *end)
     *end = (int)e;
 }
 
-/* 一个引用 → 一段 block。失败一律变成一行说明（输入照常执行）。 */
 static sds render_mention(struct mention_state *st, const char *token, size_t len)
 {
     if (len == 0 || len > EDC_MENTION_MAX_TOKEN)
@@ -311,8 +289,6 @@ static sds render_mention(struct mention_state *st, const char *token, size_t le
     }
     else
     {
-        /* No config (unit-test / embedding path): still resolve against the workdir, so a
-         * relative reference means what the user's session means by it. */
         if (st->ctx->workdir && st->ctx->workdir[0] && base[0] != '/')
             safe = edc_path_join(st->ctx->workdir, base, NULL);
         else
@@ -337,7 +313,6 @@ static sds render_mention(struct mention_state *st, const char *token, size_t le
     }
     mark_seen(st, key);
 
-    /* 整条消息的附加内容预算：超了就不再读，只说明一句。 */
     if (st->total >= EDC_MENTION_MAX_TOTAL_BYTES)
     {
         sds block = sdscatprintf(sdsempty(), "Read tool skipped %s: attachment budget exhausted", base);
@@ -365,23 +340,18 @@ static void append_block(struct mention_state *st, sds block)
     sdsfree(block);
 }
 
-/* 扫一遍载荷文本：去掉 `\@` 的反斜杠，把每次 `@引用` 展开成 block。 */
 static bool expand_payload(const struct edc_pass_ctx *ctx, struct edc_msg_payload *payload)
 {
     if (!payload || !payload->text || payload->text[0] == '\0')
         return true;
     if (!strchr(payload->text, '@'))
-        return true; /* 走开：绝大多数消息一个字节都不用复制 */
+        return true;
 
-    /* 预算按"载荷已有的附加内容 + 这一遍"算：passes 是按注册顺序跑的，前面的 pass
-     * 可能已经追加过消息。 */
     struct mention_state st = {.ctx = ctx, .blocks = NULL, .total = 0};
     for (int i = 0; i < payload->nparts; i++)
         st.total += sdslen(payload->parts[i].content);
 
     sds out = sdsempty();
-    /* |src| stays valid for the whole scan; |out| is built alongside and replaces
-     * payload->text only at the end, so every |p| still points into the original. */
     const char *src = payload->text;
     const char *p = src;
     while (*p)
@@ -393,18 +363,12 @@ static bool expand_payload(const struct edc_pass_ctx *ctx, struct edc_msg_payloa
             continue;
         }
 
-        /* A reference (`@path`, `@"my file.txt"`, …): edc_mention_parse owns where it ends
-         * and what it names -- quotes are delimiters there, exactly as everywhere else.
-         * The TEXT keeps the bytes the user typed (including the quotes and any trailing
-         * punctuation the reference gave back). */
         if (*p == '@' && (p == src || is_space(p[-1])))
         {
             sds token = NULL;
             const size_t mlen = edc_mention_parse(src, (size_t)(p - src), &token, NULL);
             if (mlen > 0 && token)
             {
-                /* render_mention takes the token to resolve; it may also carry a `#range`
-                 * suffix, which split_range() understands. */
                 append_block(&st, render_mention(&st, token, sdslen(token)));
             }
             sdsfree(token);
@@ -423,8 +387,6 @@ static bool expand_payload(const struct edc_pass_ctx *ctx, struct edc_msg_payloa
     sdsfree(payload->text);
     payload->text = out;
 
-    /* 这一遍的所有引用合成**一条**消息（块之间空行分隔）：模型看到的顺序就是
-     * 用户文本 -> 这些读取结果。想拆成多条就多加几个 add_part。 */
     if (st.blocks)
     {
         edc_msg_payload_add_part(payload, EDC_MSG_USER, true, st.blocks);
@@ -444,7 +406,6 @@ bool edc_pass_mentions(const struct edc_pass_ctx *ctx, edc_ast *ast, sds *out_er
     if (!ctx || !ast)
         return true;
 
-    /* 每个"消息载荷"走同一条路：MESSAGE 节点一条，SHELL 每个 stage 一条。 */
     if (ast->kind == EDC_AST_MESSAGE)
         return expand_payload(ctx, &ast->message);
 

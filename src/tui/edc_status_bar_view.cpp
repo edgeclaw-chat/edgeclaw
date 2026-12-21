@@ -19,12 +19,9 @@ namespace edc::ui
 namespace
 {
 
-// Footer glyphs now come from edc_icons.hpp (nerd by default, ASCII fallback on
-// terminals without a Nerd Font). Short local aliases keep the render code terse;
-// they are resolved per call so EDGECLAW_ICONS is honoured.
 const char *FolderIcon()
 {
-    return icons::Icon(icons::Id::Folder); // nf-fa-folder: present in MesloLGS NF
+    return icons::Icon(icons::Id::Folder);
 }
 const char *SandboxOnIcon()
 {
@@ -51,14 +48,8 @@ const char *CacheIcon()
     return icons::Icon(icons::Id::Cache);
 }
 
-// A group folds when its context exceeds context_window - reserve. Mirror the kernel's
-// EDC_FOLD_RESERVE_TOKENS here (the TUI must not include kernel headers) so the ctx field can
-// warn when the context is near that water line.
 constexpr long long kFoldReserveTokens = 16384;
 
-// Replace a leading $HOME with "~" so a deep directory stays readable in the
-// one-line footer. Falls back to the raw path when HOME is unset or the path is
-// not under it.
 std::string ShortenHome(const char *path)
 {
     if (!path || !*path)
@@ -73,8 +64,6 @@ std::string ShortenHome(const char *path)
     return path;
 }
 
-// Compact token count, matching the sidebar's own formatter (edc_task_widget.cpp):
-// 942 -> "942", 12345 -> "12.3k", 1250000 -> "1.2M", 2000 -> "2k" (the ".0" is trimmed).
 std::string CompactTokens(long long n)
 {
     if (n <= 0)
@@ -94,11 +83,11 @@ std::string CompactTokens(long long n)
     std::string s(buf);
     const std::string trailing = std::string(".0") + suffix;
     if (s.size() > trailing.size() && s.compare(s.size() - trailing.size(), trailing.size(), trailing) == 0)
-        s.erase(s.size() - trailing.size(), 2); // drop the ".0", keep the suffix
+        s.erase(s.size() - trailing.size(), 2);
     return s;
 }
 
-} // namespace
+}
 
 StatusBarView::StatusBarView(std::shared_ptr<const model::SessionModel> session,
                              std::shared_ptr<const port::ITerminalInfo> terminal,
@@ -133,8 +122,6 @@ void StatusBarView::SetHint(std::string hint)
 
 std::string StatusBarView::LeftText(const std::string &dir, const std::string &hint)
 {
-    // While a hint is up it REPLACES the working directory (same left corner, no extra
-    // run), so the footer keeps exactly the same shape.
     if (!hint.empty())
         return " " + hint;
     return std::string(" ") + FolderIcon() + " " + dir;
@@ -152,8 +139,6 @@ std::string StatusBarView::ContextText(long long used, bool estimated, int windo
 {
     if (used <= 0)
         return "";
-    // Near the fold water line (context_window - reserve), use the warning glyph; otherwise the
-    // normal context glyph. A non-positive/unknown window never warns.
     const bool near_fold = window > 0 && used >= static_cast<long long>(window) - kFoldReserveTokens;
     std::string s = std::string(near_fold ? CtxHighIcon() : CtxIcon()) + " " + (estimated ? "~" : "") +
                     CompactTokens(used);
@@ -166,7 +151,6 @@ std::string StatusBarView::CacheText(long long prompt, long long cached)
 {
     if (prompt <= 0 || cached <= 0)
         return "";
-    // A provider may over-report cached tokens; clamp so the rate never exceeds 100%.
     if (cached > prompt)
         cached = prompt;
     const double rate = 100.0 * static_cast<double>(cached) / static_cast<double>(prompt);
@@ -179,15 +163,12 @@ std::vector<StatusBarView::Field> StatusBarView::RightFields(int pane_width, con
                                                              const std::string &model, const std::string &cache,
                                                              const std::string &ctx, bool sandbox_on)
 {
-    // Right end: model, cache, context, sandbox. Each field has an icon (semantically coloured)
-    // and text (normal ink). As the pane narrows, drop fields from the front -- model first, then
-    // cache, then ctx -- and never drop the sandbox (the one safety report).
     std::vector<Field> fields;
     if (!model.empty())
         fields.push_back({ModelIcon(), model});
     if (!cache.empty())
     {
-        std::string text = cache.substr(std::string(CacheIcon()).size()); // drop the glyph
+        std::string text = cache.substr(std::string(CacheIcon()).size());
         if (!text.empty() && text[0] == ' ')
             text.erase(text.begin());
         fields.push_back({CacheIcon(), text});
@@ -197,7 +178,7 @@ std::vector<StatusBarView::Field> StatusBarView::RightFields(int pane_width, con
         const bool warn = ctx.find(CtxHighIcon()) != std::string::npos;
         std::string text = ctx.substr(warn ? std::string(CtxHighIcon()).size() : std::string(CtxIcon()).size());
         if (!text.empty() && text[0] == ' ')
-            text.erase(text.begin()); // the single space ContextText puts after the glyph
+            text.erase(text.begin());
         fields.push_back({warn ? CtxHighIcon() : CtxIcon(), text, warn});
     }
     fields.push_back({sandbox_on ? SandboxOnIcon() : SandboxOffIcon(), "", false, sandbox_on, !sandbox_on});
@@ -210,13 +191,13 @@ std::vector<StatusBarView::Field> StatusBarView::RightFields(int pane_width, con
         {
             width += ::ftxui::string_width(fields[i].icon);
             if (!fields[i].text.empty())
-                width += 1 + ::ftxui::string_width(fields[i].text); // the space after the icon
+                width += 1 + ::ftxui::string_width(fields[i].text);
             if (i > 0)
-                width += 2; // two-space separator
+                width += 2;
         }
         if (width <= budget)
             break;
-        fields.erase(fields.begin()); // drop the front field (model, then cache, then ctx)
+        fields.erase(fields.begin());
     }
     return fields;
 }
@@ -239,10 +220,6 @@ std::string StatusBarView::RightText(int pane_width, const std::string &left, co
 
 std::string StatusBarView::CurrentDir() const
 {
-    /* The active session's bound working directory (what the model is told via
-     * {{cwd}} and where tools run), cached from the last applied snapshot so the
-     * footer never reads the store; fall back to the process launch directory
-     * when the session is unbound, or before the first snapshot lands. */
     const std::string &bound = session_->workdir();
     if (!bound.empty())
         return ShortenHome(bound.c_str());
@@ -257,7 +234,6 @@ std::string StatusBarView::CurrentDir() const
     const bool sandbox_on = sandbox_enabled_();
     const std::string cache = CacheText(cache_prompt_, cache_hit_);
     const std::string ctx = ContextText(ctx_tokens_, ctx_estimated_, context_window_ ? context_window_() : 0);
-    // Fake a short left text of |left_width| so the same drop policy applies to the caller's row.
     const std::string left(left_width, 'x');
     const auto fields = RightFields(pane_w, left, model_, cache, ctx, sandbox_on);
 
@@ -279,10 +255,8 @@ std::string StatusBarView::CurrentDir() const
     const auto &pal = style::palette();
 
     const std::string dir = CurrentDir();
-    // The recovery marker (from the launcher's env var) leads the footer when set.
     const bool recovery = std::getenv("EDGECLAW_RECOVERY") && std::getenv("EDGECLAW_RECOVERY")[0];
 
-    // Width budget for the right end: the chat pane minus the left text and the split gutter.
     const std::string left_text = recovery ? " RECOVERY ·" + LeftText(dir, hint_) : LeftText(dir, hint_);
     const int pane_w = terminal_->width() - sidebar_width_() - 2;
     const bool sandbox_on = sandbox_enabled_();
@@ -290,8 +264,6 @@ std::string StatusBarView::CurrentDir() const
     const std::string ctx = ContextText(ctx_tokens_, ctx_estimated_, context_window_ ? context_window_() : 0);
     const auto fields = RightFields(pane_w, left_text, model_, cache, ctx, sandbox_on);
 
-    // Regular footer icons use the theme accent; only real state changes (sandbox on/off, ctx
-    // near fold) use their semantic colours. Text stays normal foreground ink.
     const ::ftxui::Color &chrome_icon = pal.accent;
     ::ftxui::Elements out;
     if (recovery)
@@ -316,4 +288,4 @@ std::string StatusBarView::CurrentDir() const
     return ::ftxui::hbox(std::move(out));
 }
 
-} // namespace edc::ui
+}

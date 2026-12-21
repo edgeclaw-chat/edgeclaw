@@ -5,14 +5,6 @@
 
 #define DESC_MAX EDC_TASK_DESC_MAX
 
-/* ── Quoted regions ───────────────────────────────────────────
- *
- * Quotes and escapes follow BASH: see the quoting block below for the rules (and for
- * why the old Python escapes had to go). The one EdgeClaw addition is `{{…}}`
- * interpolation: `"…"` / `"""…"""` interpolate; the raw and ANSI-C forms do not.
- * Not implemented: adjacent literal concatenation (`"a" "b"`), which nothing here
- * needs. */
-
 static int hex_digit(char c)
 {
     if (c >= '0' && c <= '9')
@@ -24,24 +16,6 @@ static int hex_digit(char c)
     return -1;
 }
 
-/* ── Quoting: bash's rules, not Python's ───────────────────────────────
- *
- *   '…'        RAW. Every byte is copied; a backslash is just a backslash.
- *              bash has no escape inside single quotes at all, and `\'` does not
- *              exist (to get a quote inside, close and reopen: 'it'\''s').
- *   "…"        literal except `\"`, `\\` and `\<newline>` (line continuation).
- *              That is the complete bash list once `$`/backtick expansion is out
- *              of the picture -- and this layer never expands anything. A plain
- *              `\n` here is therefore TWO characters, exactly as in bash.
- *   '''…'''    ANSI-C, the in-tree alias of bash's `$'…'` (see ansi_c_escape).
- *   $'…'       the same thing, spelled the way bash spells it.
- *   """…"""    `"…"` rules with the body allowed to hold a bare `"`.
- *
- * The previous implementation decoded Python escapes (`\n`, `\t`, `\xNN`) in BOTH
- * plain quote kinds, so `'a\nb'` produced a newline -- something bash never does.
- */
-
-/* Append |cp| as UTF-8 (used by \u / \U). Invalid values become '?'. */
 static void append_codepoint(sds *out, unsigned long cp)
 {
     if (cp <= 0x7F)
@@ -79,12 +53,9 @@ static void append_codepoint(sds *out, unsigned long cp)
     }
 }
 
-/* |*pp| points at a backslash inside an ANSI-C region ($'…' / '''…'''): append what
- * it names and move past the whole escape. The table is bash's; an unknown escape
- * keeps its backslash (`$'\q'` -> `\q`), again as bash does. */
 static void ansi_c_escape(sds *out, const char **pp)
 {
-    const char *q = *pp + 1; /* the escaped character */
+    const char *q = *pp + 1;
     switch (*q)
     {
     case 'n': *out = sdscatlen(*out, "\n", 1); *pp = q + 1; return;
@@ -134,7 +105,7 @@ static void ansi_c_escape(sds *out, const char **pp)
     default: break;
     }
 
-    if (*q >= '0' && *q <= '7') /* \0NNN: up to three octal digits */
+    if (*q >= '0' && *q <= '7')
     {
         int v = 0;
         int used = 0;
@@ -149,7 +120,7 @@ static void ansi_c_escape(sds *out, const char **pp)
         return;
     }
 
-    *out = sdscatlen(*out, "\\", 1); /* unknown escape: the backslash stays */
+    *out = sdscatlen(*out, "\\", 1);
     *pp = q;
 }
 
@@ -157,13 +128,9 @@ typedef enum
 {
     EDC_Q_RAW,    /* '…'            */
     EDC_Q_DOUBLE, /* "…"            */
-    EDC_Q_ANSI,   /* '''…''' / $'…' */
+    EDC_Q_ANSI,
 } edc_quote_mode;
 
-/* Scan the region that opens at |s| (|opener| = how many copies of the quote
- * character open it: 1 or 3). Returns the value with the delimiters removed
- * (caller frees) and stores the position just past the closing delimiter in
- * |*end_out|; NULL when the region never closes. */
 static sds scan_region(const char *s, edc_quote_mode mode, int opener, const char **end_out)
 {
     const char q = s[0];
@@ -200,7 +167,7 @@ static sds scan_region(const char *s, edc_quote_mode mode, int opener, const cha
                 p += 2;
                 continue;
             }
-            if (p[1] == '\n') /* line continuation: both characters vanish */
+            if (p[1] == '\n')
             {
                 p += 2;
                 continue;
@@ -219,7 +186,6 @@ sds edc_cmd_unquote(const char *s, const char **end_out)
     if (!s || !end_out)
         return NULL;
 
-    /* `$'…'`: ANSI-C quoting -- bash's only escape-carrying form. */
     if (s[0] == '$' && s[1] == '\'')
         return scan_region(s + 1, EDC_Q_ANSI, 1, end_out);
 
@@ -227,7 +193,7 @@ sds edc_cmd_unquote(const char *s, const char **end_out)
     {
         if (strncmp(s, "\"\"\"", 3) == 0)
             return scan_region(s, EDC_Q_DOUBLE, 3, end_out);
-        if (strncmp(s, "'''", 3) == 0) /* in-tree alias of $'…' */
+        if (strncmp(s, "'''", 3) == 0)
             return scan_region(s, EDC_Q_ANSI, 3, end_out);
     }
 
@@ -248,7 +214,6 @@ void edc_cmd_parse_task_opts(sds arg, struct edc_cmd_task_opts *opts)
 
     sds remaining = sdsnew(arg);
 
-    /* detect trailing & (background) */
     if (sdslen(remaining) > 0 && remaining[sdslen(remaining) - 1] == '&')
     {
         opts->bg = true;
@@ -256,29 +221,12 @@ void edc_cmd_parse_task_opts(sds arg, struct edc_cmd_task_opts *opts)
         sdstrim(remaining, " \t");
     }
 
-    /*
-     * Input extraction follows bash's quote grammar:
-     *   - argument starts with """ / ''' / $': that whole block, which may span
-     *     multiple lines, is taken as the input (up to the closing 
-     *     delimiter); anything after it is parsed for flags.
-     *   - argument starts with a single '"' or '\'': that quoted chunk is the
-     *     input, and everything after its closing quote is parsed for flags.
-     *   - otherwise the entire remainder is the input verbatim, so pasted
-     *     text that merely contains quotes (e.g. JSON) is never truncated;
-     *     flags are not scanned in this mode.
-     * Escapes follow bash (see the quoting block above): the plain quotes carry none, the
-     * ANSI-C forms do, and "literal" also means "do not interpolate {{…}}".
-     */
     char *s = remaining;
     while (*s == ' ' || *s == '\t')
         s++;
 
     bool input_consumed = false;
 
-    /* A quoted region opens the argument; everything after its closing delimiter is the
-     * option area. An unterminated region is not one -- the whole text stays the input,
-     * which is what pasted text relies on. `'…'`, the ANSI-C forms (`'''…'''`, `$'…'`)
-     * are literal: no {{…}} interpolation. `"…"` and `"""…"""` interpolate. */
     if (*s == '"' || *s == '\'' || (*s == '$' && s[1] == '\''))
     {
         const char *end = NULL;
@@ -293,23 +241,16 @@ void edc_cmd_parse_task_opts(sds arg, struct edc_cmd_task_opts *opts)
     }
     if (!input_consumed)
     {
-        /* unbalanced quotes / no leading quote: the whole text is the input */
         opts->input = sdsdup(remaining);
         sdsfree(remaining);
         remaining = NULL;
     }
 
-    /* build desc: first DESC_MAX UTF-8 chars of input, truncated with "..." */
     if (opts->input)
     {
         opts->desc = edc_str_utf8_truncate(opts->input, DESC_MAX, true);
     }
 
-    /* Parse flags from remaining. The block runs even when `remaining` is an
-     * empty sds (which happens once a quoted input has consumed the whole
-     * argument); the token loop is a no-op then, but `remaining` still has to
-     * be released — the old `sdslen(...) > 0` guard skipped the free and leaked
-     * one sds per such parse. */
     if (remaining)
     {
         sds work = sdsdup(remaining);
@@ -327,7 +268,6 @@ void edc_cmd_parse_task_opts(sds arg, struct edc_cmd_task_opts *opts)
                 p += 4;
                 continue;
             }
-            /* --new-group: open a group of its own. Not a prefix of --bg nor --group. */
             if (strncmp(p, "--new-group", 11) == 0 && (p[11] == ' ' || p[11] == '\0'))
             {
                 opts->new_group = true;
@@ -350,24 +290,15 @@ void edc_cmd_parse_task_opts(sds arg, struct edc_cmd_task_opts *opts)
                 }
                 continue;
             }
-            /* `-g/--group <id>` is consumed here only to keep this legacy parser's
-             * input/desc extraction working; it produces NO group value. The modern
-             * input pipeline parses shell options into an AST and resolves the named
-             * group to a target_group pointer before spawn (edc_interp.c). A second,
-             * text-shaped group channel in this struct is what made `--group` parse
-             * but do nothing -- do not add it back. */
             if (strncmp(p, "--group ", 8) == 0 || strncmp(p, "-g ", 3) == 0)
             {
                 p += (p[1] == '-') ? 8 : 3;
                 while (*p == ' ')
                     p++;
                 while (*p && *p != ' ')
-                    p++; /* skip the value */
+                    p++;
                 continue;
             }
-            /* Anything else unrecognized is recorded, not skipped: the caller refuses the
-             * line (option area = options only; see edc_cmd_task_opts.unknown_option). The
-             * first one is kept for the message. */
             {
                 char *start = p;
                 while (*p && *p != ' ')
@@ -398,12 +329,6 @@ void edc_cmd_task_opts_free(struct edc_cmd_task_opts *opts)
     memset(opts, 0, sizeof(*opts));
 }
 
-/* ── the shell-line option vocabulary (one table, see edc_cmd_parse.h) ──────── */
-
-/* Mirrors the TK_OPT / TK_OPTARG rules in edc_lex.l. When an option is added there, it
- * belongs here too -- otherwise the popup would offer what the lexer rejects, or stay
- * silent about what it accepts. The text stops at the argument shape so completion can
- * leave a space behind it ("-d " and not "-d <task>"). */
 static const struct
 {
     const char *text;

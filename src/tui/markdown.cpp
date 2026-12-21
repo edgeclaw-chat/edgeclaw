@@ -39,9 +39,6 @@ struct Builder
     virtual void AddBlock(Element /*e*/)
     {
     }
-    // A hard line break in inline content: markdown's two trailing spaces, or a backslash
-    // before the newline. Only a block that lays inline content out as a flow has anything
-    // to do here; a block that draws one line regardless (a table cell) leaves it empty.
     virtual void BreakInline()
     {
     }
@@ -66,9 +63,6 @@ struct RootB : Builder
 struct ParaB : Builder
 {
     Elements words;
-    /* Runs already ended by a hard break. Empty for the common single-line paragraph, so
-     * Finish() returns exactly what it always did and nothing about ordinary rendering
-     * changes -- only a paragraph that actually contains a hard break takes the vbox path. */
     std::vector<Elements> lines;
 
     void AddInline(Element e) override
@@ -90,8 +84,6 @@ struct ParaB : Builder
         }
         lines.push_back(std::move(words));
         words.clear();
-        /* A hard break at the very END of a paragraph ends a line, it does not open a new
-         * one: without this the vbox would draw a trailing blank row. */
         while (!lines.empty() && lines.back().empty())
             lines.pop_back();
         if (lines.empty())
@@ -108,9 +100,6 @@ struct HeadingB : ParaB
     int level = 1;
     Element Finish() override
     {
-        /* A heading is one banner line. md4c does not emit a break inside an ATX heading, but
-         * if one ever arrived the text before it must not vanish into `lines`, which this
-         * Finish() never looks at: fold the runs back into one line, in order. */
         if (!lines.empty())
         {
             Elements all;
@@ -122,11 +111,6 @@ struct HeadingB : ParaB
             words = std::move(all);
             lines.clear();
         }
-        // Heading colors come from the central palette (edc_style.hpp), which an
-        // imported vim colorscheme can replace wholesale: every ATX level keeps its
-        // markdown prefix ("## ", "### ", ...) and h1 is a banner whose background
-        // only hugs the text. Each level 1..6 has its own role, so a theme that defines
-        // markdownH1..markdownH6 shows six distinct heading colours.
         const auto &pal = style::palette();
         Color c;
         switch (level)
@@ -146,15 +130,13 @@ struct HeadingB : ParaB
         case 5:
             c = pal.md_h5;
             break;
-        default: // 6 and deeper
+        default:
             c = pal.md_h6;
             break;
         }
         Elements els;
         if (level == 1)
         {
-            // Band padding: words were given the banner background while the
-            // inline text was built (State::h1); pad the two ends here.
             els.push_back(text(" ") | bgcolor(pal.md_h1_bg));
             for (auto &w : words)
                 els.push_back(std::move(w));
@@ -168,7 +150,6 @@ struct HeadingB : ParaB
         }
         words.clear();
         Element head = hflow(std::move(els)) | bold | color(c);
-        // Blank line above and below, so the banner breathes in the flow.
         return vbox({text(""), std::move(head), text("")});
     }
 };
@@ -176,7 +157,7 @@ struct HeadingB : ParaB
 struct CodeB : Builder
 {
     std::string buf;
-    std::string lang; // fenced-code info string; empty for indented/unlabelled blocks
+    std::string lang;
 
     void AddText(std::string_view s)
     {
@@ -185,12 +166,7 @@ struct CodeB : Builder
 
     Element Finish() override
     {
-        // Fenced code shares ONE painting path with tool output: HighlightedCode
-        // tokenises with tree-sitter, applies SyntaxColor per semantic group,
-        // paints unified-diff row backgrounds, and falls back to a single colour
-        // for unknown languages. The two-space gutter is its |indent| argument.
         Element body = HighlightedCode(buf, lang.empty() ? nullptr : lang.c_str(), "  ");
-        // Blank lines above and below keep the borderless block readable.
         return vbox({text(""), std::move(body), text("")});
     }
 };
@@ -231,8 +207,6 @@ struct LiB : Builder
     }
     void BreakInline() override
     {
-        // The item's inline content lives in a lazily created ParaB, so the break belongs to
-        // that paragraph: it splits the item's own text, it does not end the item.
         if (!current_para)
             current_para = std::make_unique<ParaB>();
         current_para->BreakInline();
@@ -278,8 +252,6 @@ struct ListB : Builder
     }
 };
 
-// Pad a table cell with one space on each side so adjacent columns don't run
-// into each other.
 Element PadTableCell(Element cell)
 {
     auto gap_x = emptyElement() | size(WIDTH, EQUAL, 1);
@@ -302,8 +274,6 @@ struct TableB : Builder
         t.SelectAll().DecorateCells(PadTableCell);
         if (head_end > 0)
         {
-            // The header row wears its own role, so it reads as a label rather than
-            // just another bold row. Imported themes pick a bright attention tint here.
             t.SelectRow(0).DecorateCells(color(pal.md_table_head));
             t.SelectRow(0).Decorate(bold);
             t.SelectRow(0).SeparatorHorizontal(LIGHT, color(pal.md_table_head));
@@ -320,17 +290,13 @@ struct State
 {
     std::vector<std::unique_ptr<Builder>> stack;
     Style style;
-    bool h1 = false; // currently inside an ATX level-1 heading (banner).
-    // Width the element tree will be laid out at, or 0 when unknown. See
-    // RenderMarkdown() and AddWord().
+    bool h1 = false;
     int wrap_cols = 0;
     Builder &top()
     {
         return *stack.back();
     }
 
-    // Inter-word space: uncolored normally, but inside an h1 banner the
-    // space cell must keep the banner background so the band is continuous.
     Element GapSpace()
     {
         if (h1)
@@ -341,11 +307,6 @@ struct State
     Element StyledWord(std::string s)
     {
         const auto &pal = style::palette();
-        // A code span whose whole text IS a scheduler state name ("`COMPLETED`") is a state,
-        // not code: colour it by the state and drop the chip background. That is how
-        // `/task list` stays scannable by colour without a single new piece of markup -- the
-        // span is ordinary inline code, the renderer just reads what it says. Computed before
-        // the string is moved into the text element.
         const bool state_span = style.code && style::IsTaskStateName(s);
         const ::ftxui::Color state_color = state_span ? style::TaskStateColor(pal, s) : pal.md_code_inline;
         Element e = text(std::move(s));
@@ -365,10 +326,6 @@ struct State
         return e;
     }
 
-    // Hand one word to the current block, normally as a single flow item. A word that cannot
-    // fit on a line of its own -- an unbroken CJK run, a long URL or path -- is instead broken
-    // between code points, one item each, so the flow can wrap there: a flow only breaks
-    // *between* its children, so otherwise the word overflows the box and is clipped.
     void AddWord(const std::string &word)
     {
         if (wrap_cols > 0 && StringWidth(word) > wrap_cols)
@@ -405,11 +362,6 @@ int on_enter_block(MD_BLOCKTYPE type, void *det, void *ud)
         break;
     case MD_BLOCK_CODE: {
         auto code = std::make_unique<CodeB>();
-        // Per CommonMark, the FIRST token of the info string is the language;
-        // anything after it (linenums, title=..., {...}) is an optional argument.
-        // Taking the whole string would make "```cpp linenums" an unknown lang
-        // and silently drop highlighting. md4c does not NUL-terminate, so bound
-        // the scan by lang.size.
         const auto *cd = static_cast<const MD_BLOCK_CODE_DETAIL *>(det);
         if (cd && cd->lang.text && cd->lang.size) {
             size_t n = 0;
@@ -575,11 +527,6 @@ int on_text(MD_TEXTTYPE type, const MD_CHAR *txt, MD_SIZE sz, void *ud)
         return 0;
     }
 
-    // Inline code: keep the whole span in ONE text element so multi-word
-    // code (e.g. `bazel build`) renders as a single continuous Monokai chip
-    // instead of one highlight block per word. (An over-wide span is still
-    // broken up by AddWord, but the pieces stay adjacent so the chip reads as
-    // one block.)
     if (s->style.code)
     {
         s->AddWord(std::string(sv));
@@ -588,15 +535,11 @@ int on_text(MD_TEXTTYPE type, const MD_CHAR *txt, MD_SIZE sz, void *ud)
 
     if (type == MD_TEXT_BR)
     {
-        /* A hard break is a real line break: two trailing spaces (or a backslash) mean "end
-         * this line", and rendering it as a space collapsed poems, addresses and any
-         * hand-aligned text into one run. */
         s->top().BreakInline();
         return 0;
     }
     if (type == MD_TEXT_SOFTBR)
     {
-        /* A soft break is only a newline in the SOURCE; markdown says it is a space. */
         s->top().AddInline(s->GapSpace());
         return 0;
     }
@@ -616,18 +559,8 @@ int on_text(MD_TEXTTYPE type, const MD_CHAR *txt, MD_SIZE sz, void *ud)
     return 0;
 }
 
-} // namespace
+}
 
-/* md4c consumes a line-start `[label]:` as a LINK REFERENCE DEFINITION and emits no text
- * for it. Our own generated material collides with that syntax: JOIN dep output is spliced
- * into the task input as `[subtask X result]:` blocks, and in `/task status` only the FIRST
- * header survives -- the first trails `- **input**: ` on the same line (inline text), while
- * the 2nd/3rd start their own line and vanish along with their output.
- *
- * Escape the opening `[` of any line that looks like a reference definition (up to 3 leading
- * spaces, `[label]:`), so md4c draws the label literally. This text is display DATA, not a
- * real link definition; a chat bubble has nothing to gain from silently dropping it. Done on
- * a copy so the caller's buffer is untouched. */
 static std::string EscapeLeadingRefDefinitions(std::string_view md)
 {
     std::string out;
@@ -649,9 +582,6 @@ static std::string EscapeLeadingRefDefinitions(std::string_view md)
             if (close != std::string_view::npos && close > indent + 1)
             {
                 const std::string_view label = line.substr(indent + 1, close - indent - 1);
-                /* A reference label cannot contain brackets. Anything else after `]:` is
-                 * left alone -- escaping the `[` already stops md4c treating the line as a
-                 * definition, and the rest renders as ordinary text. */
                 if (label.find('[') == std::string_view::npos && label.find(']') == std::string_view::npos)
                     escape = true;
             }
@@ -694,35 +624,9 @@ Element RenderMarkdown(std::string_view md, int wrap_cols)
     int rc = md_parse(safe.data(), static_cast<MD_SIZE>(safe.size()), &parser, &st);
     Element body = (rc != 0) ? text(safe) : st.stack.front()->Finish();
 
-    /* Give every plain-text cell an explicit foreground from the active palette.
-     *
-     * Raw markdown words are emitted as bare text() with no colour, so they used to
-     * inherit the terminal's default foreground. The message bubble behind them,
-     * however, IS painted -- with style::palette().pane_bg. On a light terminal the
-     * terminal's dark default foreground landed on a dark pane (or vice versa), and
-     * body text became nearly invisible while only the explicitly-coloured tokens
-     * (headings, code, links) stayed readable. Painting the default here, as the
-     * OUTERMOST colour, is safe: ftxui's color() decorator sets the cell colour before
-     * rendering its child, so the first/inner colour wins -- every inner highlight
-     * (code, link, heading, table head) still overrides this default. Cells with no
-     * inner colour get pal.text, which the palette guarantees contrasts with pane_bg. */
     return body | color(style::palette().text);
 }
 
-/* Row-level diff background: an added/removed line is tagged by a DIFF_PLUS /
- * DIFF_MINUS span that covers the whole line (the tree-sitter `addition` /
- * `deletion` node). Return the matching background colour, or an uninitialised
- * caller-owned flag = false when the line is ordinary source.
- *
- * At 256 colours the palette's GitHub tints quantise to nearly the same grey
- * rung as the pane (rgb(24,38,30) and rgb(36,25,28) both land on xterm 234), so
- * added and removed rows become indistinguishable. Use dedicated saturated
- * xterm colours there instead. Build them from explicit Palette256 indices, not
- * Color::RGB(): ftxui snaps RGB to the nearest xterm entry at construction, and
- * a dark green like #002900 lands on xterm 233 -- a grey the pane swallows,
- * leaving only the red rows visible. DarkGreen (22) and DarkRed (52) are real
- * red/green rungs. The truecolor path keeps the palette -- and any theme
- * override -- untouched. */
 static bool diff_row_bg(const edc_syntax_result &hl, size_t line_start, size_t line_end,
                         const style::Palette &pal, ::ftxui::Color *out)
 {
@@ -731,14 +635,12 @@ static bool diff_row_bg(const edc_syntax_result &hl, size_t line_start, size_t l
         const edc_syntax_span &sp = hl.spans[s];
         if (sp.group != EDC_SYNTAX_DIFF_PLUS && sp.group != EDC_SYNTAX_DIFF_MINUS)
             continue;
-        /* The line's own '+' / '-' marker is inside this span; require the span
-         * to start at or before the line's first byte and cover most of it. */
         if (sp.start_byte <= line_start && sp.end_byte >= line_end)
         {
             const bool added = sp.group == EDC_SYNTAX_DIFF_PLUS;
             if (theme::GetColorSupport() == ::ftxui::Terminal::Color::Palette256)
-                *out = added ? ::ftxui::Color(::ftxui::Color::Palette256::DarkGreen)  // xterm 22
-                             : ::ftxui::Color(::ftxui::Color::Palette256::DarkRed);   // xterm 52
+                *out = added ? ::ftxui::Color(::ftxui::Color::Palette256::DarkGreen)
+                             : ::ftxui::Color(::ftxui::Color::Palette256::DarkRed);
             else
                 *out = added ? pal.diff_add_bg : pal.diff_del_bg;
             return true;
@@ -747,13 +649,10 @@ static bool diff_row_bg(const edc_syntax_result &hl, size_t line_start, size_t l
     return false;
 }
 
-/* A language tag may be "diff:<src>" (emitted by edit_file): the outer "diff"
- * grammar supplies row backgrounds, while <src> re-parses each +/- line for
- * token colours, so the code inside a diff keeps its source syntax colours. */
 struct HighlightLang
 {
     const char *outer;
-    const char *inner; /* NULL when the tag is a plain language */
+    const char *inner;
 };
 static HighlightLang parse_highlight_lang(const char *tag)
 {
@@ -769,9 +668,6 @@ static HighlightLang parse_highlight_lang(const char *tag)
     return {tag, NULL};
 }
 
-/* Token spans for one code line, from the inner (source) grammar. Returns false
- * when the inner language is unregistered or produces no spans. |marker_len| is
- * the number of leading bytes (the '+' / '-') to skip before parsing. */
 static bool inner_line_spans(std::string_view line, size_t marker_len, const char *lang,
                              std::vector<std::pair<size_t, size_t>> *ranges,
                              std::vector<const char *> *groups)
@@ -813,8 +709,6 @@ Element HighlightedCode(std::string_view code, const char *lang, const char *ind
         }
         else
         {
-            // Cut at span byte boundaries within this line; ftxui lays out each
-            // fragment by display width, so no manual byte->cell maths is needed.
             std::vector<size_t> cuts{0, line.size()};
             struct H { size_t lo, hi; const char *group; };
             std::vector<H> hits;
@@ -829,10 +723,6 @@ Element HighlightedCode(std::string_view code, const char *lang, const char *ind
                 hits.push_back({lo, hi, edc_syntax_group_name(sp.group)});
                 cuts.push_back(lo); cuts.push_back(hi);
             }
-            /* In a diff:<src> block, re-parse +/- line bodies with the source
-             * grammar so keywords/strings/numbers keep their source colours.
-             * These inner spans are narrower than the whole-row diff span, so
-             * the innermost-wins selection below picks them for the tokens. */
             if (tags.inner && !line.empty() &&
                 (line[0] == '+' || line[0] == '-' || line[0] == ' '))
             {
@@ -858,25 +748,18 @@ Element HighlightedCode(std::string_view code, const char *lang, const char *ind
                     if (h.lo <= lo && h.hi >= hi &&
                         (h.lo > blo || (h.lo == blo && h.hi < bhi)))
                     { group = h.group; blo = h.lo; bhi = h.hi; }
-                /* tree-sitter-diff tags the marker of an empty +/- line only as
-                 * diff.plus/minus (no punctuation token), while a non-empty
-                 * line's marker also gets punctuation. Force the one-byte
-                 * marker to punctuation so both render identically. */
                 if (tags.inner && lo == 0 && hi == 1 && !line.empty() &&
                     (line[0] == '+' || line[0] == '-' || line[0] == ' '))
                     group = "punctuation";
                 std::string seg = std::string(line.substr(lo, hi - lo));
                 if (parts.empty())
-                    seg.insert(0, indent); // fenced-code gutter, not part of the source bytes
+                    seg.insert(0, indent);
                 parts.push_back(text(std::move(seg)) |
                                 color(style::SyntaxColor(pal, group)));
             }
             line_el = parts.empty() ? text(std::string(indent) + std::string(line)) | color(pal.md_code)
                                     : hbox(std::move(parts));
         }
-        /* Paint the whole row for unified-diff additions/deletions. The
-         * decorator sits OUTSIDE the token colours, so syntax colours remain
-         * visible on top of the green/red background. */
         ::ftxui::Color row_bg;
         if (ok && diff_row_bg(hl, start, i, pal, &row_bg))
             line_el = bgcolor(row_bg, std::move(line_el));
@@ -888,4 +771,4 @@ Element HighlightedCode(std::string_view code, const char *lang, const char *ind
     return vbox(std::move(lines));
 }
 
-} // namespace edc
+}

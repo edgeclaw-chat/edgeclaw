@@ -9,12 +9,6 @@
 namespace edc
 {
 
-// Put |text| on the terminal's clipboard with OSC 52: ESC ] 52 ; c ; <base64> BEL.
-// It is the only clipboard a TUI can reach without a helper program, and it works
-// over SSH: the sequence travels with the drawing and the terminal performs the
-// copy. We have to do it ourselves anyway -- mouse reporting is on, so a drag reaches
-// the app instead of starting the terminal's own selection. Defined here (declared in
-// the header) so tests can pin the exact bytes.
 std::string Osc52ClipboardSequence(const std::string &text)
 {
     static constexpr char kBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -47,11 +41,6 @@ void CopyToClipboard(const std::string &text)
 
 namespace
 {
-// Fades its child back into whatever the screen already held where the child
-// paints. The chip is an overlay, so at this point those cells still carry the
-// pane behind it: fading toward them lands exactly on the real backdrop instead
-// of on a guessed colour. FTXUI cells have no alpha, so blending their colours
-// is as close to a fade as a terminal cell gets.
 class ToastFadeNode : public ::ftxui::Node
 {
   public:
@@ -67,9 +56,6 @@ class ToastFadeNode : public ::ftxui::Node
 
     void Render(::ftxui::Screen &screen) override
     {
-        // A finished fade paints nothing at all: blending onto the backdrop
-        // would still overwrite the characters sitting under the chip, and they
-        // are not ours to erase.
         if (fade_ >= 1.0f)
             return;
 
@@ -108,16 +94,8 @@ class ToastFadeNode : public ::ftxui::Node
   private:
     float fade_;
 };
-} // namespace
+}
 
-// A surface that lets the backdrop through: the same screen-cell trick as ToastFadeNode, but
-// only the BACKGROUND is blended.
-//
-// ToastFadeNode interpolates the foreground too, because a toast is leaving and washing out
-// its own text is the point. A notice that stays on screen cannot afford that -- at any alpha
-// worth having, its label would be permanently half-erased. So the label keeps its colour and
-// only the raised surface becomes translucent, which is what "overlaid, not occupying a row"
-// should look like.
 class TranslucentSurfaceNode : public ::ftxui::Node
 {
   public:
@@ -133,9 +111,9 @@ class TranslucentSurfaceNode : public ::ftxui::Node
 
     void Render(::ftxui::Screen &screen) override
     {
-        if (alpha_ >= 1.0f) // nothing painted at all
+        if (alpha_ >= 1.0f)
             return;
-        if (alpha_ <= 0.0f) // fully opaque: the ordinary path
+        if (alpha_ <= 0.0f)
         {
             Node::Render(screen);
             return;
@@ -169,52 +147,33 @@ class TranslucentSurfaceNode : public ::ftxui::Node
     float alpha_;
 };
 
-// The chip look: flat and borderless like the section headers, but on a faint
-// accent wash over the pane (dialog_bg was too close to the chat background to
-// read as a surface of its own). A blank row above and below the label lives
-// inside it, and one cell of margin keeps it off the corner. The heavy left rule
-// is the one UserMessage carries, so the chip reads as something just done.
-//
-// The shell only: no fade, no placement. Two callers wrap it differently -- a toast fades
-// out in the top-right corner, a standing notice sits translucent in the top-left.
 ::ftxui::Element ChipShell(const std::string &label)
 {
     const auto &pal = style::palette();
     auto bar = ::ftxui::separatorHeavy() | ::ftxui::color(pal.user_rule);
-    // The label is body foreground, not accent: on the accent-tinted surface an
-    // accent label would be the same hue as its own background (unreadable on the
-    // light palette in particular). pal.text is near-white on dark / near-black on
-    // light, so it keeps high contrast on both. The rule keeps the accent-family
-    // user_rule colour, so the chip still reads as "just done".
     auto text = ::ftxui::text(label) | ::ftxui::bold | ::ftxui::color(pal.text);
     return ::ftxui::hbox({
                std::move(bar),
                ::ftxui::vbox({
-                   ::ftxui::text(""), // breathing room above the label
+                   ::ftxui::text(""),
                    std::move(text),
-                   ::ftxui::text(""), // and below it
+                   ::ftxui::text(""),
                }),
            }) |
            ::ftxui::bgcolor(style::notice_surface_bg(pal));
 }
 
-// One column of margin, as an empty element rather than a space: a literal space would write
-// a character over the pane even when the chip itself paints nothing.
 ::ftxui::Element ChipMargin()
 {
     return ::ftxui::text("") | ::ftxui::size(::ftxui::WIDTH, ::ftxui::EQUAL, 1);
 }
 
-// |fade| runs from 0 (fully painted) to 1 (gone). |rows_above| extra blank rows are emitted
-// before the chip, so a caller can stack it under something already on screen.
 ::ftxui::Element ToastChipElement(const std::string &label, float fade, int rows_above)
 {
     ::ftxui::Element chip = std::make_shared<ToastFadeNode>(ChipShell(label), fade);
     auto margin = ChipMargin();
 
     ::ftxui::Elements rows;
-    /* One blank row is the edge margin every chip has; anything beyond it is what the caller
-     * has already put at the top of the pane. */
     for (int i = 0; i < kChipTopMargin + (rows_above > 0 ? rows_above : 0); i++)
         rows.push_back(::ftxui::text(""));
     rows.push_back(::ftxui::hbox({::ftxui::filler(), std::move(chip), std::move(margin)}));
@@ -226,11 +185,8 @@ class TranslucentSurfaceNode : public ::ftxui::Node
 {
     ::ftxui::Element chip = std::make_shared<TranslucentSurfaceNode>(ChipShell(label), alpha);
     auto margin = ChipMargin();
-    /* Top-RIGHT, the same corner the toasts use: one place to look for anything transient or
-     * standing. They do not fight over it -- the callers stack a toast BELOW this one (see
-     * ToastChipElement's rows_above) instead of painting over it. */
     return ::ftxui::vbox({
-        ::ftxui::text(""), // one blank row below the top edge
+        ::ftxui::text(""),
         ::ftxui::hbox({::ftxui::filler(), std::move(chip), std::move(margin)}),
         ::ftxui::filler(),
     });
@@ -241,9 +197,6 @@ class TranslucentSurfaceNode : public ::ftxui::Node
     return ToastChipElement(" Copied to clipboard ", fade, rows_above);
 }
 
-// Whether a left-button release ends a drag rather than a plain click. A click
-// also leaves FTXUI with a one-cell selection, which is not something anyone
-// meant to copy, and it may have been aimed at a collapsible entry's footer.
 bool IsSelectionDrag(int press_x, int press_y, int release_x, int release_y)
 {
     return press_x != release_x || press_y != release_y;
@@ -268,10 +221,8 @@ float Toast::Fade(std::chrono::steady_clock::time_point now) const
     if (left >= kFade)
         return 0.0f;
 
-    // What is left of the chip's life is exactly the fade's remaining fraction,
-    // so the fade lands on gone just as the chip expires.
     const auto left_ms = std::chrono::duration_cast<std::chrono::milliseconds>(left).count();
     return 1.0f - static_cast<float>(left_ms) / static_cast<float>(kFade.count());
 }
 
-} // namespace edc
+}

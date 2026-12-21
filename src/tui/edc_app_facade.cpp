@@ -13,14 +13,9 @@ AppFacade::AppFacade(int sandbox_override, int memo_extract_override, int mcp_ov
                      IUiDispatcher *dispatcher, IChannelSink *sink)
     : dispatcher_(dispatcher), sink_(sink)
 {
-    /* EDGECLAW_SETUP=1 is set by the recovery launcher for config/key failures: it asks
-     * edc_app_new to (re)materialize a default config in the (scratch) home. The default
-     * config is onboarded=false, which opens the setup wizard so the user can re-connect. */
     const char *setup_env = std::getenv("EDGECLAW_SETUP");
     bool setup = setup_env && setup_env[0] == '1';
     app_ = edc_app_new(setup, sandbox_override, memo_extract_override, mcp_override);
-    // Register the C callback only when the app started; an app that failed to
-    // start leaves Ready() false and every method below is a safe no-op.
     if (app_)
         edc_app_channel_adapter_init(app_, this, &AppFacade::ChannelTrampoline);
 }
@@ -118,9 +113,6 @@ int AppFacade::SidebarRev() const
 
 bool AppFacade::HasApiKey() const
 {
-    /* Asks the app whether a key exists without handing one to the caller, and the buffer is
-     * wiped before returning: the wizard only needs the yes/no (it must not put a stored
-     * secret into a field the user can see). */
     if (!app_)
         return false;
     char buf[4096];
@@ -260,8 +252,6 @@ std::vector<model::CommandFact> AppFacade::Commands() const
     return out;
 }
 
-/* Only meaningful with the shell switch ON: with it off a line that opens with a quote is
- * a message, so offering options would suggest a syntax that is not in force. */
 std::vector<model::CommandFact> AppFacade::ShellOptions() const
 {
     std::vector<model::CommandFact> out;
@@ -300,11 +290,7 @@ std::vector<model::CommandFact> AppFacade::FileCandidates(const std::string &wor
     std::vector<model::CommandFact> out;
     if (!app_)
         return out;
-    /* An unbound session has no directory of its own: the kernel falls back to the
-     * workspace, so an empty |workdir| must NOT stop us here (it did, and the popup simply
-     * never opened for those sessions). */
 
-    // The kernel answers "<relative path>\t<f|d>" rows, already filtered and ranked.
     std::vector<char> buf(8192, '\0');
     const size_t rows =
         edc_app_file_candidates(app_, workdir.c_str(), query.empty() ? NULL : query.c_str(), buf.data(), buf.size());
@@ -324,9 +310,8 @@ std::vector<model::CommandFact> AppFacade::FileCandidates(const std::string &wor
         if (tab == std::string::npos)
             continue;
         model::CommandFact fact;
-        fact.text = row.substr(0, tab); /* a directory already ends with '/' */
-        fact.brief.clear();             /* the popup shows the path alone */
-        /* 's' = the directory the query names; 'd'/'f' = an entry inside it. */
+        fact.text = row.substr(0, tab);
+        fact.brief.clear();
         fact.mention_completes = row.size() > tab + 1 && row[tab + 1] == 's';
         out.push_back(std::move(fact));
     }
@@ -351,7 +336,6 @@ std::vector<model::CommandFact> AppFacade::SkillNames(const std::string &workdir
     if (!app_)
         return out;
 
-    // "<name>\t<description>\n" per skill (see edc_app_skills) -- the same shape prompts use.
     char buf[4096] = {0};
     edc_app_skills(app_, workdir.c_str(), buf, sizeof(buf));
     const std::string all(buf);
@@ -379,9 +363,6 @@ std::vector<model::CommandFact> AppFacade::PromptNames(const std::string &workdi
     if (!app_)
         return out;
 
-    // "<name>\t<description>\n" per template (see edc_app_prompts). No workdir: the frontend
-    // passes the DISPLAYED session's directory when it has one (the project roots are found
-    // by walking up from it); "" falls back to the process cwd.
     char buf[4096] = {0};
     edc_app_prompts(app_, workdir.c_str(), buf, sizeof(buf));
     const std::string all(buf);
@@ -484,9 +465,6 @@ void AppFacade::HandleChannelMessage(struct edc_channel_message *message)
     TranslateAndDispatch(message);
 }
 
-// Verbatim from the old TUIWindow::on_channel_adapter_send classification + field
-// copying: read the C message (lifetime = this function), build the typed event,
-// Post to the UI thread. The view side no longer touches the C API.
 void AppFacade::TranslateAndDispatch(struct edc_channel_message *message)
 {
     if (!message || !sink_ || !dispatcher_)
@@ -494,7 +472,6 @@ void AppFacade::TranslateAndDispatch(struct edc_channel_message *message)
 
     const auto *content = edc_app_message_content(message);
 
-    // A payload pull reply: header = the mid it answers, content = the payload JSON.
     if (edc_app_message_is_message_payload(message))
     {
         const char *mid_c = edc_app_message_mid(message);
@@ -505,9 +482,6 @@ void AppFacade::TranslateAndDispatch(struct edc_channel_message *message)
         return;
     }
 
-    // A page of the durable chat log: header = session_id, content = page JSON.
-    // The store read already happened on the scheduler thread; this thread only
-    // parses and renders.
     if (edc_app_message_is_chat_bubble_page(message))
     {
         const char *sid_c = edc_app_message_header(message);
@@ -518,7 +492,6 @@ void AppFacade::TranslateAndDispatch(struct edc_channel_message *message)
         return;
     }
 
-    // The open-session tab list (store read already done on the scheduler thread).
     if (edc_app_message_is_session_tabs(message))
     {
         const std::string payload = content ? content : "";
@@ -527,7 +500,6 @@ void AppFacade::TranslateAndDispatch(struct edc_channel_message *message)
         return;
     }
 
-    // Structured reply for `/task history <id>` / `/group history <id>`.
     if (edc_app_message_is_task_history(message))
     {
         const std::string payload = content ? content : "";
@@ -538,7 +510,6 @@ void AppFacade::TranslateAndDispatch(struct edc_channel_message *message)
     if (!content)
         return;
 
-    // Tree-changed control event (no tree): the frontend decides whether to pull.
     if (edc_app_message_is_task_tree_changed(message))
     {
         const char *sid_c = edc_app_message_session_id(message);
@@ -549,7 +520,6 @@ void AppFacade::TranslateAndDispatch(struct edc_channel_message *message)
         return;
     }
 
-    // Task-tree snapshot: raw JSON for the frontend to parse + claim.
     if (edc_app_message_is_task_snapshot(message))
     {
         const std::string snapshot = content;
@@ -558,8 +528,6 @@ void AppFacade::TranslateAndDispatch(struct edc_channel_message *message)
         return;
     }
 
-    // Chat message: classify (anything unrecognized is dropped); the result is a
-    // typed enum, no longer a string.
     ChatMessageEvent event;
     if (edc_app_message_is_user(message))
         event.kind = ChatKind::User;
@@ -572,7 +540,7 @@ void AppFacade::TranslateAndDispatch(struct edc_channel_message *message)
     else if (edc_app_message_is_sys(message))
         event.kind = ChatKind::System;
     else
-        return; // unrecognized type: the frontend does nothing
+        return;
 
     event.content = content;
     const char *header_c = edc_app_message_header(message);
@@ -612,7 +580,6 @@ void AppFacade::ProjectConfigPromptTrampoline(int64_t session_id, const char *wo
     AppFacade *self = static_cast<AppFacade *>(ud);
     if (!self || !self->project_config_prompt_observer_)
         return;
-    /* Copy both strings here, on the loop thread, before posting to the UI thread. */
     std::string wd_copy = workdir ? workdir : "";
     std::string findings_copy = findings ? findings : "";
     std::function<void(int64_t, std::string, std::string)> observer = self->project_config_prompt_observer_;
@@ -633,9 +600,6 @@ void AppFacade::ApplyProjectMcpDecision(int64_t session_id, const std::string &w
 
 void AppFacade::EmitUpdateFoundForTest(const std::string &tag)
 {
-    /* Same static callback the update service invokes on the loop thread. It
-     * copies the tag, marshals through IUiDispatcher::Post and then asks for a
-     * frame, so the harness covers that path without a worker thread. */
     UpdateFoundTrampoline(tag.c_str(), this);
 }
 
@@ -650,9 +614,6 @@ void AppFacade::UpdateFoundTrampoline(const char *tag, void *ud)
     AppFacade *self = static_cast<AppFacade *>(ud);
     if (!self || !self->update_observer_)
         return;
-    /* Called on the actor-loop thread. The string is copied here, on that thread, because the
-     * C pointer is only valid for the duration of the call; popping through the dispatcher is
-     * what makes it safe to touch UI state. */
     std::string copy = tag ? tag : "";
     std::function<void(std::string)> observer = self->update_observer_;
     IUiDispatcher *dispatcher = self->dispatcher_;
@@ -660,9 +621,6 @@ void AppFacade::UpdateFoundTrampoline(const char *tag, void *ud)
         return;
     dispatcher->Post([observer, copy]() {
         observer(copy);
-        /* The banner appearing is a state change nothing else will repaint for: the screen is
-         * idle by the time the check lands, so without this the user sees it only after
-         * their next keystroke. */
     });
     dispatcher->RequestFrame();
 }
@@ -716,4 +674,4 @@ std::string AppFacade::UpdateManualHint() const
     return std::string(buf);
 }
 
-} // namespace edc::port
+}

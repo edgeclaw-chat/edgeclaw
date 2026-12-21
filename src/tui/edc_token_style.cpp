@@ -10,7 +10,6 @@ namespace edc
 {
 namespace
 {
-// The mention pass's notion of whitespace -- the same function, not a copy of the rule.
 bool IsSpace(char c)
 {
     return edc_mention_is_space(c);
@@ -21,24 +20,17 @@ bool IsDigit(char c)
     return c >= '0' && c <= '9';
 }
 
-// One slot per process: the frontend installs it once (TUIWindow), tests install their own,
-// and nothing has to be threaded through the widget tree to reach it.
 std::function<bool(const std::string &)> &mention_path_check_slot()
 {
     static std::function<bool(const std::string &)> check;
     return check;
 }
 
-// Trailing ASCII punctuation is not part of a reference: "看下 @a.c." names a.c.
-// The set is edc_mention.c's (one definition, two consumers).
 bool IsTrailingPunct(char c)
 {
     return edc_mention_is_trailing_punct(c);
 }
 
-// `[Pasted #<n> · <m> line(s)]` starting at |at| (the '['): returns the byte length, or 0
-// when this is not a label. The middle dot is UTF-8 (C2 B7) because that is what the
-// editor writes.
 size_t PasteLabelAt(const std::string &text, size_t at)
 {
     static const char kPrefix[] = "[Pasted #";
@@ -52,7 +44,6 @@ size_t PasteLabelAt(const std::string &text, size_t at)
     while (p < text.size() && IsDigit(text[p]))
         p++;
 
-    // " · "  (space, U+00B7, space)
     if (text.compare(p, 4, " \xc2\xb7 ") != 0)
         return 0;
     p += 4;
@@ -65,26 +56,20 @@ size_t PasteLabelAt(const std::string &text, size_t at)
     if (text.compare(p, 5, " line") != 0)
         return 0;
     p += 5;
-    if (p < text.size() && text[p] == 's') // 1 line / 2 lines
+    if (p < text.size() && text[p] == 's')
         p++;
     if (p >= text.size() || text[p] != ']')
         return 0;
     return p + 1 - at;
 }
 
-// An `@reference` starting at |at| (the '@'). The grammar is edc_mention_parse()'s --
-// the same call the pass makes -- so the paint and the expansion cannot disagree:
-// `@"my file.txt"` is ONE reference here exactly as it is one file there.
 size_t MentionAt(const std::string &text, size_t at, bool *self_closed)
 {
     const size_t len = edc_mention_parse(text.c_str(), at, nullptr, self_closed);
     return len;
 }
-} // namespace
+}
 
-// A mention is finished once nothing that could still belong to it follows: whitespace, the
-// stripped punctuation (the pass ends the reference before it), or -- in a display context
-// with no caret -- the end of the text.
 static bool ClosedAfter(const std::string &text, size_t end, bool end_closes)
 {
     if (end >= text.size())
@@ -99,7 +84,6 @@ std::vector<TokenSpan> ScanTokens(const std::string &text, bool end_closes)
     size_t i = 0;
     while (i < n)
     {
-        // `\@` and friends: the backslash escapes the next byte, which is then plain text.
         if (text[i] == '\\' && i + 1 < n)
         {
             i += 2;
@@ -114,8 +98,6 @@ std::vector<TokenSpan> ScanTokens(const std::string &text, bool end_closes)
                 continue;
             }
         }
-        // A reference only starts a token at the line start or after whitespace, so
-        // `foo@bar.com` and `@Override` stay words.
         if (text[i] == '@' && (i == 0 || IsSpace(text[i - 1])))
         {
             bool self_closed = false;
@@ -139,8 +121,6 @@ std::string FoldPastedText(std::string text, const std::string &payload_json)
         edc_payload_free(payload);
         return text;
     }
-    /* Each value is folded once, in order: the same passage pasted twice has two keys, and
-     * replacing them in sequence keeps them apart. */
     size_t from = 0;
     for (int i = 0; i < payload->n; ++i)
     {
@@ -160,12 +140,9 @@ std::string FoldPastedText(std::string text, const std::string &payload_json)
 
 std::string MentionPath(const std::string &token_text)
 {
-    /* What a reference NAMES is edc_mention_name()'s answer: quotes decoded, `#range`
-     * removed (`@"my file.txt"#2-3` is the file `my file.txt`). That is the same code the
-     * pass runs, so the mark can never point at a different path than the expansion. */
     char *name = edc_mention_name(token_text.c_str(), 0);
     if (!name)
-        return token_text; /* not a reference shape: hand back what we were given */
+        return token_text;
     std::string out(name);
     free(name);
     return out;
@@ -179,9 +156,9 @@ void SetMentionPathCheck(MentionPathCheck check)
 bool MentionIsMarked(const TokenSpan &span, const std::string &token_text)
 {
     if (span.paste)
-        return true; // a folded block is a block whether or not its bytes are back yet
+        return true;
     if (!span.closed)
-        return false; // still being typed: not a reference yet
+        return false;
     const MentionPathCheck &check = mention_path_check_slot();
     return check && check(MentionPath(token_text));
 }
@@ -193,4 +170,4 @@ bool MentionIsMarked(const TokenSpan &span, const std::string &token_text)
     return element | ::ftxui::color(style::input_mention_text());
 }
 
-} // namespace edc
+}

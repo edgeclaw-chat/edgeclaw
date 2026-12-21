@@ -98,7 +98,6 @@ bool edc_task_group_set_title(struct edc_task_group *group, const char *title)
 {
     if (!group || !title)
         return false;
-    /* A model round that returned nothing usable must not erase an existing title. */
     bool any_printable = false;
     for (const char *p = title; *p; p++)
     {

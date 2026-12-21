@@ -23,9 +23,9 @@ struct device_shell_ctx
 {
     struct edc_toolbox_call_ctx *tb_ctx;
     void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *);
-    uv_async_t result_async; /* async handle to marshal result back to main loop */
-    sds result;              /* result from worker thread (consumed by main-loop callback) */
-    EdcError *error;         /* error from worker thread (consumed by main-loop callback) */
+    uv_async_t result_async;
+    sds result;
+    EdcError *error;
     sds command;
     sds agent_ip;
     uint16_t agent_port;
@@ -232,42 +232,24 @@ static void device_shell_uv_close_walk(uv_handle_t *handle, void *arg)
         uv_close(handle, device_shell_uv_close_cb);
 }
 
-/*
- * device_shell_async_close_cb - Callback invoked when the uv_async_t handle
- * has been fully closed. Frees the device_shell_ctx.
- */
 static void device_shell_async_close_cb(uv_handle_t *handle)
 {
     struct device_shell_ctx *ctx = handle->data;
     device_shell_ctx_free(ctx);
 }
 
-/*
- * device_shell_on_async_result - Callback invoked on the MAIN event loop
- * thread when the worker thread signals completion via uv_async_send().
- * This is the ONLY place the original callback is invoked, eliminating the
- * thread race that existed when worker threads called ctx->callback directly.
- */
 static void device_shell_on_async_result(uv_async_t *handle)
 {
     struct device_shell_ctx *ctx = handle->data;
 
-    /* Surface the result in the originating channel before handing it back. */
     const char *content = ctx->result ? ctx->result : (ctx->error && ctx->error->message ? ctx->error->message : NULL);
     edc_toolbox_emit_tool_message_plain(ctx->tb_ctx, ctx->command, content);
 
-    /* Invoke the original callback on the main loop thread */
     ctx->callback(ctx->tb_ctx, ctx->result, ctx->error);
 
-    /* Close the async handle; ctx is freed in the close callback */
     uv_close((uv_handle_t *)handle, device_shell_async_close_cb);
 }
 
-/*
- * device_shell_deliver_result - Called from the worker thread to safely
- * marshal the result back to the main loop via uv_async_send().
- * uv_async_send() is explicitly documented as thread-safe by libuv.
- */
 static void device_shell_deliver_result(struct device_shell_ctx *ctx, sds result, EdcError *error)
 {
     ctx->result = result;
@@ -286,7 +268,6 @@ static void device_shell_thread_socket(struct device_shell_ctx *ctx)
         sdsfree(result);
         error = edc_error_new(EDC_ERR_EXEC, "device_shell: failed to allocate state");
         device_shell_deliver_result(ctx, NULL, error);
-        /* ctx will be freed by async close callback */
         return;
     }
 
@@ -342,7 +323,6 @@ static void device_shell_thread_socket(struct device_shell_ctx *ctx)
         free(state);
         sdsfree(result);
         device_shell_deliver_result(ctx, NULL, error);
-        /* ctx will be freed by async close callback */
         return;
     }
 
@@ -373,7 +353,6 @@ static void device_shell_thread_socket(struct device_shell_ctx *ctx)
     free(state);
 
     device_shell_deliver_result(ctx, result, error);
-    /* ctx will be freed by async close callback */
 }
 
 #ifndef _WIN32
@@ -387,7 +366,6 @@ static void device_shell_thread_lwip(struct device_shell_ctx *ctx)
     {
         error = edc_error_new(EDC_ERR_INVAL, "device_shell: invalid device_ip in config: %s", ctx->agent_ip);
         device_shell_deliver_result(ctx, NULL, error);
-        /* ctx will be freed by async close callback */
         return;
     }
 
@@ -396,7 +374,6 @@ static void device_shell_thread_lwip(struct device_shell_ctx *ctx)
     {
         error = edc_error_new(EDC_ERR_EXEC, "device_shell: netconn_new failed");
         device_shell_deliver_result(ctx, NULL, error);
-        /* ctx will be freed by async close callback */
         return;
     }
 
@@ -409,11 +386,9 @@ static void device_shell_thread_lwip(struct device_shell_ctx *ctx)
                               ctx->agent_port, err);
         netconn_delete(c);
         device_shell_deliver_result(ctx, NULL, error);
-        /* ctx will be freed by async close callback */
         return;
     }
 
-    /* Build and send request */
     cJSON *req_json = cJSON_CreateObject();
     cJSON_AddStringToObject(req_json, "command", ctx->command);
     if (ctx->timeout_sec > 0)
@@ -442,13 +417,11 @@ static void device_shell_thread_lwip(struct device_shell_ctx *ctx)
         netconn_close(c);
         netconn_delete(c);
         device_shell_deliver_result(ctx, NULL, error);
-        /* ctx will be freed by async close callback */
         return;
     }
 
-    /* Read response */
     sds resp_buf = sdsempty();
-    err = netconn_recv(c, NULL); /* wait for first data - timout applies */
+    err = netconn_recv(c, NULL);
     if (err == ERR_TIMEOUT)
     {
         sdsfree(resp_buf);
@@ -456,15 +429,12 @@ static void device_shell_thread_lwip(struct device_shell_ctx *ctx)
         netconn_delete(c);
         error = edc_error_new(EDC_ERR_EXEC, "device_shell: request timed out after %ds", ctx->timeout_sec);
         device_shell_deliver_result(ctx, NULL, error);
-        /* ctx will be freed by async close callback */
         return;
     }
 
-    /* Read remaining data */
-    netconn_set_recvtimeout(c, 2000);                   /* Short timeout for remaining data */
-    resp_buf = sdscat(resp_buf, "HTTP/1.1 200 OK\r\n"); /* dummy status line since we already consumed first packet */
+    netconn_set_recvtimeout(c, 2000);
+    resp_buf = sdscat(resp_buf, "HTTP/1.1 200 OK\r\n");
 
-    /* Keep reading until connection closes */
     struct netbuf *nb;
     u8_t *p;
     u16_t chunk;
@@ -482,7 +452,6 @@ static void device_shell_thread_lwip(struct device_shell_ctx *ctx)
     sdsfree(resp_buf);
 
     device_shell_deliver_result(ctx, result, error);
-    /* ctx will be freed by async close callback */
 }
 #endif
 
@@ -558,11 +527,6 @@ static void edc_tool_device_shell_exec_async(struct edc_toolbox_call_ctx *tb_ctx
     ctx->agent_port = (uint16_t)(conf->device_port > 0 ? conf->device_port : 5000);
     ctx->timeout_sec = timeout_sec;
 
-    /*
-     * Initialize the async handle on the main event loop BEFORE spawning
-     * the worker thread. The worker thread will use uv_async_send() to
-     * safely deliver results back to the main loop thread.
-     */
     uv_loop_t *main_loop = tb_ctx->tb->scheduler->loop;
     int ar = uv_async_init(main_loop, &ctx->result_async, device_shell_on_async_result);
     if (ar < 0)
@@ -580,7 +544,6 @@ static void edc_tool_device_shell_exec_async(struct edc_toolbox_call_ctx *tb_ctx
     {
         log_error("device shell: uv_thread_create failed: %s", uv_strerror(tr));
         EdcError *error = edc_error_new(EDC_ERR_EXEC, "device_shell: failed to create thread: %s", uv_strerror(tr));
-        /* Close the async handle we just created; ctx freed in close callback */
         uv_close((uv_handle_t *)&ctx->result_async, device_shell_async_close_cb);
         callback(tb_ctx, NULL, error);
         return;

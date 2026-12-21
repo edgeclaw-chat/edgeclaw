@@ -7,8 +7,6 @@
 #include <string.h>
 #include <uv.h>
 
-/* A tiny chat request: enough for the endpoint to answer (200) or say why not (401 /
- * 400 / 404), the same shape the python generator probes with. */
 #define EDC_PROBE_BODY "{\"model\":\"probe\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}],\"max_tokens\":1}"
 
 struct probe_state
@@ -16,12 +14,11 @@ struct probe_state
     uv_mutex_t m;
     uv_cond_t c;
     int done;
-    int status; /* the response status line, 0 when none arrived */
-    int err;    /* an ERROR event fired (TLS/DNS/... failure) */
+    int status;
+    int err;
     sds api_key;
 };
 
-/* Runs on the client's own thread (see edc_https_client.c). */
 static void probe_on_event(struct edc_https_request *req, int ev, void *data)
 {
     (void)data;
@@ -50,8 +47,6 @@ static void probe_on_event(struct edc_https_request *req, int ev, void *data)
         st->err = 1;
         break;
     case EDC_HTTPS_EVENT_CLOSE:
-        /* Signal under the lock: the waiter checks + waits on the same mutex, so no
-         * wakeup is lost. */
         uv_mutex_lock(&st->m);
         st->done = 1;
         uv_cond_signal(&st->c);
@@ -65,11 +60,6 @@ static void probe_on_event(struct edc_https_request *req, int ev, void *data)
 bool edc_endpoint_probe(const char *cacert_path, const char *api_url, const char *api_key, int timeout_ms, char *out,
                         size_t cap)
 {
-    /* |out| is how this function reports what happened, so it is required rather than
-     * optional: the old "if (out && cap) out[0] = 0;" guard cleared a non-NULL buffer
-     * but every message below then reached snprintf(out, cap, ...) unconditionally, so
-     * out == NULL with cap > 0 was undefined behaviour. Reject it up front instead --
-     * every caller passes a stack buffer (see edc_app_test_endpoint). */
     if (!out || cap == 0)
         return false;
     out[0] = 0;
@@ -127,6 +117,6 @@ bool edc_endpoint_probe(const char *cacert_path, const char *api_url, const char
     sdsfree(st.api_key);
     uv_mutex_destroy(&st.m);
     uv_cond_destroy(&st.c);
-    edc_https_client_free(client); /* joins the client thread */
+    edc_https_client_free(client);
     return answered;
 }

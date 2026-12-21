@@ -41,8 +41,6 @@ bool DecodeChatBubblePageRequest(const char *json, ChatBubblePageRequest *out)
     {
         out->session_id = sid->valuestring;
         const double raw = before->valuedouble;
-        /* Clamp instead of relying on a giant sentinel that cannot survive a
-         * double round-trip. Non-positive = newest page. */
         out->before_seq = (raw > 0 && raw < 9.0e18) ? (int64_t)raw : 0;
         out->limit = limit->valueint;
     }
@@ -61,8 +59,6 @@ std::string EncodeChatBubblePageReply(const char *session_id, int64_t before_seq
     cJSON *arr = cJSON_AddArrayToObject(root, "rows");
     for (int i = 0; i < n; i++)
     {
-        /* Test helper: callers still hand us an encoded legacy line; decode it
-         * into the typed wire fields the production scheduler emits. */
         ChatTranscriptEntry e;
         std::string raw = lines[i] ? lines[i] : "";
         if (!DecodeTranscriptLine(raw, &e))
@@ -141,4 +137,4 @@ bool DecodeChatBubblePageReply(const char *header, const char *json, ChatBubbleP
     return true;
 }
 
-} // namespace edc
+}

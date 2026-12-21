@@ -23,8 +23,6 @@
 #include <inttypes.h>
 #include <string.h>
 
-/* Installed by the assembly root, which owns the registry this package must not depend on.
- * NULL = fall back to the process-wide schema array. */
 static EdcGroupToolsFn g_group_tools = NULL;
 static void *g_group_tools_ctx = NULL;
 
@@ -66,9 +64,6 @@ static sds edc_llm_var_resolver(const char *name, void *user_data)
     return (t && t->output) ? sdsdup(t->output) : NULL;
 }
 
-/* The slice must never start on a role=tool message: OpenAI requires every one of them to be
- * preceded by its assistant(tool_calls), and an orphan is a 400. Move the start back to the
- * assistant that opened the sequence. */
 static size_t edc_llm_history_safe_start(struct edc_task_group *group, size_t start,
                                          size_t lower_bound)
 {
@@ -91,9 +86,6 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
 
     cJSON *msgs = cJSON_CreateArray();
 
-    /* A fold / curation call is ONE self-contained summary: the instruction plus its own
-     * turn. It deliberately skips group context -- history[0] is not persisted and would be
-     * refilled with the main prompt at load, giving the summarizer tools it does not have. */
     const bool is_memory_sink = edc_task_is_memory_sink(task);
 
     sds pristine = NULL;
@@ -119,8 +111,6 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
     else
     {
         edc_context_append_system_part(msgs, sched->config, task->group, workdir, &pristine);
-        /* The group's current title, rebuilt fresh each request so a renamed group is always
-         * visible to the model and fold pruning of old history cannot leave a stale title. */
         edc_group_title_inject(task->group, msgs);
     }
 
@@ -146,9 +136,6 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
             hist_begin = (size_t)end;
         hist_begin = edc_llm_history_safe_start(task->group, hist_begin, 1);
 
-        /* Unfolded history, injected whole: folded messages are pruned rather than kept
-         * behind a watermark, so what remains is exactly the recent detail. This array is the
-         * only materialization of the history and lives as long as the request. */
         cJSON *hist = edc_task_group_history_msgs(task->group, (int)hist_begin, end);
         if (hist)
         {
@@ -205,8 +192,6 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
 
     sds material = NULL;
     struct edc_task_dep *dep;
-    /* Spliced ONCE, in dependency order (prepending per edge would reverse it), and AFTER
-     * the {{…}} expansion: a dependency's output is data and must not be substituted into. */
     LL_FOREACH(task->deps, dep)
     {
         log_info("send_llm task=%s dep src=%s completed=%d cancelled=%d output=%s", edc_id_str(task->task_id),
@@ -253,39 +238,25 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
     }
 
     cJSON *tools = NULL;
-    /* The new extract's L1 is a one-shot answer, not a tool loop: no tools. */
     if (task->memo_kind == EDC_MEMO_KIND_EXTRACT_SUMMARY)
         tools = NULL;
     else if (task->sink == EDC_SINK_SESSION_MEMORY)
         tools = memory_schemas;
     else if (!is_memory_sink)
-        /* The group's set, not the process's: identical `tools` bytes every turn keep the
-         * provider's cached prefix alive. */
         tools = g_group_tools ? g_group_tools(g_group_tools_ctx, task) : tool_schemas;
     struct edc_llm_actor_req *req = edc_llm_actor_req_new(msgs, tools);
     if (task->active_turn)
     {
         const int from = task->active_turn->folded_prefix > 0 ? task->active_turn->folded_prefix : 0;
-        /* After the folded prefix; the request owns the array. */
         req->turn_tail = edc_turn_msgs(task->active_turn, from, task->active_turn->msg_count);
     }
     if (!is_memory_sink && task->group && task->group->group_id)
-        /* One conversation, one cache shard. Normal replies only: a one-shot fold would just
-         * take space in someone else's. */
         req->cache_key = sdscatprintf(sdsempty(), "%" PRId64, task->group->group_id);
     if (is_memory_sink)
-        /* Paired with EDC_FOLD_MAX_CORPUS_TOKENS to keep a fold's ratio achievable. The only
-         * reason a request ever sends max_tokens. */
         req->max_tokens = (task->sink == EDC_SINK_SESSION_MEMORY) ? EDC_SESSION_MEMORY_MAX_TOKENS
                                                                   : EDC_FOLD_SUMMARY_MAX_TOKENS;
     req->history_owned = true;
     req->tail_parts = NULL;
-    /* Session-memory notice is for normal replies (so a running conversation learns that the
-     * shared memory changed) and, uniquely among the maintenance tasks, for COMPACTION: it must
-     * see entries written while it runs or its whole-table dedup decisions go stale. Other
-     * memory sinks (group fold, curation, extract) do NOT get it — injecting a change feed into a
-     * one-shot summarizer is noise and would break its cached-prefix assumption. start_compact()
-     * seeds the compact task's baseline/watermark so it only receives post-start changes. */
     const bool is_compact = (task->memo_kind == EDC_MEMO_KIND_COMPACT);
     const bool wants_notice = !is_memory_sink || (is_compact && task->sink == EDC_SINK_SESSION_MEMORY);
     if (wants_notice)

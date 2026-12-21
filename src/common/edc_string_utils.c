@@ -200,7 +200,6 @@ sds edc_str_utf8_truncate(const char *str, size_t max_chars, bool append_dots)
         ssize_t clen = utf8proc_iterate(p, -1, &uc);
         if (clen <= 0 || uc == -1)
         {
-            /* invalid byte — still count as one "char" to avoid infinite loop */
             byte_count++;
             char_count++;
             p++;
@@ -360,14 +359,13 @@ sds edc_url_chat_completions(const char *base_url)
     const size_t slen = sizeof(suffix) - 1;
 
     sds out = sdsnew(base_url);
-    /* Ignore trailing slashes so ".../v1/" and ".../v1" behave the same. */
     while (sdslen(out) > 0 && out[sdslen(out) - 1] == '/')
     {
         out[sdslen(out) - 1] = '\0';
         sdsupdatelen(out);
     }
     if (sdslen(out) >= slen && strcmp(out + sdslen(out) - slen, suffix) == 0)
-        return out; /* already a full endpoint */
+        return out;
     return sdscat(out, suffix);
 }
 

@@ -8,11 +8,6 @@
 #include <string.h>
 #include <time.h>
 
-/* Injected as a system message on every normal request. Two states:
- *  - untitled: ask the model to name the group on its first reply;
- *  - titled: show the current title and ask for a rename ONLY on a substantial topic shift.
- * Kept as one text so the model sees a stable instruction; the value is rebuilt each request
- * from group->title (never stored in history), so fold pruning cannot leave a stale title. */
 static const char *kGroupTitleHintUntitled =
     "<group-title>\n"
     "This chat group has no title yet. On your FIRST reply, call the `group_title_update` tool "
@@ -34,15 +29,10 @@ sds edc_group_title_sanitize(const char *raw)
     if (!raw)
         return sdsempty();
 
-    /* Keep only printable text, fold all whitespace runs (including newlines) to single spaces,
-     * and drop ASCII control characters a provider might emit. Work byte-wise on the UTF-8 buffer:
-     * multibyte continuation bytes are >= 0x80 and pass through untouched. */
     sds flat = sdsempty();
     for (const unsigned char *p = (const unsigned char *)raw; *p; p++)
     {
         const unsigned char c = *p;
-        /* Any whitespace or control byte becomes a single space, collapsing runs
-         * (the source may mix a control char with an adjacent literal space). */
         if (c <= 0x20 || c == 0x7f)
         {
             if (sdslen(flat) > 0 && flat[sdslen(flat) - 1] != ' ')
@@ -53,7 +43,6 @@ sds edc_group_title_sanitize(const char *raw)
     }
     sdstrim(flat, " \t\r\n");
 
-    /* Strip a single pair of surrounding quotes and a leading markdown heading marker. */
     if (sdslen(flat) >= 2 &&
         ((flat[0] == '"' && flat[sdslen(flat) - 1] == '"') ||
          (flat[0] == '\'' && flat[sdslen(flat) - 1] == '\'')))
@@ -87,15 +76,12 @@ bool edc_group_title_set(struct edc_task_group *group, const char *raw)
         return false;
     }
 
-    /* No-op when unchanged: a model that echoes the current title must not reset the cooldown. */
     if (sdslen(group->title) == sdslen(title) && memcmp(group->title, title, sdslen(title)) == 0)
     {
         sdsfree(title);
         return false;
     }
 
-    /* Cooldown applies only to a rename of an already-titled group. The first title lands
-     * immediately. time() can go backwards (clock adjust); treat that as "long enough ago". */
     const time_t now = time(NULL);
     const bool have_title = sdslen(group->title) > 0;
     if (have_title && group->title_updated_at > 0 &&

@@ -130,10 +130,6 @@ static struct edc_memo_event *append_event(struct edc_session_memory *m, uint64_
     return e;
 }
 
-/* The load path must reproduce what was saved EXACTLY (the seq that orders the notice, the
- * timestamps, the created_seq/updated_seq "rev"); restoring through the mutators would stamp
- * "now" and renumber the log on every restart. These live here, not in the store, because this
- * module owns the shape. */
 struct edc_memo_event *edc_session_memory_restore_event(struct edc_session_memory *m, uint64_t seq, uint64_t ts,
                                                        const char *entry_id, const char *kind_name,
                                                        const char *title, const char *summary, uint32_t changed)
@@ -176,8 +172,6 @@ struct edc_memo_entry *edc_session_memory_restore_entry(struct edc_session_memor
     return e;
 }
 
-/* The two usage counters are written only by reads, never by the curator/extract writers, so
- * extract/curation can be tuned with data. */
 bool edc_session_memory_note_get(struct edc_session_memory *m, const char *id)
 {
     if (!m || !id || !*id)
@@ -290,14 +284,6 @@ static int memo_entry_cmp_id(const void *pa, const void *pb)
     return na > nb ? 1 : 0;
 }
 
-/* The OTHER channel, deliberately a different format from the notice: the catalogue answers "what
- * exists" once per task, the notice "what changed" per change. Sharing one renderer was the
- * original mistake -- the notice spent ~122 tokens per line to deliver what a reader only browses.
- *
- * token_budget bounds the row count by PRICE, not count, since rows differ in length. Ordering is
- * id-ascending on purpose, identical to memory_list, so `memory_list offset n` continues exactly
- * where the catalogue stopped. Rendered from the live entries, never the event table: that keeps
- * DELETED tombstones. NULL when there is nothing to say. */
 sds edc_session_memory_catalogue(const struct edc_session_memory *m, size_t token_budget)
 {
     if (!m || m->entry_count == 0)
@@ -343,7 +329,6 @@ sds edc_session_memory_catalogue(const struct edc_session_memory *m, size_t toke
     return out;
 }
 
-/* Ascending by the numeric part of the id ("m12"), which keeps memory_list paging stable. */
 sds edc_session_memory_index_lines(const struct edc_session_memory *m, size_t offset, size_t n, size_t *out_total)
 {
     if (out_total)
@@ -395,7 +380,6 @@ static bool contains_ci(const char *hay, const char *needle)
     return false;
 }
 
-/* Index-only search: the detail is not resident, so deliberately not searched. */
 sds edc_session_memory_search_lines(const struct edc_session_memory *m, const char *query, size_t cap, size_t *out_hits)
 {
     if (out_hits)
@@ -786,12 +770,6 @@ static size_t compact_order(const struct edc_session_memory *m, size_t **out)
     return k;
 }
 
-/* Compaction's material is the INDEX only (id / rev / updated / title / summary, never the detail):
- * the model calls memory_get for what it intends to rewrite, so the request stays small however
- * long the entries are -- and only the whole picture shows that two entries are the same subject.
- * One ordinary task suffices: the normal tool loop reads and writes across as many turns as it
- * needs. Asking ONE response to rewrite the table hit max_tokens, and a truncated response carries
- * no tool calls, so nothing landed at all. */
 static sds build_compact_prompt(struct edc_session *session)
 {
     struct edc_session_memory *m = session ? session->memo : NULL;
@@ -839,11 +817,6 @@ static sds build_compact_prompt(struct edc_session *session)
 
 int edc_session_memory_hold_task(struct edc_task *task)
 {
-    /* A running compact no longer holds new/resumed tasks. Concurrency with a compaction is safe:
-     * writes are guarded by expected_rev (delete/supersede included) and a compact sees entries
-     * written after its snapshot via the notice tail, so there is nothing for a barrier to
-     * protect. The function stays (called by sched_attach_maintenance_barrier alongside the fold
-     * hold) but is a no-op; the group-fold hold is unaffected. */
     (void)task;
     return 0;
 }
@@ -877,15 +850,9 @@ struct edc_task *edc_session_memory_start_compact(struct edc_scheduler *sched, s
         return NULL;
     }
     task->memo_kind = EDC_MEMO_KIND_COMPACT;
-    /* The compact prompt already carries the whole-table index. Seed the notice baseline so the
-     * task does NOT get a catalogue re-injection (duplicate + huge); it should only learn about
-     * entries written AFTER this snapshot, via the notice tail on later tool rounds. */
     task->memo_baseline_done = true;
     task->memo_seen_seq = m->next_seq;
 
-    /* No barrier: existing tasks are no longer hung on this compact. A compaction runs
-     * concurrently with foreground work; expected_rev + the notice tail keep writes safe and the
-     * compact's view fresh (see edc_session_memory_hold_task). */
     if (!edc_scheduler_attach_input(sched, task, prompt))
     {
         log_error("L2 memo: could not attach the compaction prompt — nothing started");
@@ -1586,12 +1553,6 @@ bool edc_session_memory_extract_try(struct edc_scheduler *sched, struct edc_sess
     if (!sched || !sessions)
         return false;
 
-    /* Automatic session-memo extraction is OPT-IN (default off). Tasks can record durable
-     * knowledge themselves via memory_write, so the idle-time background extract is no
-     * longer a requirement. This is the single choke point for the automatic path -- both
-     * the extract-scan timer service and the post-task-advance hook come through here -- so
-     * gating here covers the whole mechanism. Manual `/session memo` curation/compact and
-     * fold-chained curation take different paths and are unaffected. */
     if (!conf || !conf->memo_extract)
         return false;
 
@@ -1845,10 +1806,6 @@ enum edc_memo_write_result edc_session_memory_update(struct edc_session_memory *
     return EDC_MEMO_WRITE_OK;
 }
 
-/* Validate a whole retire/delete batch BEFORE mutating anything: every id must resolve, and
- * when expected_revs is given every entry must still be at the rev the caller read. This is the
- * same optimistic-concurrency guard edc_session_memory_update() applies to writes; without it a
- * delete/supersede decided from a stale view could swallow facts another task just wrote. */
 static bool memo_mutate_batch_validate(struct edc_session_memory *m, const char *const *ids, size_t n,
                                        const uint64_t *expected_revs, const char **out_conflict)
 {

@@ -14,27 +14,14 @@ namespace edc
 namespace
 {
 
-// The state predicates/colour table live in edc_style.hpp so this file and the
-// todo widget stay in sync.
 bool StateIsProcessing(const std::string &state)
 {
     return style::TaskStateProcessing(state);
 }
 
-// A task's marker in the tree: one shape per meaning. Selection order:
-//   unread > end reason (why it is over) > state glyph > active > plain dot.
-// Unread leads because a finished task's state glyph (e.g. COMPLETED's) would otherwise
-// always hide the "you have not seen this output" marker -- and unread tasks are by
-// definition terminal. Once read, the normal end/state glyph shows through again.
-// The tint (TaskStateColor / the breath for processing states) carries the mood;
-// the shape carries the meaning, so two states that share a colour still read apart.
-// Every glyph is one terminal cell (kMarkerCells), which the layout depends on.
-// Glyphs come from edc_icons.hpp: nerd by default, ASCII on fonts without PUA
-// glyphs. Resolved per call so the mode switch is honoured. Every fallback is a
-// single cell, which is what kMarkerCells and the layout below assume.
 const char *StateDot()
 {
-    return icons::Icon(icons::Id::StateDot); /* fallback: a state with no glyph of its own */
+    return icons::Icon(icons::Id::StateDot);
 }
 const char *ActiveMarker()
 {
@@ -42,27 +29,24 @@ const char *ActiveMarker()
 }
 const char *UnreadMarker()
 {
-    return icons::Icon(icons::Id::UnreadMarker); /* finished while the user was not looking */
+    return icons::Icon(icons::Id::UnreadMarker);
 }
-// End reasons -- "why is this one over?" (the colour already says CANCELLED/ERROR).
 const char *InterruptedMarker()
 {
-    return icons::Icon(icons::Id::InterruptedMarker); /* the process went down underneath it */
+    return icons::Icon(icons::Id::InterruptedMarker);
 }
 const char *StoppedMarker()
 {
-    return icons::Icon(icons::Id::StoppedMarker); /* the user stopped it */
+    return icons::Icon(icons::Id::StoppedMarker);
 }
 const char *SkippedMarker()
 {
-    return icons::Icon(icons::Id::SkippedMarker); /* `||`: the branch is not taken */
+    return icons::Icon(icons::Id::SkippedMarker);
 }
 const char *BlockedMarker()
 {
-    return icons::Icon(icons::Id::BlockedMarker); /* a dependency ended without producing */
+    return icons::Icon(icons::Id::BlockedMarker);
 }
-// Per-state glyphs. INTERRUPTED is deliberately absent: EndMarker() owns it, so the
-// "process died" shape survives regardless of how the snapshot encodes the ending.
 const char *IdleMarker()
 {
     return icons::Icon(icons::Id::IdleMarker);
@@ -91,11 +75,8 @@ const char *CancelledMarker()
 {
     return icons::Icon(icons::Id::CancelledMarker);
 }
-constexpr int kMarkerCells = 1; // any of the markers is a single terminal cell
+constexpr int kMarkerCells = 1;
 
-/* The shape for a task that has ENDED, by WHY (nullptr = no reason-specific shape). An
- * older producer sends no `end`: fall back to the one state that already had a shape of
- * its own, so a mixed-version frontend does not lose it. */
 const char *EndMarker(const std::string &end, const std::string &state)
 {
     if (end == "INTERRUPTED" || (end.empty() && state == "INTERRUPTED"))
@@ -109,10 +90,6 @@ const char *EndMarker(const std::string &end, const std::string &state)
     return nullptr;
 }
 
-/* The shape for a state (what the task is doing / how it finished), independent of
- * the tint. INTERRUPTED is absent on purpose: EndMarker() already owns it, and an
- * old producer with no `end` still needs that shape. WAITING_INPUT is included for
- * completeness though the scheduler never emits it today. */
 const char *StateMarker(const std::string &state)
 {
     if (state == "IDLE")
@@ -129,17 +106,11 @@ const char *StateMarker(const std::string &state)
         return ErrorMarker();
     if (state == "CANCELLED")
         return CancelledMarker();
-    // INTERRUPTED: EndMarker handles it (see above); leaving it out keeps that
-    // shape authoritative whether `end` is set or only the state is.
     return nullptr;
 }
 
-// Blank cells kept at the right edge of every full-width row: the sidebar is the
-// window's rightmost element, so this restores the inset the left side has.
 constexpr int kRightPad = 2;
 
-// Right-align a count into a fixed-width cell so numeric columns line up across
-// rows and live increments (9 -> 10 -> 21) do not reflow the layout.
 std::string PadCount(int value, int width)
 {
     std::string s = std::to_string(value);
@@ -148,7 +119,6 @@ std::string PadCount(int value, int width)
     return std::string(width - static_cast<int>(s.size()), ' ') + s;
 }
 
-// Compact token count: 942 -> "942", 12345 -> "12.3k", 1250000 -> "1.2M".
 std::string FormatTokens(long long n)
 {
     if (n <= 0)
@@ -168,23 +138,14 @@ std::string FormatTokens(long long n)
     std::string s(buf);
     const std::string trailing = std::string(".0") + suffix;
     if (s.size() > trailing.size() && s.compare(s.size() - trailing.size(), trailing.size(), trailing) == 0)
-        s.erase(s.size() - trailing.size(), 2); // drop the ".0", keep the suffix
+        s.erase(s.size() - trailing.size(), 2);
     return s;
 }
 
-// Usage-footer glyphs, from the same central table the status bar uses, so the
-// ctx and cache icons stay identical in both places (and both honour the mode).
-
-// The group's usage line: upload input, download output, cache hit rate, current
-// context. Fields with nothing to say are dropped. Fields are separated by two
-// spaces (like the status bar's right end) rather than a middot. The context uses
-// the status bar's ctx icon and keeps "~" when the count is an estimate (the
-// provider's own count is the anchor, the tail is ours).
 std::string FormatGroupUsage(long long prompt, long long completion, long long cached, long long ctx,
                              bool ctx_estimated)
 {
     std::string s;
-    // Appends |part| (separated by two spaces) unless there is nothing to say.
     auto add = [&s](const std::string &part) {
         if (part.empty())
             return;
@@ -209,7 +170,7 @@ std::string FormatGroupUsage(long long prompt, long long completion, long long c
     return s;
 }
 
-} // namespace
+}
 
 TaskWidget::TaskWidget() : TaskWidget(std::make_shared<model::TaskTreeModel>())
 {
@@ -248,7 +209,6 @@ bool TaskWidget::OnEvent(::ftxui::Event event)
     if (event.mouse().button != ::ftxui::Mouse::Left || event.mouse().motion != ::ftxui::Mouse::Pressed)
         return false;
 
-    // The header row is full width, so a click anywhere on it toggles the section.
     if (section_header_box_.Contain(event.mouse().x, event.mouse().y))
     {
         tree_->toggle_section();
@@ -268,17 +228,11 @@ bool TaskWidget::OnEvent(::ftxui::Event event)
 
 int TaskWidget::RowWidth() const
 {
-    // reflect() sits on the vbox *inside* the EMPTY border, which still insets
-    // by one column per side. Reads the previous frame's width; before the first
-    // measurement, the default sidebar width minus those columns.
     if (content_box_.x_min != 0 || content_box_.x_max != 0 || content_box_.y_min != 0 || content_box_.y_max != 0)
         return content_box_.x_max - content_box_.x_min + 1;
     return 34;
 }
 
-// The section heading (fold arrow, "Tasks" label, counts, session meta, rule),
-// drawn apart from the group rows so the sidebar can pin it above the scrolling
-// tree.
 ::ftxui::Element TaskWidget::RenderHeader()
 {
     using namespace ::ftxui;
@@ -287,8 +241,6 @@ int TaskWidget::RowWidth() const
     const int row_width = RowWidth();
     Elements lines;
 
-    // Collapsible header: the row is full width (reflect records its box), so
-    // clicking anywhere on it toggles the whole tree (see OnEvent).
     {
         int group_count = static_cast<int>(tree_->groups().size());
         int task_count = 0;
@@ -303,7 +255,6 @@ int TaskWidget::RowWidth() const
         {
             const std::string gc = PadCount(group_count, 2) + (group_count == 1 ? " group" : " groups");
             const std::string tc = PadCount(task_count, 2) + (task_count == 1 ? " task" : " tasks");
-            // Truncate the summary to the room left after the label and right pad.
             const int left_cells = 2 /* arrow */ + static_cast<int>(std::string(" Tasks ").size());
             const int summary_budget = row_width - kRightPad - left_cells;
             head.push_back(text(TruncateToWidth(gc + " · " + tc, summary_budget)) | dim | color(pal.text_dim));
@@ -314,31 +265,23 @@ int TaskWidget::RowWidth() const
 
     if (tree_->section_collapsed())
     {
-        // A collapsed section is its header row alone.
         return vbox(std::move(lines));
     }
 
     if (!tree_->session_name().empty() || !tree_->session_id().empty())
     {
-        // Session meta on one row: the name (id bracketed when distinct) on the
-        // left, the creation date flushed right. The date is never truncated;
-        // a narrow sidebar ellipsizes the name instead.
         const std::string created = tree_->created_at().size() >= 10 ? "created " + tree_->created_at().substr(0, 10) : "";
         const std::string name = tree_->session_name().empty() ? tree_->session_id() : tree_->session_name();
-        // The id is bracketed only when a distinct name exists; with no name the
-        // id stands alone and must not repeat itself.
         const bool distinct = !tree_->session_name().empty() && !tree_->session_id().empty() && tree_->session_name() != tree_->session_id();
         const std::string sid = distinct ? name + " [" + tree_->session_id() + "]" : name;
 
-        // Room for the name after the leading gutter, the created block, the
-        // right pad and a one-cell spacer.
         const int created_cells = created.empty() ? 0 : StringWidth(created);
         const int gap_cells = created.empty() ? 0 : 1;
         const int name_budget = row_width - 1 - kRightPad - created_cells - gap_cells;
 
         std::string left = name;
         if (name_budget > 0 && StringWidth(sid) <= name_budget)
-            left = sid; /* full name + id fits */
+            left = sid;
         else if (name_budget > 0)
             left = TruncateToWidth(name, name_budget);
         else
@@ -356,9 +299,6 @@ int TaskWidget::RowWidth() const
     return vbox(std::move(lines));
 }
 
-// The group rows (everything under the heading's rule); the half the sidebar
-// gives to a ScrollView. Carries reflect(content_box_), the row width both
-// halves truncate against.
 ::ftxui::Element TaskWidget::RenderBody()
 {
     using namespace ::ftxui;
@@ -369,8 +309,6 @@ int TaskWidget::RowWidth() const
 
     if (tree_->section_collapsed())
     {
-        // Collapsed: no group headers are drawn, so drop their click boxes to
-        // avoid stale hit targets from the expanded frame.
         group_header_boxes_.clear();
     }
     else
@@ -382,9 +320,6 @@ int TaskWidget::RowWidth() const
 
         group_header_boxes_.resize(tree_->groups().size());
 
-        // The system group is drawn first so it is squeezed out first when the
-        // viewport is short (the sidebar tree is anchored to the tail), keeping
-        // "the last row is the running task" ahead of "seeing folded tasks".
         std::vector<size_t> order;
         for (size_t i = 0; i < tree_->groups().size(); i++)
             if (tree_->groups()[i].kind == GroupKind::System)
@@ -399,10 +334,6 @@ int TaskWidget::RowWidth() const
             const auto &g = tree_->groups()[i];
             const bool expanded = tree_->group_expanded(g.group_id);
 
-            // Every user group takes ONE shape: "[id] title". The id is a command handle
-            // (/group <id>), the title is the LLM name once it lands, and until then a short
-            // name derived from the leader's first user input. A system group shows "System".
-            // "~" marks an orphaned group. Cost is shown only in the footer, never here.
             std::string core;
             std::string id_prefix;
             if (g.kind == GroupKind::System)
@@ -413,7 +344,6 @@ int TaskWidget::RowWidth() const
             {
                 core = !g.display_title.empty() ? g.display_title
                                                 : (g.group_id.empty() ? "(group)" : "Group " + g.group_id);
-                // Always lead with the id, one-cell gap to the title.
                 if (!g.group_id.empty())
                     id_prefix = "[" + g.group_id + "] ";
                 if (g.orphaned)
@@ -422,9 +352,6 @@ int TaskWidget::RowWidth() const
             if (g.kind == GroupKind::System && g.orphaned)
                 core += " ~";
 
-            // A group is "unread" when any member finished while the user was not looking.
-            // Surface that on the header itself so a FOLDED group still tells which one has
-            // unseen output -- the member markers are hidden while folded.
             bool group_unread = false;
             for (const auto &t : g.tasks)
                 if (t.unread)
@@ -434,13 +361,9 @@ int TaskWidget::RowWidth() const
                 }
 
             const std::string arrow = expanded ? "▾ " : "▸ ";
-            // An unread group carries a marker between its id and its title: "[id] * <desc>".
-            // It costs two cells (icon + trailing space), taken out of the title's budget.
             const std::string unread = group_unread ? std::string(UnreadMarker()) + " " : "";
             const int unread_cells = StringWidth(unread);
             const int core_budget = row_width - kRightPad - StringWidth(arrow) - unread_cells - 1;
-            // Fit id prefix and title together; drop the prefix first if tight so the title
-            // keeps its room.
             const int prefix_cells = StringWidth(id_prefix);
             std::string visible_core = core_budget > 0 ? TruncateToWidth(core, core_budget) : "";
             std::string visible_prefix;
@@ -450,19 +373,11 @@ int TaskWidget::RowWidth() const
                 visible_core = TruncateToWidth(core, core_budget - prefix_cells);
             }
 
-            // The title carries the row's weight: the foreground group wears the theme accent
-            // (the same colour that marks "current" everywhere else), others stay dim. A
-            // system/fold group was tried with its own hue and sat in the tree like a foreign
-            // object -- "System" and its folded-by-default state already say it. The id is a
-            // command handle but is NOT singled out: arrow, id and title share one colour AND
-            // one (bold) weight, so the row reads as a single line, not an id plus a label.
             const ::ftxui::Color title_color = g.fg ? pal.accent : pal.text_dim;
             ::ftxui::Elements header_elems = {
                 text(arrow) | bold | color(title_color),
                 text(visible_prefix) | bold | color(title_color),
             };
-            // The unread marker wears the accent hue (not warn -- yellow reads as "error"):
-            // it marks "new output to read", a neutral highlight, and sits left of the title.
             if (group_unread)
                 header_elems.push_back(text(unread) | color(pal.accent) | bold);
             header_elems.push_back(text(visible_core) | flex | bold | color(title_color));
@@ -474,9 +389,6 @@ int TaskWidget::RowWidth() const
 
             for (const auto &t : g.tasks)
             {
-                // Indent, the marker glyph and the task id; the description is
-                // appended separately so its length can be measured against the
-                // row width.
                 const char *marker = t.unread ? UnreadMarker() : EndMarker(t.end, t.state);
                 if (!marker)
                     marker = StateMarker(t.state);
@@ -487,45 +399,30 @@ int TaskWidget::RowWidth() const
 
                 if (!t.description.empty())
                 {
-                    // Two cells separate the id from the description; kRightPad
-                    // keeps the row off the pane's right edge.
                     const int budget =
                         row_width - (2 + kMarkerCells) - StringWidth(head) - 2 - kRightPad;
                     if (budget > 0)
                         left += "  " + TruncateToWidth(t.description, budget);
                 }
 
-                // Only the marker is tinted; a processing task breathes. An unread marker wears
-                // the accent (a neutral "new output" highlight -- warn yellow reads as an error),
-                // otherwise the tint carries the state's mood.
                 const ::ftxui::Color tint = t.unread ? pal.accent
                                               : StateIsProcessing(t.state) ? style::breath_accent(breath_ms_)
                                                                            : style::TaskStateColor(pal, t.state);
-                /* The task id and description are separate runs so the id alone can
-                 * carry the "on screen" highlight. Only its COLOUR changes (accent +
-                 * bold, the same language the foreground group's title uses), so the
-                 * marker's shape/state colour stay authoritative and no background
-                 * band washes over the row. */
                 ::ftxui::Element id_elem = text(head) | color(pal.text);
                 if (t.is_active)
                     id_elem = text(head) | color(pal.accent) | bold | italic;
                 lines.push_back(hbox({
                     text("  " + std::string(marker)) | color(tint),
                     std::move(id_elem),
-                    // Description is body text: the theme foreground, like chat bubbles.
                     text(left.substr(head.size())) | color(pal.text) | flex,
                     text(std::string(kRightPad, ' ')),
                 }));
             }
 
-            // The group's footer: what it has spent and how wide its context is now.
             if (const std::string usage =
                     FormatGroupUsage(g.tokens_prompt, g.tokens_completion, g.tokens_cached, g.ctx_tokens,
                                      g.ctx_estimated);
                 !usage.empty())
-                // Right-align the footer: filler() pushes it to the right edge,
-                // with kRightPad keeping the same inset as the rows above. Normal
-                // text colour, dimmed one step -- not the grey text_dim hints use.
                 lines.push_back(hbox({
                     filler(),
                     text(TruncateToWidth(usage, row_width - kRightPad)) | dim | color(pal.text),
@@ -534,18 +431,13 @@ int TaskWidget::RowWidth() const
         }
     }
 
-    // No flex here: the enclosing column owns the vertical space, so this
-    // section only occupies its own content height and never pushes the todo
-    // list to the pane bottom.
     return vbox(std::move(lines)) | reflect(content_box_);
 }
 
-// The section as one block: header over body, inside the section's EMPTY border.
-// The sidebar builds the same two halves itself so a wheel scrolls only the tree.
 ::ftxui::Element TaskWidget::OnRender()
 {
     return ::ftxui::vbox({RenderHeader(), RenderBody()}) | ::ftxui::borderStyled(::ftxui::BorderStyle::EMPTY) |
            ::ftxui::bgcolor(style::palette().pane_bg);
 }
 
-} // namespace edc
+}

@@ -18,13 +18,8 @@
 
 typedef struct edc_upgrade_run edc_upgrade_run_t;
 
-/* How much of the installer's output is kept for the failure message. Enough for a shell
- * error with context, far below anything that could matter for memory. */
 #define OUTPUT_KEEP (4u << 10)
 
-/* How many handles have to close before the struct can be freed: two pipes, the process, the
- * async, and the timeout timer. Counted rather than assumed, because a close that is skipped
- * (a handle that was never initialised) must not hold the struct alive forever. */
 enum
 {
     H_STDOUT = 0,
@@ -39,7 +34,6 @@ struct edc_upgrade_run
 {
     uv_loop_t *loop;
 
-    /* Stage 1, on the worker thread. */
     uv_thread_t worker;
     bool worker_started;
     sds cacert;
@@ -47,30 +41,20 @@ struct edc_upgrade_run
     sds script_url;
     sds install_dir;
     int timeout_ms;
-    sds script_path; /* written by the worker, read by the loop */
-    sds fetch_error; /* set by the worker when the fetch failed */
+    sds script_path;
+    sds fetch_error;
     uv_async_t fetched;
 
-    /* Stage 2, on the loop. */
     uv_process_t child;
     uv_pipe_t out_pipe;
     uv_pipe_t err_pipe;
     uv_timer_t deadline;
-    sds output; /* the tail of stdout+stderr, for the failure message */
-    /* A chunk boundary can land between ESC and the byte that says what kind of sequence it
-     * is; the stripper has to remember that across reads. Per run, not a static: two upgrades
-     * cannot run at once today, but a static would make that assumption invisible. */
+    sds output;
     bool output_esc_pending;
     bool spawned;
-    /* The environment handed to the installer. Lives as long as the child, because uv_spawn
-     * keeps the pointer; freed with the run. */
     char **child_env;
     bool timed_out;
 
-    /* Reporting waits for BOTH the child's exit and the end of its output. libuv does not
-     * order them: the exit callback can fire while a pipe still has unread bytes, and
-     * reporting there dropped stderr from the detail -- which is the half a user needs (it
-     * is where an installer writes its errors). */
     bool exit_received;
     int exit_status;
     int term_signal;
@@ -80,19 +64,10 @@ struct edc_upgrade_run
     edc_upgrade_done_fn on_done;
     void *ud;
 
-    /* Teardown accounting. |inited[H_COUNT]| records which handles were initialised, so
-     * stop() does not close a struct member that libuv never knew about.
-     *
-     * |refs| is shared ownership between the caller and the handles: one for the caller, one
-     * per initialised handle. Whichever lets go last frees. Without it two owners raced --
-     * the last close callback freed the struct while the caller still had a pointer, which
-     * ASan reported as a heap-use-after-free inside edc_upgrade_run_stop. */
     bool inited[H_COUNT];
-    bool stopped; /* the caller has given up its reference */
+    bool stopped;
     int refs;
 };
-
-/* ── stage 1: fetch the installer ───────────────────────────────────────── */
 
 struct fetch_state
 {
@@ -154,10 +129,6 @@ static void fetch_on_event(struct edc_https_request *req, int ev, void *data)
     }
 }
 
-/* One GET, synchronously, with a deadline. Returns an owned string or NULL.
- *
- * The installer is a few KB; a 256 KiB cap is generous and keeps a hostile or broken response
- * from being accumulated without end. */
 static sds fetch_text(const char *cacert, const char *url, int timeout_ms)
 {
     struct edc_https_client *client = edc_https_client_new(cacert);
@@ -195,26 +166,10 @@ static sds fetch_text(const char *cacert, const char *url, int timeout_ms)
     return result;
 }
 
-/* The staging step lives in edc_upgrade.c (edc_upgrade_stage_script), shared with the tests
- * and with both platforms.
- *
- * It used to be private and local, and the Windows branch of it returned NULL
- * unconditionally -- "no shell to run the script anyway", which was true until
- * edc_upgrade_argv() grew a `powershell -File` branch. From then on every Windows upgrade
- * fetched the installer successfully and then failed at this step, so /update could not work
- * there at all. Kept in one place, and covered by a test that runs on Windows, because the
- * two branches differ in a way nothing else exercises. */
-
-/* ── stage 2: run it ────────────────────────────────────────────────────── */
-
 static void run_unref(edc_upgrade_run_t *run)
 {
     if (!run || --run->refs > 0)
         return;
-    /* The staged installer is a copy of a public script, but it is an executable file in a
-     * temp directory: left behind, it is one more thing accumulating there for no reason.
-     * Nothing reads it after the child is gone, and run_unref only runs once every handle
-     * has closed -- i.e. after the installer exited or was killed. */
     edc_upgrade_discard_script(run->script_path);
     sdsfree(run->cacert);
     sdsfree(run->tag);
@@ -223,9 +178,6 @@ static void run_unref(edc_upgrade_run_t *run)
     sdsfree(run->fetch_error);
     sdsfree(run->output);
     sdsfree(run->install_dir);
-    /* Each entry is an sds -- a pointer into a header-prefixed allocation, so free() on one
-     * aborts with "free(): invalid pointer". edc_upgrade_env_free() does that accounting,
-     * next to the code that builds the array. */
     edc_upgrade_env_free(run->child_env);
     free(run);
 }
@@ -235,9 +187,6 @@ static void run_on_close(uv_handle_t *handle)
     run_unref(handle->data);
 }
 
-/* Close one handle and take a reference for its close callback. |refs| is bumped BEFORE
- * uv_close, because the callback may run on the next loop iteration -- after this function
- * has returned and the caller's reference may already be gone. */
 static void run_close(edc_upgrade_run_t *run, int which)
 {
     if (!run->inited[which])
@@ -269,20 +218,6 @@ static void run_close(edc_upgrade_run_t *run, int which)
     }
 }
 
-/* Drop ANSI escape sequences and other control bytes from installer output.
- *
- * The installer is a shell script run under `sh`, and everything it calls -- curl, tar, apt,
- * git -- writes colour when it thinks a terminal is attached. This output ends up in the
- * dialog, where ftxui renders it as plain text: an ESC is not interpreted, it is drawn, so
- * "\x1b[1mError\x1b[0m" reached the reader as "[1mError[0m" and the sequence's bytes shifted
- * every colour and column after it. That is what "one part is white, one part is grey" was.
- *
- * Stripped at the source rather than in the dialog: the escape is not information, and the
- * dialog is not the only thing that may one day show this text (a log, a report). Handles CSI
- * ("ESC [ ... final"), OSC ("ESC ] ... BEL/ST") and two-byte escapes; anything else below 0x20
- * except tab and newline is dropped, and a lone trailing ESC is held back rather than emitted
- * half-parsed.
- */
 static sds run_strip_escapes(const char *data, size_t len, bool *pending_esc)
 {
     sds clean = sdsempty();
@@ -297,7 +232,6 @@ static sds run_strip_escapes(const char *data, size_t len, bool *pending_esc)
         {
             if (c == '[')
             {
-                /* CSI: parameters then a final byte in 0x40..0x7E. */
                 i++;
                 while (i < len)
                 {
@@ -311,12 +245,11 @@ static sds run_strip_escapes(const char *data, size_t len, bool *pending_esc)
                     i++;
                 }
                 if (in_esc && i >= len)
-                    break; /* sequence continues in the next chunk */
+                    break;
                 continue;
             }
             if (c == ']')
             {
-                /* OSC: ends with BEL or ESC \. */
                 i++;
                 while (i < len)
                 {
@@ -339,7 +272,6 @@ static sds run_strip_escapes(const char *data, size_t len, bool *pending_esc)
                     break;
                 continue;
             }
-            /* Any other two-byte escape: drop ESC and the byte after it. */
             i++;
             in_esc = false;
             continue;
@@ -349,7 +281,6 @@ static sds run_strip_escapes(const char *data, size_t len, bool *pending_esc)
         {
             if (i + 1 >= len)
             {
-                /* A chunk boundary landed between ESC and its introducer. Hold it. */
                 in_esc = true;
                 i++;
                 break;
@@ -361,12 +292,8 @@ static sds run_strip_escapes(const char *data, size_t len, bool *pending_esc)
 
         if (c == '\t' || c == '\n' || c == '\r' || c >= 0x20)
         {
-            /* '\r' is kept: the installer writes progress with it, and carriage returns make
-             * a mess of the wrapped dialog but deleting them joins words. The caller's
-             * line-splitting turns each into a break. */
             clean = sdscatlen(clean, &data[i], 1);
         }
-        /* Any other control byte (< 0x20) is dropped. */
         i++;
     }
 
@@ -375,11 +302,6 @@ static sds run_strip_escapes(const char *data, size_t len, bool *pending_esc)
     return clean;
 }
 
-/* Append to the output tail, keeping only the last OUTPUT_KEEP bytes.
- *
- * Stripped on the way in, not on the way out: the tail window is a fixed byte budget, and an
- * escape sequence split by that boundary would leave half of one at the front of the text --
- * exactly the kind of fragment that used to reach the reader. */
 static void run_keep_output(edc_upgrade_run_t *run, const char *data, size_t len)
 {
     if (!run->output)
@@ -397,16 +319,10 @@ static void run_keep_output(edc_upgrade_run_t *run, const char *data, size_t len
     }
 }
 
-/* Report once, and only when there is something complete to report. */
 static void run_ready_to_report(edc_upgrade_run_t *run)
 {
     if (run->reported || !run->exit_received)
         return;
-    /* Normally wait for both pipes: their bytes are the installer's own explanation of what
-     * went wrong. But a deadline kill can leave a grandchild (sh -c 'sleep 60') holding the
-     * write end, so the pipe never reaches EOF -- waiting for it then means never reporting at
-     * all. After a timeout the exit status is the whole story, so it is reported without the
-     * output. */
     if (run->pipes_open > 0 && !run->timed_out)
         return;
     run->reported = true;
@@ -442,8 +358,6 @@ static void run_on_stdout(uv_stream_t *stream, ssize_t nread, const uv_buf_t *bu
     }
     if (nread < 0 && run)
     {
-        /* EOF (or a read error): this pipe is done. Both have to be before the report, or
-         * stderr loses the race with the exit callback. */
         run_close(run, stream == (uv_stream_t *)&run->out_pipe ? H_STDOUT : H_STDERR);
         if (run->pipes_open > 0)
             run->pipes_open--;
@@ -463,8 +377,6 @@ static void run_on_deadline(uv_timer_t *timer)
     edc_upgrade_run_t *run = timer->data;
     if (!run || !run->spawned || run->timed_out)
         return;
-    /* A hung installer must not hang the interface forever. Kill it; the exit callback below
-     * still runs and reports the timeout. */
     run->timed_out = true;
     log_warn("upgrade: the installer did not finish in time; killing it");
     uv_process_kill(&run->child, SIGKILL);
@@ -479,8 +391,6 @@ static void run_on_exit(uv_process_t *process, int64_t exit_status, int term_sig
     uv_timer_stop(&run->deadline);
     run->spawned = false;
 
-    /* Record, do not report: the pipes may still hold unread bytes, and reporting here is
-     * what dropped stderr from the detail. run_ready_to_report() decides. */
     run->exit_received = true;
     run->exit_status = (int)exit_status;
     run->term_signal = term_signal;
@@ -504,9 +414,6 @@ static void run_spawn(edc_upgrade_run_t *run)
         return;
     }
 
-    /* Fallback when no proxy variables are set: an empty environment, not an inherited one.
-     * (uv_spawn with a NULL env inherits everything.) Non-const so it can be assigned to
-     * options.env without discarding a qualifier. */
     static char *no_env[] = {NULL};
     uv_process_options_t options;
     memset(&options, 0, sizeof(options));
@@ -514,18 +421,6 @@ static void run_spawn(edc_upgrade_run_t *run)
     options.file = argv[0];
     options.args = argv;
 
-    /* The installer's environment: the parent's, minus this program's own variables.
-     *
-     * Inherit-and-subtract rather than an allowlist. The list used to be "proxy variables
-     * only", reasoning that the app's environment (master key, config paths) has no business
-     * in an installer -- and a machine behind an egress proxy needs those passed, or the two
-     * halves of one upgrade would take different routes. Correct as far as it went, and far
-     * too small: on Windows it dropped PROCESSOR_ARCHITECTURE (install.ps1 refuses to pick a
-     * target: "Fail : PROCESSOR_ARCHITECTURE is not set"), then PATHEXT (so `tar` resolved to
-     * nothing and the extraction failed), then TEMP. Three failures, each found by a user.
-     *
-     * edc_upgrade_child_env() inherits what a user's shell would have and removes every
-     * EDGECLAW_* -- which is what docs/auto-update.zh.md section 8.2 asks for. */
     run->child_env = edc_upgrade_child_env();
     options.env = run->child_env ? run->child_env : no_env;
 #ifndef _WIN32
@@ -534,11 +429,6 @@ static void run_spawn(edc_upgrade_run_t *run)
 
     uv_stdio_container_t stdio[3];
     stdio[0].flags = UV_IGNORE;
-    /* WRITABLE_PIPE, not READABLE: the flag describes the CHILD's end. The child writes to
-     * its stdout, so the parent holds the read end -- which is the only side uv_read_start
-     * accepts. With READABLE_PIPE the parent got a write end and every uv_read_start returned
-     * UV_EINVAL, so the installer's output was never captured at all and the failure detail
-     * was always empty. */
     stdio[1].flags = UV_CREATE_PIPE | UV_WRITABLE_PIPE;
     stdio[1].data.stream = (uv_stream_t *)&run->out_pipe;
     stdio[2].flags = UV_CREATE_PIPE | UV_WRITABLE_PIPE;
@@ -565,10 +455,6 @@ static void run_spawn(edc_upgrade_run_t *run)
 
     if (r != 0)
     {
-        /* uv_spawn initialises the process handle before it can fail, and the exec-failure
-         * path returns without unlinking it -- see the note in edc_tools_shell.c. Closing it
-         * only when libuv got that far is what keeps the handle queue from pointing into a
-         * freed struct. */
         if (run->child.loop != NULL)
             run->inited[H_PROCESS] = true;
         if (run->on_done)
@@ -586,7 +472,6 @@ static void run_spawn(edc_upgrade_run_t *run)
     uv_timer_start(&run->deadline, run_on_deadline, (uint64_t)(run->timeout_ms > 0 ? run->timeout_ms : 120000), 0);
 }
 
-/* The worker finished stage 1. */
 static void run_on_fetched(uv_async_t *handle)
 {
     edc_upgrade_run_t *run = handle->data;
@@ -640,7 +525,7 @@ edc_upgrade_run_t *edc_upgrade_run_start(uv_loop_t *loop, const char *cacert_pat
     run->timeout_ms = timeout_ms > 0 ? timeout_ms : 120000;
     run->on_done = on_done;
     run->ud = ud;
-    run->refs = 1; /* the caller's reference; stop() gives it up */
+    run->refs = 1;
 
     if (!run->tag || !run->script_url || !run->install_dir || !run->output)
     {
@@ -677,8 +562,6 @@ void edc_upgrade_run_stop(edc_upgrade_run_t *run)
 {
     if (!run)
         return;
-    /* Idempotent: the caller may give up its reference once, and a second call must not
-     * decrement it again. */
     if (run->stopped)
         return;
     run->stopped = true;
@@ -698,7 +581,5 @@ void edc_upgrade_run_stop(edc_upgrade_run_t *run)
     for (int i = 0; i < H_COUNT; i++)
         run_close(run, i);
 
-    /* Release the caller's reference. The handles hold one each until their close callbacks
-     * run on the loop; the last of those frees (see run_unref). */
     run_unref(run);
 }

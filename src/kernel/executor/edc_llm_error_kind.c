@@ -33,7 +33,6 @@ edc_llm_error_kind edc_llm_error_classify(int http_status, const char *message)
     if (http_status == 0)
         return EDC_LLM_ERR_TRANSPORT;
 
-    /* Rate limit before overflow: a 429 body can also mention token counts. */
     if (http_status == 429 || contains_ci(m, "rate limit") || contains_ci(m, "too many requests"))
         return EDC_LLM_ERR_RATE_LIMIT;
 

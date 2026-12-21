@@ -51,8 +51,6 @@ static void edc_prompt_add_shadowed(struct edc_prompt *prompt, sds path)
     prompt->shadowed[n + 1] = NULL;
 }
 
-/* A bare file name only: empty, dot-prefixed or containing anything outside [A-Za-z0-9._-] is
- * refused, so `/prompt ../../etc/passwd` cannot leave the directory. */
 static bool edc_prompt_name_is_safe(const char *name)
 {
     if (!name || !*name)
@@ -281,8 +279,6 @@ static struct edc_prompt *edc_prompts_find(UT_array *prompts, const sds name)
     return NULL;
 }
 
-/* Roots in order, first name wins -- the workspace shadows a migrated template of the same name --
- * and the losers are recorded in ->shadowed so the collision is reported. */
 struct edc_prompt *edc_prompt_load_roots(const UT_array *roots, const char *name, const struct edc_config *conf)
 {
     if (!roots)

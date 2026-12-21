@@ -1,15 +1,3 @@
-/*
- * edc_sandbox_helper.c for Windows.
- *
- * There is no kernel sandbox to apply on Windows -- edc_platform.c reports
- * kernel_sandbox = false there -- so the helper executable (sandbox_helper.c,
- * Landlock/seccomp/Seatbelt) is not built at all for this platform. The functions still
- * have to exist, because edc_tools_shell.c links against them; the header documents exactly
- * this contract: prepare() returns false and the caller spawns the command directly.
- *
- * Kept as a separate file rather than an #ifdef inside the real implementation so that the
- * POSIX file stays free of Windows branches, and the stub cannot grow logic by accident.
- */
 
 #include "edc_sandbox_helper.h"
 

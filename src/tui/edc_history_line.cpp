@@ -4,8 +4,6 @@ namespace edc
 {
 namespace
 {
-// Backslash and the characters that would break the one-line format. Tab is escaped too:
-// it is the mid/text separator.
 std::string Escape(const std::string &text)
 {
     std::string out;
@@ -46,7 +44,7 @@ std::string Unescape(const std::string &text)
             continue;
         }
         if (i + 1 >= text.size())
-            break; // dangling escape at EOF: drop it
+            break;
         const char n = text[++i];
         switch (n)
         {
@@ -63,7 +61,6 @@ std::string Unescape(const std::string &text)
             out += '\\';
             break;
         default:
-            // Unknown escape: keep both bytes verbatim.
             out += '\\';
             out += n;
             break;
@@ -71,7 +68,7 @@ std::string Unescape(const std::string &text)
     }
     return out;
 }
-} // namespace
+}
 
 bool LooksLikeMid(const std::string &candidate)
 {
@@ -104,8 +101,8 @@ HistoryLine DecodeHistoryLine(const std::string &line)
         out.text = Unescape(line.substr(tab + 1));
         return out;
     }
-    out.text = Unescape(line); // written before mids existed (or a hand-edited file)
+    out.text = Unescape(line);
     return out;
 }
 
-} // namespace edc
+}

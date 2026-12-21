@@ -2,10 +2,6 @@
 
 #include <cJSON.h>
 
-/* Moved from the C bridge's edc_c_task_snapshot_parse(): same JSON, same
- * per-field degradation, but the result is a C++ value (std::string /
- * std::vector) instead of a malloc'd tree that the caller had to free. */
-
 namespace edc
 {
 namespace
@@ -16,15 +12,11 @@ const cJSON *Field(const cJSON *object, const char *name)
     return cJSON_GetObjectItemCaseSensitive(object, name);
 }
 
-/* Non-string (or absent) -> "": a snapshot with a missing key must not make the
- * whole tree unreadable. */
 std::string JsonStr(const cJSON *item)
 {
     return cJSON_IsString(item) ? std::string(item->valuestring) : std::string();
 }
 
-/* cJSON has no integer type: counts/token totals arrive as doubles and are
- * narrowed back here (they stay far below 2^53). */
 long long JsonInt64(const cJSON *item)
 {
     return cJSON_IsNumber(item) ? static_cast<long long>(item->valuedouble) : 0;
@@ -54,7 +46,7 @@ TaskInfo ParseTask(const cJSON *item)
     TaskInfo task;
     task.task_id = JsonStr(Field(item, "id"));
     task.state = JsonStr(Field(item, "state"));
-    task.end = JsonStr(Field(item, "end")); /* "" from an older producer = not over */
+    task.end = JsonStr(Field(item, "end"));
     task.is_leader = JsonBool(Field(item, "leader"));
     task.is_active = JsonBool(Field(item, "active"));
     task.description = JsonStr(Field(item, "desc"));
@@ -85,9 +77,6 @@ TaskGroup ParseGroup(const cJSON *item)
 {
     TaskGroup group;
     group.group_id = JsonStr(Field(item, "id"));
-    /* Only "system" is recognized; anything else (including a missing key from
-     * an older producer) degrades to User: the display layer treats an unknown
-     * kind as "draw it as usual" and never hides anything. */
     group.kind = JsonStr(Field(item, "kind")) == "system" ? GroupKind::System : GroupKind::User;
     group.title = JsonStr(Field(item, "title"));
     group.member_count = JsonInt(Field(item, "member_count"));
@@ -112,7 +101,7 @@ TaskGroup ParseGroup(const cJSON *item)
     return group;
 }
 
-} // namespace
+}
 
 bool ParseTaskSnapshot(const std::string &json, TaskSnapshot *out)
 {
@@ -144,4 +133,4 @@ bool ParseTaskSnapshot(const std::string &json, TaskSnapshot *out)
     return true;
 }
 
-} // namespace edc
+}

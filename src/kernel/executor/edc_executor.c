@@ -21,9 +21,6 @@ void edc_executor_init(struct edc_executor *ex, const struct edc_executor_ops *o
     ex->config = config;
 }
 
-/* max_iter is the run budget and decides whether to continue, so it stays on the advance path
- * rather than behind a port. A compaction task gets no budget of its own: its material is the
- * index only, so the normal tool loop is all it needs. 0 = unlimited. */
 static int exec_max_iter(const struct edc_executor *ex)
 {
     return (ex->config && ex->config->max_iter > 0) ? ex->config->max_iter : 0;
@@ -39,9 +36,6 @@ static void fmt_tokens(int64_t n, char *buf, size_t cap)
         snprintf(buf, cap, "%" PRId64 "", n);
 }
 
-/* The only thing a user can act on once the context no longer fits: the numbers and the next
- * step. |prompt_tokens| 0 = the provider reported none, |window| 0 = unknown. Caller owns the
- * returned sds. */
 static sds exec_overflow_notice(const struct edc_executor *ex, int64_t prompt_tokens, const char *what)
 {
     char num[32];
@@ -86,11 +80,6 @@ static struct edc_advance_result exec_tool_only_finish(struct edc_task *task, co
     return (struct edc_advance_result){.outcome = EDC_STEP_DONE, .settled = true, .notice = NULL};
 }
 
-/* START: the caller does not say whether to send a request or re-dispatch tools -- the task's
- * own state answers, in this order: repair dangling tool responses (idempotent); a tool-only
- * task; PENDING tools in the ledger; an active turn; otherwise fall back to ready.
- * Unsatisfied deps are the scheduler's gate, checked before driving. Both failure exits name a
- * reason and fail the task: a host missing a port must not leave a phantom "running" task. */
 static struct edc_advance_result exec_start(struct edc_executor *ex, struct edc_task *task, struct edc_event *ev)
 {
     const struct edc_executor_ops *ops = ex->ops;
@@ -100,9 +89,6 @@ static struct edc_advance_result exec_start(struct edc_executor *ex, struct edc_
 
     if (task->tool_only)
     {
-        /* The ledger is empty: the call was already answered (on resume, the repair above added
-         * a synthetic response). The turn is therefore complete -- do NOT fall through to the
-         * model. */
         if (!edc_task_has_pending_tool_calls(task))
             return exec_tool_only_finish(task, edc_task_interrupted_tool_note());
 
@@ -147,7 +133,6 @@ static struct edc_advance_result exec_start(struct edc_executor *ex, struct edc_
     return (struct edc_advance_result){.outcome = EDC_STEP_BLOCKED};
 }
 
-/* A mapping rather than a shared enum: the task layer must not depend on the LLM package. */
 static edc_task_fail exec_llm_fail_class(edc_llm_error_kind kind)
 {
     switch (kind)
@@ -172,7 +157,6 @@ static struct edc_advance_result exec_done(struct edc_executor *ex, struct edc_t
     struct edc_event_exec *e = &ev->as.exec;
     void *req_id = (void *)ev->request_id;
 
-    /* Counted before the branches, so every path (stop, tool_calls, error) counts. */
     edc_task_add_usage(task, e->prompt_tokens, e->completion_tokens, e->total_tokens, e->cached_tokens);
     edc_task_memo_commit(task);
 
@@ -180,10 +164,6 @@ static struct edc_advance_result exec_done(struct edc_executor *ex, struct edc_t
     {
         const char *notice = e->error_message ? e->error_message : "LLM request failed";
 
-        /* A TRANSPORT failure (no HTTP response at all) is re-sent ONCE: a network blip should
-         * not kill the task. Stay in AWAIT_EXEC and re-send the SAME request (same request_id,
-         * so the reply still routes back). A failure that DID get an HTTP response is never
-         * retried here. */
         if (!task->net_retried && edc_task_is_running(task) &&
             edc_llm_error_classify(e->http_status, notice) == EDC_LLM_ERR_TRANSPORT &&
             ops->send_llm(ex->ctx, task, req_id))
@@ -214,9 +194,6 @@ static struct edc_advance_result exec_done(struct edc_executor *ex, struct edc_t
 
     if (e->reason == EDC_REASON_TOOL_CALL)
     {
-        /* A fold / extract-summary task has no tools, so a tool call in its response means the
-         * provider misbehaved: refuse the summary, keep the memory, let the next trigger retry.
-         * A CURATION task is deliberately tool-driven and falls through to the loop below. */
         if (task->sink == EDC_SINK_GROUP_MEMORY ||
             task->memo_kind == EDC_MEMO_KIND_EXTRACT_SUMMARY)
         {
@@ -235,12 +212,9 @@ static struct edc_advance_result exec_done(struct edc_executor *ex, struct edc_t
         edc_task_move(task, EDC_TASKSTEP_AWAIT_TOOLS, EDC_LIFE_ALIVE);
         if (task->active_turn)
         {
-            /* Ownership moves into the turn; NULL the source pointer. */
             edc_turn_add_assistant_message(task->active_turn, e->msg);
             e->msg = NULL;
         }
-        /* Registered as PENDING before dispatching, because the dispatch takes over
-         * name/args/id. */
         for (int i = 0; i < e->n_calls; i++)
         {
             const struct edc_tool_call *tc = &e->calls[i];
@@ -259,17 +233,12 @@ static struct edc_advance_result exec_done(struct edc_executor *ex, struct edc_t
         {
             if (e->msg)
             {
-                /* Delete-then-add, NOT ReplaceItemInObjectCaseSensitive: when the key is absent
-                 * the replace path returns false and drops the new item, leaking it and its
-                 * strdup'd name. */
                 cJSON_DeleteItemFromObjectCaseSensitive(e->msg, "render");
                 cJSON_AddStringToObject(e->msg, "render", "markdown");
             }
             edc_turn_add_assistant_message(task->active_turn, e->msg);
             e->msg = NULL;
 
-            /* Except for a sink=GROUP_MEMORY task: its turn is a fold prompt, and mixing it in
-             * would feed the next fold the previous prompt and answer. */
             if (!edc_task_is_memory_sink(task))
                 edc_task_group_history_add_turn(task->group, task->active_turn);
         }
@@ -281,10 +250,6 @@ static struct edc_advance_result exec_done(struct edc_executor *ex, struct edc_t
 
         struct edc_advance_result r = {.outcome = EDC_STEP_DONE, .settled = true, .notice = e->content};
 
-        /* The silent overflow: the provider accepted a request that was already past the
-         * window. The task is fine and completes, but the next turn will not fit, so the host is
-         * told on the side. Judgeable only with a configured window; prompt_tokens is compared
-         * directly, never plus cached_tokens, which is a subset of it. */
         int window = (ex->config) ? ex->config->context_window : 0;
         if (window > 0 && e->prompt_tokens > window)
         {
@@ -334,8 +299,6 @@ static struct edc_advance_result exec_done(struct edc_executor *ex, struct edc_t
     return (struct edc_advance_result){.outcome = EDC_STEP_ERROR, .settled = true, .notice = notice};
 }
 
-/* Budget exhausted: synthesize a STOP event so the full completion path runs (turn committed,
- * task COMPLETED, dependents notified, fold and persist). */
 static struct edc_advance_result stop_at_iteration_cap(struct edc_executor *ex, struct edc_task *task,
                                                        const char *request_id)
 {
@@ -367,8 +330,6 @@ static struct edc_advance_result stop_at_iteration_cap(struct edc_executor *ex, 
     return r;
 }
 
-/* A tool-only task exists only to issue the one call it was seeded with, so its result settles
- * the task: the turn is complete and the model is never asked to continue. */
 static struct edc_advance_result tool_done(struct edc_executor *ex, struct edc_task *task, struct edc_event *ev)
 {
     const struct edc_executor_ops *ops = ex->ops;

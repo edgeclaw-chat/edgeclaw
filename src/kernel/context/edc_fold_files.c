@@ -67,7 +67,6 @@ static int list_append_unique(char ***list, size_t *n, const char *path)
     return 1;
 }
 
-/* Both lists are capped: these track a fold round's file touches and must not grow with history. */
 static void list_cap(char ***list, size_t *n, size_t max)
 {
     if (*n <= max)

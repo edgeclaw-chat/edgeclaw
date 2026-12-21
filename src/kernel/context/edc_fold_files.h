@@ -8,8 +8,6 @@
 
 #define EDC_FOLD_MAX_TRACKED_FILES 50
 
-/* A group's tracked-file state: two lists (read, modified) as a {"modified":[...],"read":[...]}
- * object. Both sides go through this module, so the on-disk shape has exactly one definition. */
 struct edc_fold_files
 {
     char **modified;

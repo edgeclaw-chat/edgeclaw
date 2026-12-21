@@ -43,8 +43,6 @@ bool edc_payload_set(struct edc_payload *payload, const char *key, const char *t
     const int at = find_key(payload, key);
     if (at >= 0)
     {
-        /* Overwrite in place: the entry keeps its position, so a re-paste that reuses
-         * a key does not reorder the blocks. */
         sdsfree(payload->items[at].text);
         payload->items[at].text = sdsnew(text ? text : "");
         return true;
@@ -139,8 +137,6 @@ struct edc_payload *edc_payload_from_json(const char *json)
     return payload;
 }
 
-/* Longest key first: one key may be a prefix of another (`[Pasted #1 …]` vs a key that
- * continues past it), and matching the shorter one first would leave the tail behind. */
 static void sort_by_key_len(const struct edc_payload *payload, int *order)
 {
     for (int i = 0; i < payload->n; i++)
@@ -192,8 +188,6 @@ char *edc_payload_expand(const char *text, const struct edc_payload *payload)
         }
         out = sdscat(out, payload->items[hit].text);
         p += strlen(payload->items[hit].key);
-        /* Deliberately no re-scan of what was just appended: the substituted text is
-         * final (a pasted block is not a template). */
     }
 
     if (order != stack_order)
@@ -210,10 +204,6 @@ int edc_payload_unreferenced(const char *text, const struct edc_payload *payload
 {
     if (!text || edc_payload_empty(payload) || !out || cap <= 0)
         return 0;
-    /* An entry whose placeholder no longer appears in the draft has nothing pointing at
-     * it: its bytes would either be dropped silently or, worse, sent under a placeholder
-     * the reader can no longer see. The caller decides (EdcInput drops them as the user
-     * edits; the submit path can refuse to lose one). */
     int written = 0;
     for (int i = 0; i < payload->n && written < cap; i++)
         if (!strstr(text, payload->items[i].key))
