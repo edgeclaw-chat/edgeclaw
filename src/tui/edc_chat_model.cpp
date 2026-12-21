@@ -11,7 +11,7 @@
 namespace
 {
 constexpr size_t kPrimeWindow = 40;
-} // namespace
+}
 
 namespace edc::model
 {
@@ -42,10 +42,6 @@ void ChatModel::AddMessage(std::shared_ptr<Message> message)
     if (!window_)
         window_ = std::make_unique<MessageWindow>();
 
-    /* An in-process bubble becomes a kMemory entry. NOTHING is written to the
-     * transcript: command replies and interface feedback stay in memory, are
-     * evicted when they scroll away, and are rebuilt from this snapshot when
-     * they come back. */
     ChatTranscriptEntry entry;
     entry.kind = message->KindName();
     entry.render_pref = message->RenderPref();
@@ -80,10 +76,10 @@ bool ChatModel::LoadFromPage(const std::string &session_id, const std::string &p
     if (!DecodeChatBubblePageReply(session_id.c_str(), payload.c_str(), &reply))
         return false;
     if (!reply.session_id.empty() && reply.session_id != session_id)
-        return false; /* a late reply for a session the reader left */
+        return false;
 
     refs_holder_ = std::make_unique<std::vector<ChatBubbleRef>>();
-    std::vector<std::string> line_storage; // keep encoded lines alive for BuildChatBubbleRefsFromPage
+    std::vector<std::string> line_storage;
     std::vector<const char *> lines;
     std::vector<int64_t> seqs;
     line_storage.reserve(reply.rows.size());
@@ -125,15 +121,6 @@ bool ChatModel::ApplyOlderPage(const std::string &session_id, const std::string 
     if (reply.session_id != session_id || reply.session_id != session_id_ || reply.rows.empty() ||
         !refs_holder_ || !window_)
         return false;
-    /* The scheduler echoes the requested cursor in before_seq. Only the page
-     * we actually asked for may be prepended. Two stale replies must be refused:
-     *   - cursor 0 is the STARTUP ("newest") page, echoed by a synchronous
-         fetch that may have timed out under a slow sanitizer build. It must
-     *     never be prepended to a log that has since taken live bubbles.
-     *   - a cursor that is no longer oldest_seq_ answers a request the reader
-     *     has already moved past (session switch, a faster second scroll).
-     * An older-page request always carries a POSITIVE seq, so rejecting 0
-     * cannot hide a legitimate page. */
     if (reply.before_seq <= 0 || reply.before_seq != oldest_seq_)
         return false;
 
@@ -155,12 +142,8 @@ bool ChatModel::ApplyOlderPage(const std::string &session_id, const std::string 
     if (older.empty())
         return false;
 
-    /* Prepend in file order. A LazyBubble stores its position, so ALL proxies
-     * must be rebuilt after the insert (they are cheap; the descriptors and the
-     * expanded flags live in refs_holder_ and survive). Rebuilding also drops
-     * the resident live_ instances, which are keyed by the old positions. */
     refs_holder_->insert(refs_holder_->begin(), older.begin(), older.end());
-    window_->Clear(); /* drops live_ keyed by the old indices */
+    window_->Clear();
     all_.clear();
     all_.reserve(window_->RefCount());
     for (size_t i = 0; i < window_->RefCount(); i++)
@@ -170,9 +153,6 @@ bool ChatModel::ApplyOlderPage(const std::string &session_id, const std::string 
     has_more_ = reply.has_more;
     const size_t visible_before = visible_.size();
     Rebuild();
-    /* How many visible rows the prepend added at the head. Under no filter this
-     * is just the new page's row count; with a filter it is however many of the
-     * new rows passed it. The view anchors the reader past exactly these rows. */
     const size_t prepended_visible = visible_.size() > visible_before ? visible_.size() - visible_before : 0;
     Change change;
     change.prepended_count = prepended_visible;
@@ -184,7 +164,6 @@ int64_t ChatModel::oldest_seq() const
 {
     return oldest_seq_;
 }
-
 
 void ChatModel::SetWindow(size_t first, size_t last, size_t prefetch)
 {
@@ -216,7 +195,6 @@ void ChatModel::SetFilter(std::shared_ptr<const std::set<std::string>> allowed, 
 void ChatModel::SetTaskInputs(std::shared_ptr<const std::map<std::string, std::string>> inputs)
 {
     task_inputs_ = std::move(inputs);
-    // Only matters while a filter is set (it decides each task's opening line).
     if (filter_)
     {
         Rebuild();
@@ -233,8 +211,6 @@ void ChatModel::Rebuild()
         if (!Visible(*message))
             continue;
 
-        // Under a filter, each task's history opens with the input it was created
-        // from. A message with no task (a command reply) gets none.
         const std::string &task_id = message->TaskId();
         if (filter_ && !task_id.empty() && task_inputs_ && input_shown_.insert(task_id).second)
         {
@@ -248,7 +224,6 @@ void ChatModel::Rebuild()
 
 void ChatModel::Notify(const Change &change)
 {
-    // Copy the listener map: a listener may unsubscribe/re-subscribe from inside.
     const std::map<int, Listener> listeners = listeners_;
     for (const auto &[id, listener] : listeners)
     {
@@ -258,4 +233,4 @@ void ChatModel::Notify(const Change &change)
     }
 }
 
-} // namespace edc::model
+}

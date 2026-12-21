@@ -4,8 +4,6 @@
 #include <ctype.h>
 #include <string.h>
 
-/* ── frame construction ──────────────────────────────────────────────────── */
-
 static sds json_root_begin(int64_t *id)
 {
     sds out = sdscatprintf(sdsempty(), "{\"jsonrpc\":\"2.0\"");
@@ -31,7 +29,6 @@ static sds append_params(sds out, cJSON *params)
 sds edc_mcp_jsonrpc_request(int64_t id, const char *method, cJSON *params)
 {
     sds out = json_root_begin(&id);
-    /* Render the method through cJSON so quotes/backslashes are escaped correctly. */
     cJSON *tmp = cJSON_CreateString(method ? method : "");
     char *m = cJSON_PrintUnformatted(tmp);
     out = sdscatprintf(out, ",\"method\":%s", m ? m : "\"\"");
@@ -103,8 +100,6 @@ sds edc_mcp_jsonrpc_cancelled(int64_t request_id)
     return out;
 }
 
-/* ── frame parsing ───────────────────────────────────────────────────────── */
-
 cJSON *edc_mcp_jsonrpc_parse(const char *text, size_t len)
 {
     if (!text)
@@ -174,8 +169,6 @@ const char *edc_mcp_jsonrpc_error_message(cJSON *error, int *out_code)
     return cJSON_IsString(msg) ? msg->valuestring : NULL;
 }
 
-/* ── CallToolResult -> text ──────────────────────────────────────────────── */
-
 sds edc_mcp_jsonrpc_content_to_text(cJSON *result, bool *out_is_error)
 {
     if (out_is_error)
@@ -236,8 +229,6 @@ const char *edc_mcp_jsonrpc_next_cursor(cJSON *result)
                ? cursor->valuestring : NULL;
 }
 
-/* ── description sanitising ──────────────────────────────────────────────── */
-
 sds edc_mcp_jsonrpc_sanitize_description(const char *desc, size_t max_len)
 {
     if (!desc)
@@ -251,7 +242,6 @@ sds edc_mcp_jsonrpc_sanitize_description(const char *desc, size_t max_len)
         unsigned char c = *p;
         if (c < 0x20 || c == 0x7f)
         {
-            /* Control chars (including CR/LF/TAB) become a single space. */
             if (!in_space && sdslen(out) > 0)
             {
                 out = sdscat(out, " ");
@@ -275,8 +265,6 @@ sds edc_mcp_jsonrpc_sanitize_description(const char *desc, size_t max_len)
     return out;
 }
 
-/* ── positional signature from inputSchema ──────────────────────────────── */
-
 static const char *schema_type_name(cJSON *schema)
 {
     if (!cJSON_IsObject(schema))
@@ -284,13 +272,11 @@ static const char *schema_type_name(cJSON *schema)
     cJSON *t = cJSON_GetObjectItem(schema, "type");
     if (cJSON_IsString(t))
         return t->valuestring;
-    /* oneOf/anyOf with no type: describe as a union without spelling every branch. */
     if (cJSON_GetObjectItem(schema, "oneOf") || cJSON_GetObjectItem(schema, "anyOf"))
         return "union";
     return NULL;
 }
 
-/* Append a short type spelling. Recurses one level for arrays/objects. */
 static sds sig_type(sds out, cJSON *schema)
 {
     const char *t = schema_type_name(schema);
@@ -321,7 +307,7 @@ static sds sig_type(sds out, cJSON *schema)
                 if (i)
                     out = sdscat(out, "|");
                 if (cJSON_IsString(v))
-                    out = sdscat(out, v->valuestring); /* char* is not an sds: sdscatsds would read its header */
+                    out = sdscat(out, v->valuestring);
                 else
                     out = sdscat(out, "?");
             }
@@ -331,7 +317,7 @@ static sds sig_type(sds out, cJSON *schema)
             out = sdscat(out, "string");
     }
     else
-        out = sdscat(out, t); /* integer, number, boolean, ... */
+        out = sdscat(out, t);
     return out;
 }
 
@@ -344,7 +330,6 @@ sds edc_mcp_jsonrpc_param_signature(cJSON *input_schema, size_t max_len)
     if (!cJSON_IsObject(props))
         return out;
     cJSON *required = input_schema ? cJSON_GetObjectItem(input_schema, "required") : NULL;
-    /* cJSON objects iterate through ->child via next. */
     cJSON *prop = NULL;
     for (prop = props->child; prop; prop = prop->next)
     {

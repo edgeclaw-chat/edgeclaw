@@ -159,9 +159,6 @@ bool edc_llm_wire_key_is_standard(const char *key)
     return false;
 }
 
-/* Store-only fields must not reach the API: the folded-paste `payload` and a tool-set delta's
- * tools_added / tools_removed / toolset_reason / pinned. OpenAI answers unknown fields with a
- * 400, and a provider that ignores them still bills the bytes. */
 static bool llm_message_needs_strip(const cJSON *msg)
 {
     const cJSON *child = NULL;
@@ -174,18 +171,13 @@ static bool llm_message_needs_strip(const cJSON *msg)
 }
 
 static sds g_wire_dropped = NULL;
-static void llm_wire_register_atexit(void); /* defined below, called on first use */
+static void llm_wire_register_atexit(void);
 
-/* Accumulated for ONE log line per request: logging per message wrote millions of identical
- * lines. The set is stored as ",key1,key2," -- a comma on both sides makes the membership
- * test a single strstr(",key,"), which cannot match inside another key. */
 static void llm_wire_note_dropped(const char *key)
 {
     if (!key || !*key)
         return;
     llm_wire_register_atexit();
-    /* Re-seed on EMPTY, not on NULL: the buffer is cleared between requests, so a NULL test
-     * let the first key of every request be appended without its leading comma. */
     if (!g_wire_dropped || sdslen(g_wire_dropped) == 0)
     {
         if (!g_wire_dropped)
@@ -221,11 +213,6 @@ static void llm_wire_report_end(void)
     sdsfree(shown);
 }
 
-/* g_wire_dropped is process-global scratch: it lives from the first wire message until
- * process exit, so nothing in a normal message cycle frees it. valgrind record 14
- * (possibly lost, 90 bytes from sdscat in llm_wire_note_dropped) is exactly this buffer
- * surviving into exit. Release it explicitly at teardown; clearing the pointer makes the
- * function idempotent and safe to call again from atexit(). */
 void edc_llm_actor_global_cleanup(void)
 {
     if (g_wire_dropped)
@@ -235,9 +222,6 @@ void edc_llm_actor_global_cleanup(void)
     }
 }
 
-/* Some entry points never build an LLM actor (the --update-check CLI, unit tests that only
- * exercise the wire builder). Register a process-exit fallback so the buffer is still freed
- * there. Registration is once-only; edc_llm_actor_free() also calls the cleanup directly. */
 static void llm_wire_register_atexit(void)
 {
     static bool registered = false;

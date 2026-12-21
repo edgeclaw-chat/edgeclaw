@@ -9,30 +9,20 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* HTTP transport: one edc_https_client (own thread) per server. Frames are POSTed to the MCP
- * endpoint; responses (JSON or SSE) are accumulated, parsed with edc_mcp_jsonrpc on the CLIENT
- * thread, and marshalled to the runner thread through the shared bridge. The runner thread never
- * touches the https_client's data structures except via connect()/request_write(), which are
- * enqueue-only and thread-safe. */
-
 struct http_impl
 {
     struct edc_https_client *client;
     sds url;
-    cJSON *headers;          /* static headers from config (owned) */
-    sds session_id;          /* Mcp-Session-Id, remembered from responses */
-    struct edc_https_sse_client *sse; /* GET SSE stream for server-initiated notifications */
-    struct edc_mcp_transport *transport; /* back-pointer for enqueue */
-    int timeout_ms;          /* mcp.json timeout_ms: per-request idle deadline (never 0 here) */
+    cJSON *headers;
+    sds session_id;
+    struct edc_https_sse_client *sse;
+    struct edc_mcp_transport *transport;
+    int timeout_ms;
     volatile int closing;
 };
 
-/* Default when mcp.json leaves timeout_ms out or sets it to 0: the same number the stdio
- * transport uses, so "not configured" means one thing across both transports. */
 #define MCP_HTTP_DEFAULT_TIMEOUT_MS 15000
 
-/* SSE client callback (on the SSE client's network thread): marshal a JSON-RPC notification
- * onto the runner loop through the shared bridge. */
 static void on_sse_event(void *ctx, int ev, sds data)
 {
     struct http_impl *impl = (struct http_impl *)ctx;
@@ -51,20 +41,17 @@ static void on_sse_event(void *ctx, int ev, sds data)
         }
         if (root) cJSON_Delete(root);
     }
-    /* CONNECTED / DISCONNECTED are handled by the SSE client's own reconnect logic; nothing to
-     * do here (a dropped stream is not a dropped MCP server -- POST still works). */
 }
 
-/* Per-request state, owned by the https_request priv until CLOSE. */
 struct http_req
 {
     int64_t id;
-    sds body;     /* accumulated response body (JSON or SSE payload) */
-    bool is_sse;  /* Content-Type: text/event-stream */
-    sds error;    /* transport-level error text */
+    sds body;
+    bool is_sse;
+    sds error;
     int status;
     struct http_impl *impl;
-    bool delivered; /* guard: deliver the reply exactly once */
+    bool delivered;
 };
 
 static void deliver_reply(struct http_req *hr, cJSON *result, sds error, bool protocol_error)
@@ -91,8 +78,6 @@ static void deliver_reply(struct http_req *hr, cJSON *result, sds error, bool pr
         edc_mcp_reply_free(reply);
 }
 
-/* Parse the accumulated body as a JSON-RPC response. For SSE, pull the data: lines of the last
- * complete event that carry a matching id. */
 static void parse_and_deliver(struct http_req *hr)
 {
     if (!hr || hr->delivered)
@@ -105,7 +90,6 @@ static void parse_and_deliver(struct http_req *hr)
     cJSON *text = NULL;
     if (hr->is_sse)
     {
-        /* Walk data: lines; the response frame is the last line beginning with "data:". */
         int nlines = 0;
         char **lines = sdssplitlen(hr->body ? hr->body : "", (ssize_t)sdslen(hr->body ? hr->body : ""), "\n", 1, &nlines);
         sds payload = NULL;
@@ -156,7 +140,6 @@ static void on_http_event(struct edc_https_request *req, int ev, void *data)
 
     if (ev == EDC_HTTPS_EVENT_HS)
     {
-        /* Build POST headers. Session id from a previous initialize is remembered. */
         sds head = sdscatprintf(sdsempty(),
                                 "POST %s HTTP/1.1\r\n"
                                 "Host: %s\r\n"
@@ -176,8 +159,6 @@ static void on_http_event(struct edc_https_request *req, int ev, void *data)
             }
         }
         head = sdscatprintf(head, "Content-Length: %zu\r\n\r\n", sdslen(hr->body));
-        /* hr->body was reused to carry the outgoing frame before the response; send it then
-         * reset for accumulation. */
         edc_https_request_write(req, (const unsigned char *)head, sdslen(head));
         sdsfree(head);
         if (hr->body)
@@ -186,11 +167,6 @@ static void on_http_event(struct edc_https_request *req, int ev, void *data)
             sdsfree(hr->body);
             hr->body = NULL;
         }
-        /* Idle deadline, restarting on each chunk so an SSE response that keeps trickling
-         * stays alive. The value is the configured mcp.json timeout_ms -- it used to be a
-         * hardcoded 15000 while the config field was read and then discarded, so a user who
-         * set timeout_ms saw no effect on an HTTP server at all. Same fallback rule as the
-         * stdio transport: <= 0 means "unset", not "no deadline". */
         edc_https_request_set_timeout(req, impl->timeout_ms, true);
     }
     else if (ev == EDC_HTTPS_EVENT_HEADER)
@@ -204,7 +180,6 @@ static void on_http_event(struct edc_https_request *req, int ev, void *data)
             {
                 sdsfree(impl->session_id);
                 impl->session_id = sdsnew(hdr->value);
-                /* The SSE stream (if running) will use this id on its next reconnect. */
                 if (impl->sse)
                     edc_https_sse_client_set_session_id(impl->sse, impl->session_id);
             }
@@ -229,11 +204,6 @@ static void on_http_event(struct edc_https_request *req, int ev, void *data)
     else if (ev == EDC_HTTPS_EVENT_CLOSE)
     {
         hr->status = edc_https_request_get_status(req);
-        /* Session expired? A 404 means the session id is stale. Clear it, drop the SSE stream's
-         * copy so it reconnects without the dead id, and tell the client (on the runner loop) to
-         * run initialize again. Merely clearing the id left the client in READY with no session:
-         * the next call went out as a new, uninitialized "session", which strict servers reject
-         * until a fresh initialize/initialized handshake establishes one. */
         if (hr->status == 404)
         {
             sdsfree(impl->session_id);
@@ -254,11 +224,10 @@ static void http_send(struct edc_mcp_transport *t, const char *frame)
     struct http_impl *impl = (struct http_impl *)edc_mcp_transport_impl(t);
     if (!impl || impl->closing)
         return;
-    /* Extract the id from the frame so the reply can carry it back. */
     cJSON *root = cJSON_Parse(frame);
     int64_t id = 0;
     if (root)
-        edc_mcp_jsonrpc_response_id(root, &id); /* requests have an id field too; classify is loose */
+        edc_mcp_jsonrpc_response_id(root, &id);
     cJSON *idnode = root ? cJSON_GetObjectItem(root, "id") : NULL;
     if (cJSON_IsNumber(idnode))
         id = (int64_t)idnode->valuedouble;
@@ -269,10 +238,9 @@ static void http_send(struct edc_mcp_transport *t, const char *frame)
         return;
     hr->id = id;
     hr->impl = impl;
-    hr->body = sdsnew(frame); /* outgoing frame until HS, then reset to accumulate */
+    hr->body = sdsnew(frame);
     if (edc_https_client_connect(impl->client, impl->url, on_http_event, hr) != 0)
     {
-        /* connect() refused (e.g. remote plaintext): deliver a synchronous error. */
         sdsfree(hr->body);
         free(hr);
         struct edc_mcp_reply *reply = calloc(1, sizeof(*reply));
@@ -288,10 +256,6 @@ static void http_send(struct edc_mcp_transport *t, const char *frame)
 
 static void http_cancel(struct edc_mcp_transport *t, int64_t id)
 {
-    /* MCP-level cancellation: send notifications/cancelled so the server can stop the work.
-     * We do NOT tear down the HTTP connection: each tools/call is a separate short-lived POST,
-     * and the local callback is already suppressed by edc_mcp_client_cancel. Closing the shared
-     * client here would break other concurrent calls. */
     sds frame = edc_mcp_jsonrpc_cancelled(id);
     http_send(t, frame);
     sdsfree(frame);
@@ -304,9 +268,9 @@ static void http_close(struct edc_mcp_transport *t)
         return;
     impl->closing = 1;
     if (impl->sse)
-        edc_https_sse_client_free(impl->sse); /* joins its thread */
+        edc_https_sse_client_free(impl->sse);
     if (impl->client)
-        edc_https_client_free(impl->client); /* joins its thread, drains in-flight */
+        edc_https_client_free(impl->client);
     sdsfree(impl->url);
     sdsfree(impl->session_id);
     if (impl->headers)
@@ -341,8 +305,6 @@ struct edc_mcp_transport *edc_mcp_transport_http_new(struct uv_loop_s *loop, con
         edc_mcp_transport_base_free(t);
         return NULL;
     }
-    /* Open the GET SSE stream for server-initiated notifications. It reconnects on its own;
-     * a dropped stream does not affect POST-based calls, so it is best-effort. */
     impl->sse = edc_https_sse_client_new(url, cacert_path, impl->headers, on_sse_event, impl);
     if (!impl->sse)
         log_warn("mcp: could not start GET SSE stream for %s (falling back to periodic refresh)", url);

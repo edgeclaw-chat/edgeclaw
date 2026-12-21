@@ -3,9 +3,6 @@
 
 #include "utlist.h"
 
-/* Fix LL_APPEND2 double-evaluation of 'add' parameter.
- * Original evaluates (add) twice: once for next=NULL, once for append/head.
- * When (add) is a function call, each evaluation creates a new object. */
 #undef LL_APPEND2
 #define LL_APPEND2(head, add, next)                                                                                    \
     do                                                                                                                 \

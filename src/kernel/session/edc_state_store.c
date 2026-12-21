@@ -1,14 +1,3 @@
-/* edc_state_store: the SQLite home of session state.
- *
- * Replaces the `session.json` snapshot writer.
- * This file owns the connection, the schema, the startup safety checks and the
- * PRAGMAs; the read/write mapping lives alongside it.
- *
- * Two things here are easy to get wrong and are called out where they happen:
- *  - the PRAGMA set is a deliberate choice, not a copy of somebody's blog post
- *    (synchronous=NORMAL in particular -- see apply_pragmas);
- *  - the startup checks exist because the workspace is a MODEL-WRITABLE directory.
- */
 
 #include "edc_chat_bubble_line.h"
 #include "edc_scheduler.h"
@@ -48,30 +37,17 @@
 
 #include <uv.h>
 
-/* One workspace per process, so one connection. Deliberately not passed around: threading it
- * through every session/task call site would be noise. */
 static sqlite3 *g_db = NULL;
-static sds g_db_path = NULL; /* resolved absolute path, owned */
+static sds g_db_path = NULL;
 static sds g_ws_dir = NULL;
 static sds g_ws_raw = NULL;
 
-/* Identity of the file this connection was opened on. If the file is later removed or replaced
- * (a test wiping its workspace, someone deleting the DB to recreate it), the open handle would keep
- * writing into an unlinked inode and every read would see nothing. Comparing before each use turns
- * that silent split-brain into a reopen. Both are 0 where st_ino is unavailable, and
- * exists_if_same() then falls back to "the path still exists". */
 static uint64_t g_db_dev;
 static uint64_t g_db_ino;
 
-/* The DDL follows three rules: every structure the runtime needs has a column (no whole-subtree
- * blobs); a value lives EITHER in a column OR in messages.body, never both; and ordering is an
- * explicit `ord`, never rowid. Every timestamp column is INTEGER unix seconds, the same convention
- * the in-memory structs use, with 0 meaning "unknown". */
 static const char *const EDC_SCHEMA_SQL =
 
     "CREATE TABLE IF NOT EXISTS sessions ("
-    /* AUTOINCREMENT so an id is never reused: a recycled session id would land a new session on a
-     * removed one's directory. */
     "  session_id            INTEGER PRIMARY KEY AUTOINCREMENT,"
     "  name                  TEXT NOT NULL,"
     "  created_at            INTEGER,"
@@ -81,8 +57,6 @@ static const char *const EDC_SCHEMA_SQL =
     "  foreground_group_id   INTEGER, /* groups.group_id, 0/NULL = none */"
     "  next_completion_seq   INTEGER NOT NULL DEFAULT 1,"
     "  is_active             INTEGER NOT NULL DEFAULT 0,"
-    /* v23: a closed tab keeps its data (is_open=0) but is not loaded as a tab. New sessions
-     * are created open; the v23 migration opens only the active one and leaves the rest closed. */
     "  is_open               INTEGER NOT NULL DEFAULT 1,"
     "  memo_next_seq         INTEGER NOT NULL DEFAULT 0,"
     "  memo_next_entry_id    INTEGER NOT NULL DEFAULT 0,"
@@ -127,7 +101,6 @@ static const char *const EDC_SCHEMA_SQL =
     ");"
 
     "CREATE TABLE IF NOT EXISTS tasks ("
-    /* AUTOINCREMENT for the same reason: a resumed task must not collide with a new one. */
     "  task_id                   INTEGER PRIMARY KEY AUTOINCREMENT,"
     "  session_id                INTEGER NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,"
     "  group_id                  INTEGER NOT NULL,"
@@ -212,10 +185,6 @@ static const char *const EDC_SCHEMA_SQL =
     "  PRIMARY KEY (task_id, turn_ord)"
     ");"
 
-    /* session_id / group_id are DENORMALIZED on purpose: nearly every read asks for one session's
-     * or group's messages and this saves a join to tasks. They can drift -- they did -- so every
-     * statement that changes task_id must re-derive them (see edc_msg_turn_move). Correct by
-     * discipline, not by construction: the price of the join they save. */
     "CREATE TABLE IF NOT EXISTS messages ("
     "  id         TEXT NOT NULL PRIMARY KEY,"
     "  session_id INTEGER NOT NULL,"
@@ -229,9 +198,6 @@ static const char *const EDC_SCHEMA_SQL =
     "  render     TEXT,"
     "  synthetic  INTEGER NOT NULL DEFAULT 0,"
     "  payload    TEXT,"
-    /* tokens: estimated once at append, so accounting is a SUM over an index range instead of a
-     * re-estimate per request. body: only what goes on the wire -- every metadata field above is a
-     * column, so no value exists twice. */
     "  tokens     INTEGER NOT NULL DEFAULT 0,"
     "  body       TEXT NOT NULL,"
     "  FOREIGN KEY (task_id, turn_ord) REFERENCES turns(task_id, turn_ord) ON DELETE CASCADE"
@@ -299,9 +265,6 @@ static const char *const EDC_SCHEMA_SQL =
     ");"
     "CREATE INDEX IF NOT EXISTS jobs_by_next_run ON jobs(next_run_at);"
 
-    /* v24: user-configurable key bindings. One chord per action within a scope (UNIQUE), so a
-     * DB write cannot silently shadow another binding. Defaults are seeded by the migration;
-     * is_default marks rows that /keymap reset restores. */
     "CREATE TABLE IF NOT EXISTS keybindings ("
     "  action_id      TEXT PRIMARY KEY,"
     "  chord          TEXT NOT NULL,"
@@ -331,8 +294,6 @@ static bool exec_sql(sqlite3 *db, const char *sql, const char *what)
     return true;
 }
 
-/* Evaluate a PRAGMA that yields one text row. Returns a malloc'd copy the caller owns,
- * or NULL. Used to VERIFY a pragma rather than assume sqlite applied it. */
 static char *query_text(sqlite3 *db, const char *sql)
 {
     sqlite3_stmt *st = NULL;
@@ -375,15 +336,11 @@ edc_store_health edc_state_store_probe(const char *db_path, char *err, size_t er
     struct stat st;
     if (stat(db_path, &st) != 0)
     {
-        /* ENOENT means "never created yet" -- a normal first run, not damage. */
         if (err && err_cap)
             snprintf(err, err_cap, "no database file at %s", db_path);
         return EDC_STORE_MISSING;
     }
 
-    /* READONLY only: the probe must never create, checkpoint, or otherwise mutate the file
-     * it is diagnosing. SQLITE_OPEN_URI is deliberately absent so a path containing '?' is
-     * treated literally. */
     sqlite3 *db = NULL;
     int rc = sqlite3_open_v2(db_path, &db, SQLITE_OPEN_READONLY, NULL);
     if (rc != SQLITE_OK)
@@ -409,7 +366,6 @@ edc_store_health edc_state_store_probe(const char *db_path, char *err, size_t er
         sqlite3_close(db);
         if (code == SQLITE_BUSY || code == SQLITE_LOCKED)
             return EDC_STORE_LOCKED;
-        /* "file is not a database" (SQLITE_NOTADB) is the page-1-wiped signature. */
         if (code == SQLITE_NOTADB || strstr(msg, "not a database") != NULL)
             return EDC_STORE_NOT_DB;
         return EDC_STORE_CORRUPT;
@@ -488,8 +444,6 @@ static bool fs_type_is_local(const char *dir, const char **why)
 }
 #endif
 
-/* The workspace is MODEL-WRITABLE, so a symlink there is an escape hatch: this exact hole was
- * exploited once with jobs.json. lstat, not stat -- the link itself is what must be refused. */
 static bool refuse_symlink(const char *path, const char *what)
 {
     struct stat st;
@@ -516,8 +470,6 @@ static bool claim_exclusive(sqlite3 *db, const char *path)
     if (!exec_sql(db, "PRAGMA locking_mode=EXCLUSIVE", "PRAGMA locking_mode"))
         return false;
 
-    /* Verified, not assumed: a silently ignored pragma would mean no exclusion at all,
-     * which is the same class of failure as a silently unhardened SQLite build. */
     char *mode = query_text(db, "PRAGMA locking_mode");
     const bool is_exclusive = mode && strcmp(mode, "exclusive") == 0;
     if (!is_exclusive)
@@ -549,50 +501,6 @@ static bool claim_exclusive(sqlite3 *db, const char *path)
     return false;
 }
 
-/* ── PRAGMAs ────────────────────────────────────────────────────────────────
- * Why each one, because this is the set that decides durability and safety:
- *
- *   journal_mode=WAL          readers and the writer stop blocking each other, and a
- *                             crash recovers by replaying -wal. Verified below, since
- *                             SQLite silently keeps the old mode if the file cannot
- *                             support it.
- *
- *   synchronous=NORMAL        DELIBERATE, and the one setting worth arguing about.
- *                             In WAL mode this means COMMIT does not fsync (sqlite3.c:
- *                             "with synchronous=NORMAL in WAL mode, transaction commit
- *                             is not synced"); all fsyncs move to the checkpoint.
- *                             Measured on this project's data (ext4, LVM, 50 KB/tx):
- *                             NORMAL 0.047 ms vs FULL 6.57 ms per commit -- and 6.57 ms
- *                             alone would break the "P95 < 5 ms" acceptance target.
- *                             What NORMAL keeps: a `kill -9` loses nothing (the data is
- *                             already in the page cache), and a power cut loses recent
- *                             transactions but leaves the DATABASE CONSISTENT.
- *                             What it gives up versus FULL: the last transaction may be
- *                             lost on power loss.
- *                             Compared with the code this replaces -- write + rename with
- *                             NO fsync anywhere in the repo -- that is not a downgrade:
- *                             the old path could leave a TRUNCATED session.json (which
- *                             the loader then quarantined as .broken, i.e. a whole
- *                             session lost), whereas WAL rolls back to the last valid
- *                             commit.
- *
- *   busy_timeout=5000         the scheduler thread must not fail on a transient lock.
- *
- *   locking_mode=EXCLUSIVE    "this database belongs to this connection": the one-process-
- *                             per-workspace guarantee, taken from SQLite instead of a
- *                             second lock of our own (see the Locking note above). Applied
- *                             FIRST in open(), before this set, because the statement that
- *                             takes the lock is also the corruption probe.
- *   foreign_keys=ON           the ON DELETE CASCADE cleanup depends on it, and it is OFF
- *                             by default per connection.
- *   trusted_schema=OFF        the workspace is model-writable: if a model plants a view
- *                             or trigger in this file, schema parsing must not execute
- *                             dangerous expressions.
- *   wal_autocheckpoint=1000   ~4 MB of WAL before an automatic checkpoint; a deep idle
- *                             checkpoint (TRUNCATE) happens on close.
- */
-/* A deliberate set, not a copy of somebody's blog post. synchronous=NORMAL in particular: it is
- * safe with WAL and is what makes a flush affordable on every message. */
 static bool apply_pragmas(sqlite3 *db)
 {
     if (!exec_sql(db, "PRAGMA journal_mode=WAL", "PRAGMA journal_mode"))
@@ -638,15 +546,6 @@ static bool require_expected_tables(sqlite3 *db, const char *when)
     return true;
 }
 
-/* Re-run the whole idempotent DDL on EVERY open. check_or_create_schema() used to skip this
- * when user_version already matched, which left a hole: a table rebuild (a migration step, a
- * restore, a hand-edited file) can drop secondary indexes without touching user_version, and
- * then no code path ever put them back -- every messages read full-scanned forever (the
- * 12k-row/50MB case burned a core on btree page walks). EDC_SCHEMA_SQL is entirely
- * CREATE TABLE/INDEX IF NOT EXISTS, so replaying it on a healthy database is only a schema
- * lookup; on a damaged one it restores the missing tables and indexes in place. This is
- * deliberately NOT a version bump: the data format did not change, and forcing a migration
- * of an otherwise-valid v22 database would be needless risk. */
 static bool ensure_schema_objects(sqlite3 *db)
 {
     if (!exec_sql(db, EDC_SCHEMA_SQL, "ensure schema objects"))
@@ -687,8 +586,6 @@ static bool check_or_create_schema(sqlite3 *db)
         }
         if (!require_expected_tables(db, "migration"))
             return false;
-        /* A migration can rebuild a table and lose its secondary indexes (the version stamp
-         * is the runner's job, not the step's). Put them back before the first query runs. */
         return ensure_schema_objects(db);
     }
 
@@ -703,8 +600,6 @@ static bool check_or_create_schema(sqlite3 *db)
 
     if (!require_expected_tables(db, "schema creation"))
         return false;
-    /* Fresh databases need the same default keymap an upgraded database gets from the v24
-     * migration. Defined at file scope below; declared here to keep creation self-contained. */
     extern bool edc_seed_keybindings(struct sqlite3 *db);
     if (!edc_seed_keybindings(db))
     {
@@ -900,7 +795,6 @@ void edc_state_store_close(void)
         if (err)
             sqlite3_free(err);
 
-        /* PRAGMA optimize runs the analysis the query planner would otherwise skip. */
         sqlite3_exec(g_db, "PRAGMA optimize", NULL, NULL, NULL);
 
         sqlite3_close(g_db);
@@ -932,8 +826,6 @@ struct sqlite3 *edc_state_store_handle(void)
     return g_db;
 }
 
-/* A PRAGMA name is interpolated into SQL, so it has to be a bare identifier. Without this
- * the accessor would be a SQL injection point for anyone who can reach it. */
 static bool pragma_name_is_bare(const char *name)
 {
     if (!name || !*name)
@@ -1093,8 +985,6 @@ static void bind_group(sqlite3_stmt *st, void *ctx)
     sqlite3_bind_int(st, 13, g->fold_failures);
     sqlite3_bind_int(st, 14, g->fold_held ? 1 : 0);
     bind_num(st, 15, (double)g->extract_summary_budget);
-    /* title is NOT NULL: bind_str() would bind SQL NULL for an empty string, so bind an
-     * explicit zero-length text for untitled groups (same rule as sessions.workdir). */
     if (g->title && *g->title)
         sqlite3_bind_text(st, 16, g->title, -1, SQLITE_TRANSIENT);
     else
@@ -1657,9 +1547,6 @@ bool edc_state_store_flush_measured(struct edc_session *session, struct edc_sche
     if (!exec_sql(g_db, "BEGIN IMMEDIATE", "flush BEGIN"))
         return false;
 
-    /* Fork chains make tasks reference each other, so their FK checks cannot be
-     * satisfied in arbitrary insert order. Deferring them to COMMIT is exactly what that
-     * pragma is for; it resets at the end of the transaction. */
     if (!exec_sql(g_db, "PRAGMA defer_foreign_keys=ON", "flush defer_foreign_keys"))
         goto rollback;
 
@@ -2745,8 +2632,6 @@ bool edc_state_store_session_message_count(int64_t session_id, size_t *out_count
     return ok;
 }
 
-/* Shared row collector for list_sessions / list_open_sessions. |open_only| adds the is_open
- * filter; both shapes are identical so they share edc_session_rows_free. */
 static bool list_sessions_impl(struct edc_session_row **out, int *n, bool open_only)
 {
     if (out)
@@ -2760,7 +2645,7 @@ static bool list_sessions_impl(struct edc_session_row **out, int *n, bool open_o
     if (sqlite3_prepare_v2(g_db,
                            "SELECT session_id, name, coalesce(created_at,0), "
                            "coalesce(last_active,0), is_active, is_open "
-                           "FROM sessions" /* WHERE is_open=1 for the tab strip */
+                           "FROM sessions"
                            " ORDER BY created_at, session_id",
                            -1, &st, NULL) != SQLITE_OK)
         return false;
@@ -3976,19 +3861,12 @@ bool edc_state_store_jobs_replace(const struct cJSON *db)
     return true;
 }
 
-/* ── key bindings (v24) ───────────────────────────────────────────────────────── */
-
-/* The built-in defaults. Chords are vim-style canonical names; the TUI's Normalize() maps
- * terminal events to these. Kept here (C) so the v24 migration seeds exactly what the C++
- * keymap layer expects. Order is stable; index is not persisted, action_id is the key. */
 static const struct edc_keybinding_default EDC_KEYBINDING_DEFAULTS[] = {
-    /* window-level actions (scope=normal) */
     {"submit",              "<CR>",          "normal",  "Send the current input"},
     {"stop_task",           "<Esc>",         "normal",  "Stop the foreground task"},
     {"session.next",        "<C-N>",         "normal",  "Next session tab"},
     {"session.prev",        "<C-P>",         "normal",  "Previous session tab"},
     {"session.close",       "<C-W>",         "normal",  "Close the current tab (keeps data)"},
-    /* input-class actions, registered in the keymap but forwarded to EdcInput semantics */
     {"input.backspace",     "<BS>",          "normal",  "Delete the character before the caret"},
     {"input.delete",        "<Del>",         "normal",  "Delete the character under the caret"},
     {"input.left",          "<Left>",        "normal",  "Move the caret left"},
@@ -3998,12 +3876,10 @@ static const struct edc_keybinding_default EDC_KEYBINDING_DEFAULTS[] = {
     {"input.home",          "<Home>",        "normal",  "Move the caret to line start"},
     {"input.end",           "<End>",         "normal",  "Move the caret to line end"},
     {"input.newline",       "<A-CR>",        "normal",  "Insert a newline (Alt+Enter)"},
-    /* completion palette (scope=palette) */
     {"palette.up",          "<Up>",          "palette", "Previous completion row"},
     {"palette.down",        "<Down>",        "palette", "Next completion row"},
     {"palette.accept",      "<Tab>",         "palette", "Accept the completion"},
     {"palette.close",       "<Esc>",         "palette", "Close the completion popup"},
-    /* read-only history view (scope=history) */
     {"history.exit",        "<Esc>",         "history", "Leave the history view"},
 };
 
@@ -4102,8 +3978,6 @@ bool edc_state_store_keybinding_set(const char *action_id, const char *chord, co
     return ok;
 }
 
-/* Seed the built-in defaults into an empty keybindings table. Shared by fresh-database
- * creation and the v24 migration so both produce an identical keymap. */
 bool edc_seed_keybindings(struct sqlite3 *db)
 {
     if (!db)
@@ -4133,9 +4007,6 @@ int edc_state_store_keybinding_reset(const char *action_id)
 {
     if (!g_db)
         return -1;
-    /* An override replaces the default row in place (ON CONFLICT sets is_default=0), so
-     * "resetting" means deleting the override row and re-seeding that action's built-in default.
-     * seed() uses INSERT OR IGNORE, so rows the user did not touch are left alone. */
     sqlite3_stmt *st = NULL;
     const char *sql = action_id && *action_id
                           ? "DELETE FROM keybindings WHERE action_id=? AND is_default=0"

@@ -2,7 +2,8 @@
  * inject() makes the current title visible to the model on every request. This pins:
  *  - sanitizing (single short display line, no control chars / markdown / broken UTF-8);
  *  - set(): first title lands, cooldown/rate-limit and no-op/illegal-group refusals;
- *  - inject(): an untitled group gets the "name it" hint, a titled group gets its current title.
+ *  - inject(): an untitled group gets the "name it" hint; a titled group gets only the generic
+ *    rename instruction (the current title lives in the Group Memory prefix, not here).
  */
 
 #include "edc_group_title.h"
@@ -142,15 +143,17 @@ static void test_inject(void)
     CHECK(content && strstr(content, "FIRST reply") != NULL, "the untitled hint asks for a first-reply title");
     cJSON_Delete(msgs);
 
-    /* Titled group: the hint shows the exact current title. */
+    /* Titled group: the hint is the generic rename instruction only -- the exact title is NOT
+     * repeated here (it lives in the Group Memory prefix, so a rename does not churn the cache). */
     CHECK(edc_group_title_set(g, "Debug camera rotation"), "land a title");
     msgs = cJSON_CreateArray();
     edc_group_title_inject(g, msgs);
     CHECK(cJSON_GetArraySize(msgs) == 1, "one system message injected for a titled group");
     m = cJSON_GetArrayItem(msgs, 0);
     content = cJSON_GetStringValue(cJSON_GetObjectItem(m, "content"));
-    CHECK(content && strstr(content, "Debug camera rotation") != NULL, "the current title is present verbatim");
+    CHECK(content && strstr(content, "Debug camera rotation") == NULL, "the current title is NOT repeated in the hint");
     CHECK(content && strstr(content, "substantially different") != NULL, "the hint gates renames on a topic shift");
+    CHECK(content && strstr(content, "group_title_update") != NULL, "the hint still names the update tool");
     cJSON_Delete(msgs);
 
     /* Guards: no group / no array is a no-op. */

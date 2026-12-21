@@ -102,7 +102,6 @@ bool edc_landlock_sandbox_apply(const char **ro_paths, const char **rw_paths)
 
     uint64_t handled = LANDLOCK_ACCESS_FS_BASE;
 
-    /* Probe REFER (Linux 5.19+) */
     {
         struct landlock_ruleset_attr_v1 attr = {.handled_access_fs = handled | LANDLOCK_ACCESS_FS_REFER};
         int fd = landlock_create_ruleset(&attr, sizeof(attr), 0);
@@ -113,7 +112,6 @@ bool edc_landlock_sandbox_apply(const char **ro_paths, const char **rw_paths)
         }
     }
 
-    /* Probe TRUNCATE (Linux 6.2+) */
     {
         struct landlock_ruleset_attr_v1 attr = {.handled_access_fs = handled | LANDLOCK_ACCESS_FS_TRUNCATE};
         int fd = landlock_create_ruleset(&attr, sizeof(attr), 0);

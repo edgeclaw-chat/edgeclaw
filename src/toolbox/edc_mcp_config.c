@@ -9,8 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* ── $VAR expansion ──────────────────────────────────────────────────────── */
-
 sds edc_mcp_expand_env(const char *value, EdcError **error)
 {
     if (!value)
@@ -25,7 +23,6 @@ sds edc_mcp_expand_env(const char *value, EdcError **error)
             p++;
             continue;
         }
-        /* '$' at end, or not followed by a name start: keep literal. */
         if (!p[1] || (!isalpha((unsigned char)p[1]) && p[1] != '_' && p[1] != '{'))
         {
             out = sdscat(out, "$");
@@ -44,8 +41,6 @@ sds edc_mcp_expand_env(const char *value, EdcError **error)
                 end++;
             if (*end != '}')
             {
-                /* Unterminated ${...: emit the '$' literally and let the rest be copied as
-                 * ordinary characters on the following iterations. */
                 out = sdscat(out, "$");
                 p++;
                 continue;
@@ -87,8 +82,6 @@ sds edc_mcp_expand_env(const char *value, EdcError **error)
     return out;
 }
 
-/* Expand $VAR in every string value of a JSON object or array (recursively one level for
- * arrays of strings). Returns true on success; on failure sets error and leaves *out NULL. */
 static bool expand_json_strings(cJSON *node, EdcError **error)
 {
     if (!node)
@@ -103,7 +96,6 @@ static bool expand_json_strings(cJSON *node, EdcError **error)
             sds v = edc_mcp_expand_env(item->valuestring, error);
             if (!v)
                 return false;
-            /* cJSON_SetValuestring replaces the owned value in place. */
             cJSON_SetValuestring(item, v);
             sdsfree(v);
         }
@@ -125,8 +117,6 @@ static bool expand_json_strings(cJSON *node, EdcError **error)
     }
     return true;
 }
-
-/* ── server entry parsing ────────────────────────────────────────────────── */
 
 static void server_cfg_free(struct edc_mcp_server_cfg *s)
 {
@@ -151,12 +141,11 @@ void edc_mcp_config_free(struct edc_mcp_config *cfg)
     free(cfg);
 }
 
-/* Read a string field, expanding $VAR. Returns false on failure (missing env). */
 static bool read_string(cJSON *obj, const char *key, sds *out, EdcError **error)
 {
     cJSON *v = cJSON_GetObjectItem(obj, key);
     if (!cJSON_IsString(v))
-        return true; /* absent: leave NULL */
+        return true;
     *out = edc_mcp_expand_env(v->valuestring, error);
     return *out != NULL;
 }
@@ -239,7 +228,6 @@ static bool parse_server(const char *name, cJSON *entry, struct edc_mcp_server_c
             out->args = cJSON_Duplicate(args, 1);
             if (!out->args || !expand_json_strings(out->args, error))
                 return false;
-            /* Every arg must be a string. */
             cJSON *item = NULL;
             cJSON_ArrayForEach(item, out->args)
             {
@@ -271,7 +259,6 @@ struct edc_mcp_config *edc_mcp_config_load(const char *edc_home, EdcError **erro
     if (!edc_home)
         return NULL;
     sds path = edc_path_join(edc_home, "mcp.json", NULL);
-    /* The user-level file may hold credentials in headers/env; 0600 is the right mode. */
     if (edc_file_exists(path) && !edc_file_restrict_owner(path))
         log_warn("mcp: cannot restrict mcp.json to its owner");
     struct edc_mcp_config *cfg = edc_mcp_config_load_path(path, error);
@@ -283,7 +270,6 @@ struct edc_mcp_config *edc_mcp_config_load_path(const char *path, EdcError **err
 {
     if (!path || !path[0])
         return NULL;
-    /* A missing file is the normal case (no MCP servers configured), not an error. */
     if (!edc_file_exists(path))
         return NULL;
     sds content = edc_file_read(path, error);
@@ -298,8 +284,6 @@ struct edc_mcp_config *edc_mcp_config_load_path(const char *path, EdcError **err
         return NULL;
     }
 
-    /* cJSON_GetErrorPtr() points INTO |content|, so it must never be formatted after the
-     * buffer is freed. Capture the offending byte's offset first, then release the buffer. */
     const char *err_at = NULL;
     cJSON *root = cJSON_ParseWithOpts(content, &err_at, 0);
     size_t err_off = err_at ? (size_t)(err_at - content) : 0;
@@ -350,8 +334,6 @@ struct edc_mcp_config *edc_mcp_config_parse_object(cJSON *servers, EdcError **er
     {
         if (!parse_server(entry->string ? entry->string : "", entry, &cfg->servers[parsed], error))
         {
-            /* One bad server entry invalidates the load: a partial config would silently
-             * omit a server the user expects. The caller logs and runs with no MCP. */
             for (int i = 0; i < parsed; i++)
                 server_cfg_free(&cfg->servers[i]);
             free(cfg->servers);

@@ -32,8 +32,6 @@ static sds edc_sm_gen_session_name(struct edc_session_manager *sm)
     return sdscatprintf(sdsempty(), "Session %d", max_n + 1);
 }
 
-/* Persist which session is active; called at every point that moves it. Without a store (a
- * hand-built test manager) this is memory only. */
 static void edc_sm_persist_active(struct edc_session_manager *sm)
 {
     if (!sm || sm->active_index < 0 || sm->active_index >= sm->session_count)
@@ -60,8 +58,6 @@ bool edc_session_manager_load(struct edc_session_manager *sm)
 
     struct edc_session_row *rows = NULL;
     int n = 0;
-    /* v23: only open sessions become tabs. Closed sessions keep their data in the store and can
-     * be reopened with /session open (or the B-scheme /session switch). */
     if (!edc_state_store_list_open_sessions(&rows, &n))
     {
         log_error("session manager: cannot read the session list");
@@ -70,10 +66,6 @@ bool edc_session_manager_load(struct edc_session_manager *sm)
 
     if (n == 0)
     {
-        /* Either a genuinely fresh workspace, or a store whose sessions were all closed (should
-         * not happen: close() refuses the last tab). In both cases ensure one open session. On a
-         * fresh store create() allocates the default; on a store with closed rows, open the
-         * most recent one so the user is never stranded with zero tabs. */
         edc_session_rows_free(rows, 0);
         struct edc_session_row *all = NULL;
         int all_n = 0;
@@ -179,9 +171,6 @@ struct edc_session *edc_session_manager_get_active(struct edc_session_manager *s
     return sm->sessions[sm->active_index];
 }
 
-/* Does the text the user typed spell the session with this id? An id's text form is its integer and
- * that is the only form recognised; the old "s13" spelling deliberately falls through to the name
- * comparison -- tolerating an input format is only free while something still produces it. */
 static bool edc_sm_id_matches(int64_t session_id, const char *typed)
 {
     if (!typed || !*typed || session_id <= 0)
@@ -206,9 +195,6 @@ struct edc_session *edc_session_manager_find(struct edc_session_manager *sm, con
     return NULL;
 }
 
-/* Exact NAME lookup -- unlike find(), this never interprets the argument as an id. Names must be
- * unique because find/switch/remove all resolve by name; two sessions sharing one would make those
- * commands ambiguous. Creation and rename both use this to refuse a clash. */
 struct edc_session *edc_session_manager_find_by_name(struct edc_session_manager *sm, const char *name)
 {
     if (!sm || !name || !*name)
@@ -320,8 +306,6 @@ struct edc_session *edc_session_manager_create_ex(struct edc_session_manager *sm
 
     sds sname = (name && strlen(name) > 0) ? sdsnew(name) : edc_sm_gen_session_name(sm);
 
-    /* Names are the handle switch/remove/rename resolve by, so they must be unique. Refuse a
-     * duplicate BEFORE allocating a row or workdir, leaving the manager untouched on failure. */
     if (edc_session_manager_find_by_name(sm, sname))
     {
         log_error("session create: a session named '%s' already exists", sname);
@@ -394,12 +378,10 @@ struct edc_session *edc_session_manager_open(struct edc_session_manager *sm, con
     if (!sm || !name_or_id)
         return NULL;
 
-    /* Already an open tab: nothing to do. */
     struct edc_session *existing = edc_session_manager_find(sm, name_or_id);
     if (existing)
         return existing;
 
-    /* Not a tab: look in the store for a closed session with this name or numeric id. */
     struct edc_session_row *rows = NULL;
     int n = 0;
     if (!edc_state_store_list_sessions(&rows, &n))
@@ -466,7 +448,6 @@ bool edc_session_manager_close(struct edc_session_manager *sm, const char *name_
     }
 
     struct edc_session *to_close = sm->sessions[idx];
-    /* Persist this session's in-memory state before dropping the tab, so reopening restores it. */
     edc_session_save_state_tagged(to_close, NULL, "sm:close");
     if (!edc_state_store_set_session_open(to_close->session_id, false))
     {
@@ -475,7 +456,6 @@ bool edc_session_manager_close(struct edc_session_manager *sm, const char *name_
         return false;
     }
 
-    /* Adjust the active tab: closing the active one selects its neighbour. */
     const bool was_active = (idx == sm->active_index);
     int new_count = sm->session_count - 1;
     struct edc_session **new_arr = g_new0(struct edc_session *, new_count);
@@ -509,9 +489,6 @@ bool edc_session_manager_switch(struct edc_session_manager *sm, const char *name
     int idx = edc_session_manager_index_of(sm, name_or_id);
     if (idx < 0)
     {
-        /* B scheme: not among the open tabs. If the session exists in the store but was closed,
-         * reopen it (adds a tab) and then switch to it. Only a name/id absent from BOTH the tabs
-         * and the store is a genuine "not found". */
         if (!edc_session_manager_open(sm, name_or_id))
         {
             log_error("session not found: %s", name_or_id);
@@ -585,11 +562,6 @@ bool edc_session_manager_stop(struct edc_session_manager *sm, const char *name_o
     if (sm->active_index >= sm->session_count)
         sm->active_index = sm->session_count - 1;
 
-    /* The session is being removed for good, not just switched away from. Drop its row from
-     * the state store too: ON DELETE CASCADE takes its groups/tasks/messages with it. Without
-     * this the row survives and edc_session_manager_load() recreates the tab on next start.
-     * Do it BEFORE freeing (we still need the id) and AFTER the save above (so we never write
-     * the removed session back via ensure_session on a later flush). */
     if (to_stop->session_id > 0 && !edc_state_store_delete_session(to_stop->session_id))
         log_warn("session remove: could not delete session %s from the state store",
                  edc_id_str(to_stop->session_id));
@@ -619,8 +591,6 @@ bool edc_session_manager_rename(struct edc_session_manager *sm, const char *name
         return false;
     }
 
-    /* Renaming onto another session's name would make that name ambiguous for find/switch.
-     * Renaming to the session's own name is a harmless no-op, so allow that one case. */
     struct edc_session *clash = edc_session_manager_find_by_name(sm, new_name);
     if (clash && clash != s)
     {
@@ -641,9 +611,6 @@ sds edc_session_manager_list(struct edc_session_manager *sm)
     if (!sm)
         return sdsnew("**Sessions** — none.");
 
-    /* List from the STORE, not the in-memory tab strip. Since v23 only open sessions are loaded
-     * into sm->sessions, iterating that array would hide every closed session -- and the user
-     * could not discover what to /session open. The store is the authoritative full set. */
     struct edc_session_row *rows = NULL;
     int n = 0;
     if (!edc_state_store_list_sessions(&rows, &n))
@@ -653,13 +620,10 @@ sds edc_session_manager_list(struct edc_session_manager *sm)
     for (int i = 0; i < n; i++)
     {
         const struct edc_session_row *row = &rows[i];
-        /* Counts always come from the store: an open session may not have its tree loaded yet,
-         * and a closed one has no in-memory shell at all. */
         size_t msg_count = 0;
         if (!edc_state_store_session_message_count(row->session_id, &msg_count))
             msg_count = 0;
 
-        /* Mark current (the active/open tab) and closed (a tab the user can reopen). */
         sds markers = sdsempty();
         if (row->is_active)
             markers = sdscat(markers, " · **current**");

@@ -14,30 +14,13 @@ namespace edc
 
 namespace
 {
-// ftxui's own layout loop gives up after 20 passes; measuring an item walks the
-// same convergence (wrapping text reports a different height on each pass until
-// the flexboxes settle).
 constexpr int kLayoutIterationCap = 20;
 
-// Off-screen estimates re-measured per frame once the width has settled. Bounded
-// so the catch-up can never grow back into the whole-log stall a resize used to
-// be; a drag frame does no catch-up at all (the width is still changing).
 constexpr int kCatchUpItems = 64;
 
-// Rows kept cached during the first-frame measurement sweep. The transcript
-// loader primes the tail window before the first layout, and a screen holds a
-// few dozen rows at most; keeping a generous tail means the visible rows (and
-// the ones a small scroll would reveal) already have their tree when drawing
-// starts. Everything older is rebuilt on demand when it scrolls into view.
 constexpr size_t kFirstFrameKeep = 200;
-} // namespace
+}
 
-// Draws the items of a MessageList that overlap the viewport the enclosing
-// ScrollView narrowed the screen stencil down to.
-//
-// The node owns no children: ftxui would lay out and draw every one of them
-// again on every pass. Instead it borrows the list's cached heights to map rows
-// to items, and only touches the items the stencil actually covers.
 class MessageListNode : public ::ftxui::Node
 {
   public:
@@ -47,21 +30,12 @@ class MessageListNode : public ::ftxui::Node
 
     void ComputeRequirement() override
     {
-        // The only thing scroll geometry needs from us: the full content
-        // height, which is known from the cached per-item heights even for the
-        // items that will never be laid out this frame.
         requirement_.min_x = 0;
         requirement_.min_y = list_.total_;
         requirement_.flex_grow_y = 1;
         requirement_.flex_shrink_y = 1;
         remeasured_ = false;
 
-        // Text's selection highlight lives in a member that only
-        // ComputeRequirement resets, and a steady frame deliberately never
-        // re-requires the items (that is what the cached heights buy). So clear
-        // the highlight the last Select() phase painted here, which is the one
-        // phase that runs before this frame's Select(): the highlight then
-        // disappears the moment the selection does.
         for (size_t index : list_.highlighted_)
         {
             if (index < list_.items_.size())
@@ -80,18 +54,11 @@ class MessageListNode : public ::ftxui::Node
 
         remeasured_ = list_.EnsureMeasured(width);
 
-        // The enclosing ScrollNode reads our height back (through the scroll
-        // indicator) to size the content and clamp the scroll offset. Its
-        // ComputeRequirement for this pass copied our requirement *before*
-        // EnsureMeasured ran, so publish the settled height here too.
         requirement_.min_y = list_.total_;
     }
 
     void Check(Status *status) override
     {
-        // A measurement in SetBox invalidated the height reported earlier in
-        // this same pass; ask for one more iteration so the parent reads back
-        // the settled value.
         status->need_iteration |= remeasured_;
     }
 
@@ -103,9 +70,6 @@ class MessageListNode : public ::ftxui::Node
         if (list_.items_.empty() || stencil.IsEmpty())
             return;
 
-        // The ScrollNode hands us a box whose top row is content row 0, and the
-        // stencil is the part of that box still on screen, so the stencil maps
-        // straight onto content coordinates.
         const int first_row = stencil.y_min - box_.y_min;
         const int last_row = stencil.y_max - box_.y_min;
         const int width = box_.x_max - box_.x_min + 1;
@@ -122,10 +86,6 @@ class MessageListNode : public ::ftxui::Node
             any = true;
             last = i;
 
-            // A row whose cached tree was wrapped for another width is
-            // re-measured here, so a jump that outruns the previous frame's
-            // window (a PageUp) still draws text that fits. The row map is
-            // rebuilt below and one more frame is owed to draw the settled rows.
             const int height = list_.EnsureItemMeasured(i, width);
 
             ::ftxui::Box item = box_;
@@ -141,16 +101,11 @@ class MessageListNode : public ::ftxui::Node
                 list_.hits_.push_back({i, visible});
         }
 
-        // Remember the window just drawn: a width change refreshes exactly this
-        // window instead of the whole log (see EnsureMeasured).
         if (any)
         {
             list_.visible_first_ = first;
             list_.visible_last_ = last;
             list_.visible_known_ = true;
-            // ...and it is the anchor the scroll offset is tied to: item |first| sits
-            // at the top of the viewport, and a later re-measure above it has to move
-            // the offset by the same amount (see TakeOffsetAdjustment).
             list_.anchor_index_ = first;
             list_.anchor_prefix_ = list_.prefix_[first];
             list_.anchor_known_ = true;
@@ -159,13 +114,6 @@ class MessageListNode : public ::ftxui::Node
 
     void Select(::ftxui::Selection &selection) override
     {
-        // FTXUI collects the selection by walking the tree and asking every node which
-        // cells it covers (Text::Select adds the glyphs). This node draws its items
-        // itself instead of holding them as children, so it must forward the call or no
-        // message text is selectable. It has to happen here, during Select: the
-        // Selection handed down is a stack temporary, valid only for this call. Only the
-        // touched items are built, and those painted are remembered so the next frame
-        // clears the highlight.
         if (list_.items_.empty())
             return;
 
@@ -204,9 +152,6 @@ void MessageList::SetReachedTopCallback(std::function<void()> cb)
 
 void MessageList::OnScrollPastTop()
 {
-    // One call per deliberate upward scroll at the top (ScrollView invokes this
-    // from Scroll(), not from Render()). No latch: the caller guards with
-    // has_more() and drops replies for a session/cursor it has moved past.
     if (reached_top_cb_)
         reached_top_cb_();
 }
@@ -218,15 +163,9 @@ void MessageList::AddMessage(std::shared_ptr<Message> message)
     items_.push_back(std::move(message));
     heights_.push_back(kUnmeasured);
     stale_.push_back(false);
-    /* Incremental geometry: an append only extends the row map by one entry.
-     * The new item starts at the current total and, being unmeasured, adds no
-     * height yet (Rebuild skips kUnmeasured heights) -- byte-for-byte what a
-     * full Rebuild would have computed. Rebuilding the whole prefix_ on every
-     * append made loading an N-message log O(N^2): a 15k-line transcript spent
-     * ~0.8s here alone, and it grows quadratically. */
     if (prefix_.empty())
-        prefix_.push_back(0); /* prefix_[0] = row 0 */
-    prefix_.push_back(total_); /* start row of the new item == the old total */
+        prefix_.push_back(0);
+    prefix_.push_back(total_);
 }
 
 void MessageList::PrependMessages(std::vector<std::shared_ptr<Message>> messages)
@@ -240,9 +179,6 @@ void MessageList::PrependMessages(std::vector<std::shared_ptr<Message>> messages
     heights_.insert(heights_.begin(), count, kUnmeasured);
     stale_.insert(stale_.begin(), count, false);
 
-    /* Every existing item moved down by |count| indices, so the remembered window
-     * and the scroll anchor have to move with them -- otherwise the offset
-     * correction (TakeOffsetAdjustment) would point at the wrong row. */
     if (visible_known_)
     {
         visible_first_ += count;
@@ -251,18 +187,11 @@ void MessageList::PrependMessages(std::vector<std::shared_ptr<Message>> messages
     if (anchor_known_)
         anchor_index_ += count;
 
-    /* The mouse hit boxes and the last selection highlight are index-based too.
-     * The anchor keeps the visible rows exactly where they were, so each of those
-     * items now sits |count| indices higher; shift the indices with them, or a
-     * click/selection arriving before the next frame targets the wrong bubble. */
     for (Hit &hit : hits_)
         hit.index += count;
     for (size_t &index : highlighted_)
         index += count;
 
-    /* The prepended items are unmeasured, so they add no height yet and the
-     * existing rows keep their positions; the next frame measures the new window
-     * and the anchor moves the offset by exactly the height that lands above. */
     prepended_count_ += count;
     Rebuild();
 }
@@ -271,12 +200,6 @@ void MessageList::ShiftAnchorForPrepend(size_t count)
 {
     if (count == 0 || count >= items_.size())
         return;
-    /* The list was just rebuilt with |count| new rows at the head. Row |count|
-     * is the first surviving old row -- anchor the reader there. Its prefix is
-     * still the pre-measurement value (new rows have height 0 until measured);
-     * once they are measured, TakeOffsetAdjustment sees prefix_[count] grow and
-     * shifts the offset down by exactly their height, so the reader keeps
-     * looking at the same old row instead of jumping to the new page's top. */
     anchor_index_ = count;
     anchor_prefix_ = count < prefix_.size() ? prefix_[count] : 0;
     anchor_known_ = true;
@@ -294,10 +217,6 @@ void MessageList::ShiftAnchorForPrepend(size_t count)
 
 bool MessageList::TopIsBackfilled() const
 {
-    // No window drawn yet (the log was just opened): nothing is being read, so the
-    // hint stays down. |visible_first_| and |prepended_count_| move together when a
-    // batch lands above (PrependMessages shifts the window, then counts the batch),
-    // so a reader parked in the tail never drifts over the boundary.
     return visible_known_ && prepended_count_ > 0 && visible_first_ < prepended_count_;
 }
 
@@ -324,9 +243,6 @@ void MessageList::Clear()
 
 int MessageList::MeasureItem(size_t index, int width)
 {
-    // A message whose text cannot be wrapped by ftxui alone (an unbroken CJK
-    // run, a long URL) needs the width to wrap itself, and it must know it
-    // before it builds its element tree.
     items_[index]->SetRenderWidth(width);
 
     ::ftxui::Element element = items_[index]->Render();
@@ -348,11 +264,6 @@ int MessageList::MeasureItem(size_t index, int width)
         element->Check(&status);
     }
 
-    // The item's own height only. The blank separator between messages is a
-    // stride the list adds around the item (see Rebuild), never part of the
-    // item's box: the message tree ends in `borderStyled(EMPTY) | bgcolor`, so
-    // handing it a taller box would stretch the border and paint the spacer
-    // with the message background, making every message look one row taller.
     return std::max(1, element->requirement().min_y);
 }
 
@@ -365,37 +276,16 @@ void MessageList::MeasureAt(size_t index, int width)
     }
     const int h = MeasureItem(index, width);
     heights_[index] = h;
-    /* Persist on the descriptor so a later proxy rebuild (older-page prepend)
-     * can restore this height without re-rendering the bubble. */
     items_[index]->CacheHeight(h, width);
 }
 
 void MessageList::OnFrameBegin()
 {
-    // Per-frame budgets, refilled where the frame boundary is known: the scroll
-    // node is rebuilt every frame and tells us (SetBox alone runs several times
-    // inside one frame).
     catch_up_budget_ = kCatchUpItems;
     width_moved_this_frame_ = false;
 
-    /* A LazyBubble caches its real bubble's ftxui tree on ITSELF (see
-     * LazyBubble::OnRender), and the proxy is never evicted from
-     * ChatModel::all_. Left alone, every row ever measured keeps a tree and
-     * the log is O(history) in RAM even though MessageWindow bounds the real
-     * Message instances to kMaxLive. DHAT measured ~296 MiB peak after the
-     * first windowing merge on an 8.2 MB / 7943-line transcript, barely
-     * below the un-windowed 323 MiB.
-     *
-     * This is the true frame boundary (the ScrollNode is rebuilt every frame),
-     * BEFORE any layout/measure/draw pass: drop trees outside last frame's
-     * window, with a generous margin so a row about to scroll in is kept.
-     * Heights are deliberately NOT touched -- the row map must stay exact.
-     * A visible row whose tree was dropped is rebuilt by EnsureItemMeasured
-     * before it is drawn. */
     if (visible_known_ && !items_.empty())
     {
-        /* Keep kMaxLive/2 rows on each side of the window: the retained set is
-         * at most kMaxLive + the handful of rows actually on screen. */
         constexpr size_t kMargin = 100;
         const size_t keep_first = visible_first_ > kMargin ? visible_first_ - kMargin : 0;
         const size_t keep_last = std::min(items_.size(), visible_last_ + kMargin + 1);
@@ -413,20 +303,13 @@ int MessageList::TakeOffsetAdjustment()
     if (!anchor_known_ || anchor_index_ >= prefix_.size())
         return 0;
 
-    // How far the anchored row moved since it was drawn: prefix_[i] is the row
-    // item i starts at, so a re-measure above it changed it by exactly this much,
-    // and the offset has to follow for item i to stay on the same screen row.
     const int adjust = prefix_[anchor_index_] - anchor_prefix_;
-    anchor_prefix_ = prefix_[anchor_index_]; // consuming: counted as applied
+    anchor_prefix_ = prefix_[anchor_index_];
     return adjust;
 }
 
 int MessageList::EnsureItemMeasured(size_t index, int width)
 {
-    /* A row whose cached tree was pruned at the frame boundary still has a
-     * valid height, but no Node to draw with. Rebuild it here (this also runs
-     * ComputeRequirement) so the draw pass sees a laid-out tree. No Rebuild():
-     * the height is unchanged, so the row map and scroll offset stay put. */
     if (!items_[index]->HasCachedTree())
     {
         MeasureItem(index, width);
@@ -435,10 +318,6 @@ int MessageList::EnsureItemMeasured(size_t index, int width)
     if (heights_[index] == kUnmeasured || stale_[index])
     {
         MeasureAt(index, width);
-        // Fold it into the row map immediately: the rows below |index| have not
-        // been drawn yet this frame, and they must be drawn at their corrected
-        // positions. Deferring the rebuild (the natural "one more frame" pattern)
-        // would show exactly the shift the scroll anchor exists to prevent.
         Rebuild();
         geometry_settle_ = true;
     }
@@ -455,11 +334,6 @@ bool MessageList::EnsureMeasured(int width)
 
     if (width_changed)
     {
-        // Wrapping depends on the width, so every cached height is now wrong --
-        // but they are kept as estimates instead of being dropped, and only the
-        // window that was on screen is refreshed below. The sidebar drag changes
-        // this width on every frame; re-measuring the whole log each time is
-        // exactly what made the split stutter.
         measured_width_ = width;
         measured = true;
         width_moved_this_frame_ = true;
@@ -473,8 +347,6 @@ bool MessageList::EnsureMeasured(int width)
         }
     }
 
-    // The window drawn last frame: keep its geometry exact for the width we are
-    // laying out now, so what is on screen never depends on an estimate.
     if (visible_known_)
     {
         for (size_t i = visible_first_; i <= visible_last_ && i < items_.size(); i++)
@@ -487,27 +359,11 @@ bool MessageList::EnsureMeasured(int width)
         }
     }
 
-    // An item with no height at all (first frame, a cleared log, an entry that
-    // just expanded) has no estimate to fall back on: measure it now.
-    //
-    // A windowed transcript arrives as thousands of LazyBubble proxies. Each
-    // MeasureAt() makes the proxy cache a real ftxui tree on ITSELF; left in
-    // place until the next frame boundary that is one tree per history row
-    // alive at the same instant, which is exactly the O(history) peak DHAT
-    // measured (~296 MiB on an 8.2 MB / 7943-line transcript). Release the
-    // tree immediately after measuring rows that are off screen, so the peak
-    // is bounded from the very first frame. Heights stay exact: the row map
-    // is independent of the cached Node, and EnsureItemMeasured() rebuilds a
-    // tree before any row that actually gets drawn.
     const size_t keep_from = items_.size() > kFirstFrameKeep ? items_.size() - kFirstFrameKeep : 0;
     for (size_t i = 0; i < items_.size(); i++)
     {
         if (heights_[i] == kUnmeasured)
         {
-            /* A windowed DB row keeps its measured height on the stable
-             * ChatBubbleRef, which survives proxy rebuilds (e.g. a prepend of
-             * an older page reindexes every proxy). Restore it instead of
-             * re-rendering the markdown -- only genuinely new rows measure. */
             const int cached = items_[i]->CachedHeight(width);
             if (cached > 0)
                 heights_[i] = cached;
@@ -519,12 +375,6 @@ bool MessageList::EnsureMeasured(int width)
         }
     }
 
-    // Width settled: finish the estimates the last width change left behind, a
-    // bounded batch per frame. The budget is refilled once per frame by
-    // OnFrameBegin, not here: the layout loop calls this several times per frame,
-    // and a per-call budget would drain the whole log within one of them (which is
-    // how the drag stutter came back). A frame whose width moved spends nothing --
-    // the next drag step would only re-stale the rows it repaired.
     if (!width_moved_this_frame_ && catch_up_budget_ > 0 && stale_count_ > 0)
     {
         for (size_t i = 0; i < items_.size() && catch_up_budget_ > 0; i++)
@@ -537,8 +387,6 @@ bool MessageList::EnsureMeasured(int width)
         }
     }
 
-    // A height measured while drawing last frame is not in the row map yet: fold
-    // it in here, and the frame it owes is what HasPendingWork() keeps coming.
     if (geometry_settle_)
     {
         geometry_settle_ = false;
@@ -559,9 +407,6 @@ void MessageList::InvalidateHeight(size_t index)
         stale_[index] = false;
         stale_count_--;
     }
-    /* The expand/collapse toggle changed this row's height. Clear the
-     * descriptor cache too, or the next frame's sweep would restore the OLD
-     * height from it instead of measuring the new shape. */
     if (index < items_.size())
         items_[index]->CacheHeight(-1, 0);
     heights_[index] = kUnmeasured;
@@ -585,16 +430,11 @@ void MessageList::Rebuild()
 
 size_t MessageList::FirstVisible(int row) const
 {
-    // First item whose rows reach past |row|: items are laid out back to back,
-    // so prefix_ is monotonically increasing and this is a plain binary search.
     size_t lo = 0;
     size_t hi = items_.size();
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
-        // An item reaches from prefix_[mid] through prefix_[mid] + height +
-        // spacer - 1; the spacer belongs to it for visibility purposes even
-        // though the item's box stops short of it.
         if (prefix_[mid] + std::max(0, heights_[mid]) + Message::kSpacingRows <= row)
             lo = mid + 1;
         else
@@ -605,8 +445,6 @@ size_t MessageList::FirstVisible(int row) const
 
 bool MessageList::OnEvent(ftxui::Event event)
 {
-    // Keyboard events belong to the message editor; only the mouse can target
-    // an entry (the list is not focusable).
     if (!event.is_mouse() || hits_.empty())
         return false;
 
@@ -617,11 +455,6 @@ bool MessageList::OnEvent(ftxui::Event event)
 
         if (items_[hit.index]->OnEvent(event))
         {
-            // Expanding or collapsing an entry changes its height. Drop the
-            // cached measurement instead of re-measuring here: the item keeps
-            // its correct on-screen box until the next frame lays it out again,
-            // so a click arriving in between cannot be hit-tested against the
-            // throwaway box a measurement would leave behind.
             InvalidateHeight(hit.index);
             return true;
         }
@@ -635,4 +468,4 @@ bool MessageList::OnEvent(ftxui::Event event)
     return std::make_shared<MessageListNode>(*this);
 }
 
-} // namespace edc
+}

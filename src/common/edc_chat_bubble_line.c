@@ -5,8 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Append |s| to a growable buffer, escaping the four characters the format
- * reserves. Returns false on OOM. */
 static bool append_escaped(char **buf, size_t *len, size_t *cap, const char *s)
 {
     if (!s)
@@ -79,12 +77,8 @@ char *edc_chat_bubble_encode(const char *kind, int render_pref, const char *task
     return buf;
 }
 
-/* Reverse of append_escaped: append |src| to |dst| turning the two-byte
- * sequences \\n \\r \\t \\\\ back into single bytes. */
 static bool append_unescaped(char **buf, size_t *len, size_t *cap, const char *src)
 {
-    /* Always allocate at least one byte so the trailing NUL is safe even for
-     * an empty field. */
     if (!*buf)
     {
         *buf = (char *)malloc(1);
@@ -103,7 +97,7 @@ static bool append_unescaped(char **buf, size_t *len, size_t *cap, const char *s
             case 'r': c = '\r'; p++; break;
             case 't': c = '\t'; p++; break;
             case '\\': c = '\\'; p++; break;
-            default: break; /* stray backslash kept literally */
+            default: break;
             }
         }
         if (*len + 2 > *cap)
@@ -130,7 +124,6 @@ static bool make_field(const char *src, size_t n, char **out)
         return false;
     memcpy(buf, src, n);
     buf[n] = '\0';
-    /* Decode in place into a second buffer to keep it simple. */
     char *dec = NULL;
     size_t dlen = 0, dcap = 0;
     if (!append_unescaped(&dec, &dlen, &dcap, buf))
@@ -153,8 +146,6 @@ bool edc_chat_bubble_decode_line(const char *line, char **kind, int *render_pref
     size_t n = strlen(line);
     while (n && (line[n - 1] == '\n' || line[n - 1] == '\r'))
         n--;
-    /* Split on up to five raw tabs. Four tabs = legacy 5-field line (lang "");
-     * five tabs = new 6-field line. Escaped tabs ("\\t") are not raw. */
     const char *start = line;
     const char *fields[6] = {0};
     size_t lens[6] = {0};
@@ -173,7 +164,6 @@ bool edc_chat_bubble_decode_line(const char *line, char **kind, int *render_pref
         return false;
     fields[f] = start;
     lens[f] = (size_t)(line + n - start);
-    /* f==4 -> content is fields[4], lang empty; f==5 -> fields[4]=content, fields[5]=lang */
     const char *content_f = fields[4];
     size_t content_n = lens[4];
     const char *lang_f = (f == 5) ? fields[5] : "";

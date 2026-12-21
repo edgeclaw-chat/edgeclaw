@@ -29,41 +29,32 @@
 #define SSE_CLOSE_FD(fd) close((fd))
 #endif
 
-/* A dedicated HTTPS GET that consumes a long-lived text/event-stream. Runs entirely on its own
- * thread with BLOCKING sockets: a single connection, nothing to multiplex, so the synchronous
- * shape is far simpler than edc_https_client's async state machine. SSE events are parsed here
- * and delivered through fn() on this thread; the caller bridges to its own loop (the MCP
- * transport's uv_async bridge). On disconnect it reconnects with 1s..60s backoff until freed. */
-
 struct edc_https_sse_client
 {
     char *url;
     char *host;
     char *path;
     int port;
-    bool plaintext;              /* http:// scheme (loopback test / local server) */
-    char *cacert;                /* owned copy, may be NULL */
-    cJSON *headers;              /* borrowed from caller, kept alive by them */
+    bool plaintext;
+    char *cacert;
+    cJSON *headers;
     edc_sse_event_fn fn;
     void *ctx;
 
     uv_thread_t thread;
     uv_mutex_t lock;
     volatile int stopping;
-    volatile int current_fd;     /* socket fd of the live connection, -1 when none; guarded by lock */
-    volatile int reconnect_now;  /* set when the session id changes: skip the reconnect backoff */
-    char *session_id;            /* guarded by lock; sent as Mcp-Session-Id on connect */
-    int fails;                   /* consecutive failed stream attempts; SSE thread only */
+    volatile int current_fd;
+    volatile int reconnect_now;
+    char *session_id;
+    int fails;
 };
 
-/* ---- blocking mbedtls BIO over a socket fd ---- */
 typedef struct
 {
     int fd;
 } sse_bio;
 
-/* A peer that closes early must not kill the whole process with SIGPIPE. POSIX send() has
- * MSG_NOSIGNAL; Winsock never raises SIGPIPE. macOS has SO_NOSIGPIPE (set on the socket). */
 #ifdef _WIN32
 #define SSE_SEND_FLAGS 0
 #elif defined(MSG_NOSIGNAL)
@@ -105,7 +96,6 @@ static int sse_bio_recv(void *ctx, unsigned char *buf, size_t len)
     return MBEDTLS_ERR_SSL_WANT_READ;
 }
 
-/* Case-insensitive substring search (strcasestr is GNU-only). */
 static bool str_contains_nocase(const char *haystack, const char *needle)
 {
     if (!haystack || !needle)
@@ -121,7 +111,6 @@ static bool str_contains_nocase(const char *haystack, const char *needle)
     return false;
 }
 
-/* Parse url into host/port/path. Copies into the client (owned). Returns false on bad URL. */
 static bool parse_url(struct edc_https_sse_client *c, const char *url)
 {
     const char *scheme = NULL;
@@ -138,7 +127,7 @@ static bool parse_url(struct edc_https_sse_client *c, const char *url)
     }
     else
     {
-        c->port = (url[4] == 's') ? 443 : 80; /* https:// vs http:// */
+        c->port = (url[4] == 's') ? 443 : 80;
         c->host = strndup(scheme, slash ? (size_t)(slash - scheme) : strlen(scheme));
     }
     c->path = strdup(slash ? slash : "/");
@@ -147,9 +136,6 @@ static bool parse_url(struct edc_https_sse_client *c, const char *url)
         const bool loopback = strcasecmp(c->host, "localhost") == 0 || strcmp(c->host, "::1") == 0 ||
                               strncmp(c->host, "127.", 4) == 0;
         if (!loopback)
-            /* Same reason as edc_https_client's warning: an explicit http:// URL is the user
-             * asking for plaintext (an internal server without a certificate), but headers --
-             * possibly credentials -- then cross the network unencrypted, so never silently. */
             log_warn("edc_https_sse_client: plaintext http:// to non-loopback host '%s' -- request headers, "
                      "including any credentials, are sent unencrypted",
                      c->host);
@@ -157,15 +143,6 @@ static bool parse_url(struct edc_https_sse_client *c, const char *url)
     return c->host && c->path && c->port > 0;
 }
 
-/* One line per outage, not one per retry -- and nothing at all for the retries.
- *
- * The reconnect loop below runs for the life of the process (1s…60s backoff). A server that
- * answers the GET with 405 -- the ordinary case, since server-initiated push is optional in
- * MCP and most servers do not implement the standalone stream -- made every one of those
- * attempts a warning: a steady line per minute, tens of thousands over a working week, all
- * saying the same thing. The first failure is the news; recovery gets its own line with the
- * attempt count. In between there is silence: a debug build keeps DEBUG lines in the same
- * file, so "log the repeats at debug" buys nothing but a different label. */
 static void sse_note_failure(struct edc_https_sse_client *c, const char *reason)
 {
     if (c->fails++ == 0)
@@ -179,7 +156,6 @@ static void sse_note_success(struct edc_https_sse_client *c)
     c->fails = 0;
 }
 
-/* One connect + stream session. Returns when the connection ends (or on fatal setup error). */
 static void stream_once(struct edc_https_sse_client *c)
 {
     struct addrinfo hints, *res = NULL;
@@ -202,10 +178,7 @@ static void stream_once(struct edc_https_sse_client *c)
             setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &set, sizeof(set));
         }
 #endif
-        /* Blocking connect with a 5s deadline via SO_SNDTIMEO is not portable; use a simple
-         * non-blocking connect + select. */
         connect(fd, ai->ai_addr, (int)ai->ai_addrlen);
-        /* Check connectivity by getting the socket error via a zero-timeout select. */
         fd_set wset;
         FD_ZERO(&wset); FD_SET(fd, &wset);
         struct timeval tv = {5, 0};
@@ -227,7 +200,6 @@ static void stream_once(struct edc_https_sse_client *c)
     c->current_fd = fd;
     uv_mutex_unlock(&c->lock);
 
-    /* TLS (or plaintext for loopback http://). */
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context drbg;
     mbedtls_ssl_context ssl;
@@ -268,7 +240,6 @@ static void stream_once(struct edc_https_sse_client *c)
             goto cleanup;
     }
 
-    /* Send GET with SSE accept + session id + configured headers. */
     sds req = sdscatprintf(sdsempty(), "GET %s HTTP/1.1\r\nHost: %s\r\nAccept: text/event-stream\r\n"
                                        "Connection: keep-alive\r\n", c->path, c->host);
     uv_mutex_lock(&c->lock);
@@ -289,7 +260,6 @@ static void stream_once(struct edc_https_sse_client *c)
     if (wr < 0)
         goto cleanup;
 
-    /* Read status line + headers (until blank line). Require 2xx + text/event-stream. */
     sds head = sdsempty();
     char byte;
     int last3 = 0;
@@ -302,8 +272,6 @@ static void stream_once(struct edc_https_sse_client *c)
     }
     if (strncmp(head, "HTTP/1.1 2", 10) != 0 && strncmp(head, "HTTP/1.0 2", 10) != 0)
     {
-        /* Status line only: the old message pasted 60 bytes of the head, headers and their
-         * CRLFs included, so one failure wrote several log lines. */
         size_t eol = 0;
         while (eol < sdslen(head) && head[eol] != '\r' && head[eol] != '\n') eol++;
         sds reason = sdscatprintf(sdsempty(), "non-2xx response: %.*s", (int)eol, head);
@@ -322,8 +290,6 @@ static void stream_once(struct edc_https_sse_client *c)
     sse_note_success(c);
     c->fn(c->ctx, EDC_SSE_EVENT_CONNECTED, NULL);
 
-    /* Stream body: accumulate lines, dispatch on blank line. Each event's data: lines are
-     * joined with '\n' (SSE spec) and delivered as one payload. */
     sds buf = sdsempty();
     while (!c->stopping)
     {
@@ -332,7 +298,6 @@ static void stream_once(struct edc_https_sse_client *c)
         buf = sdscatlen(buf, &byte, 1);
         if (sdslen(buf) >= 2 && strcmp(buf + sdslen(buf) - 2, "\n\n") == 0)
         {
-            /* One event. Collect data: lines. */
             int nlines = 0;
             char **lines = sdssplitlen(buf, (ssize_t)sdslen(buf), "\n", 1, &nlines);
             sds joined = NULL;
@@ -355,7 +320,6 @@ static void stream_once(struct edc_https_sse_client *c)
             }
             sdsclear(buf);
         }
-        /* Guard against unbounded growth if a server never sends a blank line. */
         if (sdslen(buf) > 1024 * 1024)
             sdsclear(buf);
     }
@@ -383,8 +347,6 @@ static void sse_thread(void *arg)
     {
         stream_once(c);
         if (c->stopping) break;
-        /* A session-id change interrupts stream_once on purpose: reconnect at once with the new
-         * id, without reporting a spurious "connection lost" or waiting out the backoff. */
         if (c->reconnect_now)
         {
             c->reconnect_now = 0;
@@ -393,8 +355,6 @@ static void sse_thread(void *arg)
         }
         if (!c->stopping)
             c->fn(c->ctx, EDC_SSE_EVENT_DISCONNECTED, sdsnew("connection lost"));
-        /* Interruptible backoff sleep. A session change during the sleep shortens it so the
-         * caller learns the new id promptly instead of waiting up to 60s. */
         for (int waited = 0; waited < delay_ms && !c->stopping; waited += 50)
         {
             if (c->reconnect_now)
@@ -451,11 +411,6 @@ void edc_https_sse_client_set_session_id(struct edc_https_sse_client *c, const c
     if (changed)
         c->reconnect_now = 1;
     uv_mutex_unlock(&c->lock);
-    /* The GET is opened when this client is constructed -- before the POST handshake learns the
-     * session id -- so that first stream carries no Mcp-Session-Id. When the id arrives (or
-     * changes after a 404), interrupt the live stream so the reconnect immediately re-GETs with
-     * the new id instead of waiting out the 1s..60s backoff. shutdown() wakes a thread blocked
-     * in recv()/ssl_read(); stream_once's cleanup clears current_fd and the loop reconnects. */
     if (fd >= 0)
     {
 #ifdef _WIN32
@@ -471,7 +426,6 @@ void edc_https_sse_client_free(struct edc_https_sse_client *c)
     if (!c)
         return;
     c->stopping = 1;
-    /* Wake a thread blocked in recv()/ssl_read() so it can observe stopping. */
     uv_mutex_lock(&c->lock);
     if (c->current_fd >= 0)
     {

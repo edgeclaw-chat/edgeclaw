@@ -29,27 +29,12 @@
 #include "timezone.h"
 #include "edc_list.h"
 
-/* ---------- wall-clock <-> unix time, for schedules WITHOUT an IANA tz ----------
- * A user writing at="2026-10-18T15:00:00" (no tz) means 15:00 on THIS host, i.e.
- * host-local time. timegm() would read that wall clock as UTC and silently shift
- * every such job by the host's UTC offset (+8h on Asia/Shanghai), so schedules
- * fired hours late (or, for a past-looking local time, hours early). mktime()
- * honours /etc/localtime (and TZ) for the local->unix direction.
- * For the cron direction ccronexpr parses a timestamp with gmtime_r(), so the
- * local wall clock is passed in re-encoded as a pseudo-UTC timestamp. */
-
-/* The host-local / UTC conversions below use edc_localtime_r() / edc_gmtime_r() from
- * edc_compat.h: the two platforms disagree on the shape of the libc call, and that is the
- * compat layer's business, not this module's. */
-
-/* host-local wall clock -> real unix time (tm_isdst left to the host zone) */
 static time_t edc_crontab_local_wallclock_to_unix(struct tm *tm)
 {
     tm->tm_isdst = -1;
     return mktime(tm);
 }
 
-/* real unix time -> host-local wall clock re-encoded as a pseudo-unix timestamp */
 static time_t edc_crontab_unix_to_local_wallclock(time_t unix_ts)
 {
     struct tm tm = {0};
@@ -58,7 +43,6 @@ static time_t edc_crontab_unix_to_local_wallclock(time_t unix_ts)
     return timegm(&tm);
 }
 
-/* pseudo-unix timestamp (local wall clock) -> real unix time */
 static time_t edc_crontab_local_wallclock_to_unix_ts(time_t wall_ts)
 {
     struct tm tm = {0};
@@ -67,7 +51,6 @@ static time_t edc_crontab_local_wallclock_to_unix_ts(time_t wall_ts)
     return edc_crontab_local_wallclock_to_unix(&tm);
 }
 
-/* next cron occurrence for an expression written in the HOST's local time */
 static time_t edc_crontab_cron_next_local(cron_expr *expr)
 {
     time_t now = time(NULL);
@@ -78,13 +61,6 @@ static time_t edc_crontab_cron_next_local(cron_expr *expr)
     return next < 0 ? now + 60 : next;
 }
 
-/* A job id is the PRIMARY KEY of the jobs table: two jobs sharing one replace each
- * other. The old generator drew from rand() without ever seeding it in the app (only
- * the pppos test harness seeds srand), so every process start produced the exact same
- * sequence of UUIDs: add A, restart, add B -> B took A's id and A vanished. Mix in a
- * per-draw monotonic counter, a high-resolution clock and the pid so ids differ both
- * within a process and across restarts, without depending on libc's global RNG state
- * (which is also shared with other modules and unsafe across tool threads). */
 static char *edc_uuid_gen(void)
 {
     unsigned char b[16] = {0};
@@ -96,18 +72,17 @@ static char *edc_uuid_gen(void)
     mix[2] = ((uint64_t)(uint32_t)getpid() << 32) | (uint32_t)seq++;
     mix[3] = (uint64_t)(uintptr_t)&seq ^ (mix[0] << 17) ^ (mix[1] * 0x9E3779B97F4A7C15ull);
 
-    /* SplitMix64-style avalanche so the low bytes vary even when the inputs do not. */
     for (int w = 0; w < 4; w++)
     {
         uint64_t z = (mix[w] += 0x9E3779B97F4A7C15ull);
         z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
         z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
         z = z ^ (z >> 31);
-        for (int byte = 0; byte < 4; byte++) /* 4 words x 4 bytes = the 16 UUID bytes */
+        for (int byte = 0; byte < 4; byte++)
             b[w * 4 + byte] = (unsigned char)(z >> (byte * 8));
     }
 
-    b[6] = (b[6] & 0x0f) | 0x40; /* RFC 4122 version 4 */
+    b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80; /* variant */
     char *s = malloc(37);
     snprintf(s, 37, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", b[0], b[1], b[2], b[3],
@@ -115,13 +90,10 @@ static char *edc_uuid_gen(void)
     return s;
 }
 
-/* The crontab schedules are DATA (the edgeclaw.db jobs table); the ticking is a background
- * SERVICE (edc_service.h) -- ONE shared process-wide timer, not a uv_timer per tool.
- * This state is owned by the tool (tool->priv) and freed with it. */
 struct edc_tool_crontab_svc
 {
-    struct edc_scheduler *sched;  /* service registry owner */
-    edc_actor_t *scheduler_actor; /* where a fired job's message is injected */
+    struct edc_scheduler *sched;
+    edc_actor_t *scheduler_actor;
     struct edc_service *service;
 };
 
@@ -135,14 +107,10 @@ static void edc_tool_crontab_state_free(struct edc_tool_crontab_svc *state)
 static void edc_tool_crontab_reschedule(struct edc_tool_crontab_svc *state, cJSON *jobs);
 static void edc_tool_crontab_scan(struct edc_service *svc, void *ud);
 
-/* Schedules live in the edgeclaw.db `jobs` table, not workspace/jobs.json. The
- * service and the tool both run on the scheduler runner thread, the one thread
- * allowed to touch the store, so these are direct calls (no actor round-trip). */
 static cJSON *edc_tool_crontab_load_jobs_db(const char *workspace, EdcError **error)
 {
     (void)workspace;
     (void)error;
-    /* Always returns a `{"jobs":[...]}` document, empty when nothing is scheduled. */
     cJSON *db = edc_state_store_jobs_json();
     return db ? db : cJSON_CreateObject();
 }
@@ -264,7 +232,6 @@ static void edc_tool_crontab_exec_remove_async(struct edc_toolbox_call_ctx *ctx,
     }
     else
     {
-        /* A job is gone: re-arm for whatever is next (or sleep long when empty). */
         edc_tool_crontab_reschedule(tool->priv, jobs);
         sds result = sdsempty();
         result = sdscatprintf(result, "Remove job %s done. (exit code: 0)", cJSON_GetStringValue(job_id));
@@ -276,10 +243,6 @@ static void edc_tool_crontab_exec_remove_async(struct edc_toolbox_call_ctx *ctx,
 
     cJSON_Delete(db);
 }
-/* Advance ONE job's next_run after it FIRED: "every" -> now + interval, "cron" -> the
- * next occurrence, "at" -> nothing (a one-shot is removed by the caller). Only fired
- * jobs are advanced: advancing every job on every scan would push a not-yet-due job
- * forward each time, so a long-interval job would never come due. */
 static void edc_tool_crontab_advance_job(cJSON *job)
 {
     cJSON *schedule = cJSON_GetObjectItem(job, "schedule");
@@ -324,8 +287,6 @@ static void edc_tool_crontab_advance_job(cJSON *job)
     }
 }
 
-/* Milliseconds until the soonest next_run across all jobs (never below 1s: a 0 or
- * negative delay would be a busy loop), or -1 when there are no jobs. */
 static int64_t edc_tool_crontab_next_delta_ms(cJSON *jobs, time_t now)
 {
     int64_t best = 0;
@@ -336,21 +297,19 @@ static int64_t edc_tool_crontab_next_delta_ms(cJSON *jobs, time_t now)
         cJSON *schedule = cJSON_GetObjectItem(cJSON_GetArrayItem(jobs, i), "schedule");
         cJSON *ts = schedule ? cJSON_GetObjectItem(schedule, "next_run_at_unix_ts") : NULL;
         if (!ts || !cJSON_IsNumber(ts) || ts->valuedouble <= 0)
-            continue; /* 0 = never scheduled: do not fire it or busy-loop on it */
+            continue;
         int64_t delta = (int64_t)ts->valuedouble - (int64_t)now;
         if (!any || delta < best)
             best = delta;
         any = true;
     }
     if (!any)
-        return -1; /* no jobs: the caller sleeps long */
+        return -1;
     if (best < 1)
-        best = 1; /* due now or overdue: fire on the next (≥1s) tick */
+        best = 1;
     return best;
 }
 
-/* Re-arm the shared service for the next due job (or a long sleep when idle; a later
- * add/remove re-arms it sooner). */
 static void edc_tool_crontab_reschedule(struct edc_tool_crontab_svc *state, cJSON *jobs)
 {
     if (!state || !state->sched || !state->service)
@@ -360,9 +319,6 @@ static void edc_tool_crontab_reschedule(struct edc_tool_crontab_svc *state, cJSO
     edc_service_set_interval(state->sched, state->service, iv);
 }
 
-/* The service body: fire every due job (inject its reminder message), drop the
- * one-shots, recompute the recurrences, persist, and re-arm for the next one. Runs in
- * the scheduler handler (a background service never runs from the timer callback). */
 static void edc_tool_crontab_scan(struct edc_service *svc, void *ud)
 {
     (void)svc;
@@ -400,11 +356,7 @@ static void edc_tool_crontab_scan(struct edc_service *svc, void *ud)
         sds text = edc_crontab_task_message(job_name, job_msg);
         struct edc_channel_message *message =
             edc_channel_message_new(edc_channel_adapter, EDC_CHANNEL_MESSAGE_USER_TYPE, text);
-        /* A fired job runs in the background: it must never take the foreground away
-         * from whatever the user is looking at when the timer goes off. */
         message->scheduled_job = true;
-        /* Carry the job's creation-time landing zone. Both are plain data copied into
-         * the message; the scheduler resolves/pins (or falls back to active) on receipt. */
         struct edc_crontab_place place;
         if (edc_crontab_job_place(job, &place))
         {
@@ -423,7 +375,7 @@ static void edc_tool_crontab_scan(struct edc_service *svc, void *ud)
         }
         else
         {
-            edc_tool_crontab_advance_job(job); /* only the job that fired */
+            edc_tool_crontab_advance_job(job);
             i++;
         }
     }
@@ -488,11 +440,6 @@ static void edc_tool_crontab_exec_add_async(struct edc_toolbox_call_ctx *ctx, st
     if (db)
     {
         jobs = cJSON_GetObjectItem(db, "jobs");
-        /* The bridge always returns a jobs array, but guard against a missing one:
-         * cJSON_AddItemToArray() silently does nothing for a NULL array, so without
-         * this the new job would be dropped while
-         * the tool reported "Add job ... done": the user is told it was scheduled and it
-         * is nowhere. Create the array instead of trusting the key to be there. */
         if (!jobs || !cJSON_IsArray(jobs))
             jobs = cJSON_AddArrayToObject(db, "jobs");
     }
@@ -514,21 +461,12 @@ static void edc_tool_crontab_exec_add_async(struct edc_toolbox_call_ctx *ctx, st
         sdsfree(s);
     }
 
-    /* edc_uuid_gen() mixes a monotonic counter, a high-resolution clock and the pid, so
-     * ids are unique within a process and across restarts -- the property the old unseeded
-     * rand() generator lacked (it made "add B" reuse "add A"'s PRIMARY KEY). */
     char *job_id = edc_uuid_gen();
     cJSON_AddStringToObject(job, "job_id", job_id);
     free(job_id);
 
     cJSON_AddItemToObject(job, "channel", edc_channel_to_json());
 
-    /* Remember where this job was created so that, when it fires, its task lands back
-     * in the same session/group instead of wherever the user happens to be then. Both
-     * values are plain data copied out of the task at call time (never a live pointer):
-     * the session label is the numeric id (the scheduler resolves it by id or name), and
-     * the group id is only meaningful inside that session. No task (e.g. a tool call from
-     * the API) leaves both unpinned -> the active foreground group, as before. */
     struct edc_session *home = ctx->task ? edc_task_session(ctx->task) : NULL;
     if (home && home->session_id > 0)
     {
@@ -574,9 +512,6 @@ static void edc_tool_crontab_exec_add_async(struct edc_toolbox_call_ctx *ctx, st
             cJSON_Delete(db);
             return;
         }
-        /* With an IANA tz the wall clock belongs to that zone: timegm() encodes it
-         * as a pseudo-UTC timestamp and timezone_gmt_time() maps it to real UTC.
-         * Without one it is host-local time, so mktime() is the correct direction. */
         time_t utc_ts;
         if (tz_name && tz_name[0])
             utc_ts = timezone_gmt_time(tz_name, timegm(&tm));
@@ -639,7 +574,6 @@ static void edc_tool_crontab_exec_add_async(struct edc_toolbox_call_ctx *ctx, st
 
     cJSON_AddStringToObject(job, "message", cJSON_GetStringValue(message));
     cJSON_AddItemToArray(jobs, job);
-    /* The job is in the list now: arm the service for the soonest deadline. */
     edc_tool_crontab_reschedule(tool->priv, jobs);
 
     if (!edc_tool_crontab_save_jobs_db(tb->conf->workspace, db, &error))
@@ -705,8 +639,6 @@ static void edc_tool_create_crontab(struct edc_toolbox *tb)
         edc_tool_new("crontab", "Schedule reminders and recurring tasks. Actions: add, list, remove.", params,
                      edc_tool_crontab_exec_async);
 
-    /* The schedule data stays in the jobs table; the ticking is one shared background
-     * service. The service's state is owned by the tool (tool->priv). */
     struct edc_tool_crontab_svc *state = calloc(1, sizeof(*state));
     state->sched = tb->scheduler ? tb->scheduler->state : NULL;
     state->scheduler_actor = tb->scheduler;

@@ -5,23 +5,12 @@
 #include <string.h>
 #include <uv.h>
 
-/* How much of |path| is its ROOT -- the part that has to be kept as written and that ".."
- * can never climb above. Returns 0 for a relative path.
- *
- *   "/x"                 -> 1    "/"
- *   "C:\x" / "C:/x"      -> 3    "C:\"   (a bare "C:" is drive-RELATIVE: 2)
- *   "\x"                 -> 1    "\"     (rooted on the current drive)
- *   "\\server\share\x"   -> 15   "\\server\share\"
- *
- * This is the same parse edc_dir_create_with_parents() has to do, and the reason it used
- * to fail: splitting a whole Windows path on '/' hands "C:\a\b" to mkdir() as ONE segment. */
 static size_t root_prefix_len(const char *path)
 {
     if (!path || !path[0])
         return 0;
 
 #ifdef _WIN32
-    /* UNC: "\\server\share", with as many of the two parts as are present. */
     if (edc_path_is_sep(path[0]) && edc_path_is_sep(path[1]))
     {
         size_t i = 2;
@@ -35,7 +24,6 @@ static size_t root_prefix_len(const char *path)
         return i;
     }
 
-    /* Drive: "C:" and, when written, the separator after it. */
     if (((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) && path[1] == ':')
     {
         size_t i = 2;
@@ -56,7 +44,6 @@ static void push_char(sds *p, char c)
     *p = sdscatlen(*p, &c, 1);
 }
 
-/* Drop |out| back to its last separator, but never below |floor| (the root we wrote). */
 static void pop_segment(sds *out, size_t floor)
 {
     size_t len = sdslen(*out);
@@ -66,7 +53,7 @@ static void pop_segment(sds *out, size_t floor)
     while (len > floor && (*out)[len - 1] != PATH_SEP)
         len--;
     if (len > floor)
-        len--; /* the separator that introduced the segment */
+        len--;
 
     if (len == 0)
         sdsclear(*out);
@@ -84,15 +71,9 @@ sds edc_path_norm(const char *path)
 
     sds out = sdsempty();
 
-    /* 1. The root verbatim, with its separators normalised. */
     for (size_t i = 0; i < root_len; i++)
         push_char(&out, edc_path_is_sep(path[i]) ? PATH_SEP : path[i]);
 
-    /* A root keeps its trailing separator ONLY where dropping it would change the meaning:
-     * "/" (the POSIX root), "C:\" (a bare "C:" is drive-RELATIVE) and "\" (rooted on the
-     * current drive). Anywhere else the separator is noise that would give one directory
-     * two spellings -- "\\server\share\" and "\\server\share" -- which is exactly what the
-     * normal form exists to rule out. */
     if (sdslen(out) > 1 && out[sdslen(out) - 1] == PATH_SEP)
     {
 #ifdef _WIN32
@@ -106,16 +87,11 @@ sds edc_path_norm(const char *path)
     const size_t floor = sdslen(out);
 
 #ifdef _WIN32
-    /* "C:rel" -- the first segment follows the colon DIRECTLY. Inserting a separator here
-     * would silently turn a drive-relative path into a drive-absolute one. */
     const bool drive_relative = (root_len == 2 && path[1] == ':');
 #else
     const bool drive_relative = false;
 #endif
 
-    /* 2. The segments: "" and "." vanish, ".." cancels the previous segment, and one that
-     *    cannot be cancelled is kept only in a relative path (an absolute path stops at
-     *    its root -- "/.." is "/", exactly like realpath() would say). */
     const char *p = path + root_len;
     while (*p)
     {
@@ -165,8 +141,6 @@ sds edc_path_abs(const char *base, const char *path)
     if (!path)
         return NULL;
 
-    /* An absolute path is already anchored: joining it onto a base is the bug this exists
-     * to prevent ("D:\ws" + "D:\ws\x" = "D:\ws\D:\ws\x"). */
     if (edc_path_is_absolute(path))
         return edc_path_norm(path);
 
@@ -183,7 +157,7 @@ sds edc_path_abs(const char *base, const char *path)
             anchor = sdsnewlen(buf, size);
     }
     if (!anchor)
-        return edc_path_norm(path); /* no anchor anywhere: the best answer we have */
+        return edc_path_norm(path);
 
     sds joined = sdscatprintf(sdsempty(), "%s%c%s", anchor, PATH_SEP, path);
     sdsfree(anchor);

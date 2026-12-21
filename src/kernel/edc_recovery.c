@@ -1,14 +1,7 @@
-/* edc_recovery: detect and stage a recovery session for a damaged startup.
- *
- * The core rule, never to be broken: the REAL home, config, key and database are evidence.
- * This module only ever reads them and copies them to a scratch tree. Everything the recovery
- * session touches -- config, key, workspace, DB, logs -- lives under the scratch home, which
- * the launcher installs via EDGECLAW_HOME (NOT $HOME, so shell tools keep the user's real home).
- */
 
 #include "edc_recovery.h"
 #include "edc_state_store.h"
-#include "edc_compat.h" /* S_ISREG shim on MSVC (config/key evidence checks) */
+#include "edc_compat.h"
 #include "edc_config.h"
 #include "edc_file_utils.h"
 #include "edc_path.h"
@@ -62,13 +55,6 @@ static void set_reason(char **out, const char *fmt, ...)
     *out = dupstr(buf);
 }
 
-/* Detect a damaged startup database. This runs BEFORE the app is constructed, so the DB can be
- * routed to recovery without ever being opened for writing. Only DB damage is decided here:
- * config/key failures are detected by the launcher AFTER a normal construction attempt fails
- * (at that point the secret module state is authoritative and no KDF logic need be duplicated).
- *
- * MISSING / OK / LOCKED / ERROR are all non-recovery: a missing DB is a normal first run, LOCKED
- * means another agent owns the workspace, and ERROR is reported by the normal startup path. */
 char *edc_recovery_app_home(void)
 {
     sds home = edc_config_resolve_bc_home();
@@ -109,12 +95,6 @@ edc_recovery_kind edc_recovery_detect(const char *app_home, char **out_reason)
     return result;
 }
 
-/* Classify a config.json that is already known to have made the normal startup fail. Checks
- * ONLY the things that can be decided from the bytes and files, with no KDF involved:
- *   - config.json missing / unreadable / not valid JSON -> CONFIG
- *   - config.json valid but api_key carries an EDGECLAW_ENC: ciphertext and .key_hash is
- *     missing or unreadable -> KEY (a wrong passphrase is reported by the real startup log,
- *     which the launcher prints verbatim; it still routes here as a key problem). */
 edc_recovery_kind edc_recovery_classify_config(const char *app_home, char **out_reason)
 {
     if (out_reason)
@@ -134,8 +114,6 @@ edc_recovery_kind edc_recovery_classify_config(const char *app_home, char **out_
     }
     fclose(f);
 
-    /* Parse as JSON using the loader's own behavior threshold: cJSON_Parse_WathoutComments is
-     * what edc_config_load uses; a parse failure is exactly why startup returned NULL. */
     sds raw = edc_file_read(path, NULL);
     free(path);
     if (!raw)
@@ -154,8 +132,6 @@ edc_recovery_kind edc_recovery_classify_config(const char *app_home, char **out_
     edc_recovery_kind result = EDC_RECOVERY_NONE;
     cJSON *api = cJSON_GetObjectItemCaseSensitive(root, "api_key");
     const char *key = cJSON_IsString(api) ? cJSON_GetStringValue(api) : NULL;
-    /* Ciphertext key with no key record is a definite key failure. A present key record plus a
-     * wrong passphrase is also routed here: the launcher shows the precise log line. */
     if (key && strncmp(key, BC_SECRET_PREFIX, strlen(BC_SECRET_PREFIX)) == 0)
     {
         char *keyhash = join2(app_home, ".key_hash");
@@ -171,8 +147,36 @@ edc_recovery_kind edc_recovery_classify_config(const char *app_home, char **out_
     return result;
 }
 
-/* Copy a regular file byte-for-byte. Source is opened read-only; destination is created fresh.
- * Returns false if the source does not exist or the copy cannot be completed. */
+edc_recovery_kind edc_recovery_classify_startup_failure(const char *app_home, char **out_reason)
+{
+    if (out_reason)
+        *out_reason = NULL;
+
+    edc_store_health db_health = EDC_STORE_ERROR;
+    char db_err[256] = {0};
+    char *workspace = app_home ? join2(app_home, "workspace") : NULL;
+    if (workspace)
+    {
+        char *db = join2(workspace, "edgeclaw.db");
+        if (db)
+        {
+            db_health = edc_state_store_probe(db, db_err, sizeof(db_err));
+            free(db);
+        }
+        free(workspace);
+    }
+    if (db_health == EDC_STORE_LOCKED || db_health == EDC_STORE_NOT_DB ||
+        db_health == EDC_STORE_CORRUPT)
+    {
+        set_reason(out_reason, "the session database is %s: %s",
+                   db_health == EDC_STORE_LOCKED ? "locked by another edgeclaw instance" : "damaged",
+                   db_err);
+        return EDC_RECOVERY_NONE;
+    }
+
+    return edc_recovery_classify_config(app_home, out_reason);
+}
+
 static bool copy_file(const char *src, const char *dst)
 {
     FILE *in = fopen(src, "rb");
@@ -215,7 +219,7 @@ static bool copy_if_exists(const char *src, const char *dst)
 {
     struct stat st;
     if (stat(src, &st) != 0 || !S_ISREG(st.st_mode))
-        return true; /* nothing to copy is not an error */
+        return true;
     return copy_file(src, dst);
 }
 
@@ -240,7 +244,6 @@ bool edc_recovery_prepare(const char *app_home, edc_recovery_kind kind,
     if (!plan->real_db)
         goto fail;
 
-    /* <app_home>/.recovery/<timestamp>/ */
     char stamp[64];
     snprintf(stamp, sizeof(stamp), "%lld", (long long)time(NULL));
     char *recovery_root = join2(app_home, ".recovery");
@@ -271,8 +274,6 @@ bool edc_recovery_prepare(const char *app_home, edc_recovery_kind kind,
     free(recovery_root);
     free(session);
 
-    /* Evidence: the damaged DB and any siblings, copied byte-for-byte. Reading the damaged
-     * DB is safe; the real file is opened only for reading. */
     {
         char *base = join2(plan->evidence_dir, "edgeclaw.db");
         if (!copy_if_exists(plan->real_db, base))
@@ -303,8 +304,6 @@ bool edc_recovery_prepare(const char *app_home, edc_recovery_kind kind,
 
     if (kind == EDC_RECOVERY_DB)
     {
-        /* The real config/key are intact -- reuse them in the scratch home so the agent has a
-         * working LLM connection. The scratch workspace is left empty: a fresh DB is created. */
         const char *names[] = {"config.json", ".key_hash"};
         for (size_t i = 0; i < 2; i++)
         {
@@ -317,10 +316,6 @@ bool edc_recovery_prepare(const char *app_home, edc_recovery_kind kind,
     }
     else
     {
-        /* CONFIG / KEY damage: the real DB is healthy. Mount a byte-for-byte COPY of it in the
-         * scratch workspace so the recovery session sees the full conversation history; the
-         * real DB is never opened for writing. A fresh default config (onboarded=false) is
-         * materialized by edc_app_new(setup=true), driven by the launcher via EDGECLAW_SETUP. */
         char *scratch_ws = join2(home, "workspace");
         EdcError *werr = NULL;
         bool ws_ok = scratch_ws && edc_dir_create_with_parents(scratch_ws, 0700, &werr);
@@ -427,7 +422,6 @@ bool edc_recovery_confirm(edc_recovery_kind kind, const char *reason)
         fprintf(stderr, "\n");
         return false;
     }
-    /* Trim leading whitespace. */
     const char *p = line;
     while (*p == ' ' || *p == '\t')
         p++;

@@ -165,7 +165,7 @@ bool edc_param_type_validate(cJSON *args, struct edc_param_type *type)
             {
                 if (type->object.properties[i].required)
                     return false;
-                continue; /* optional and absent: fine */
+                continue;
             }
             if (!edc_param_type_validate(item, type->object.properties[i].type))
                 return false;

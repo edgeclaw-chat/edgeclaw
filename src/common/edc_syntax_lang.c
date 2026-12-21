@@ -2,12 +2,9 @@
 
 #include <string.h>
 
-/* Single source of truth for languages and their name/extension aliases.
- * Keep in sync with the highlight queries embedded in //src/common:embedded_queries
- * (a language listed here must have a query file). */
 typedef struct {
     const char *canonical;
-    const char *aliases[6]; /* NULL-terminated */
+    const char *aliases[6];
 } lang_alias;
 
 static const lang_alias kLangs[] = {

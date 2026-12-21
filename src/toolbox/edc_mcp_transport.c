@@ -5,12 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The shared runner-thread marshalling bridge. Both HTTP (network thread = edc_https_client's
- * own loop) and stdio (runner thread, but kept on the same contract) produce replies into a
- * mutex-protected queue and signal an uv_async_t on the runner loop. The runner's async callback
- * drains the queue and calls the upper layer, so note_change / toolbox registration always run
- * on the runner thread (the store's single-thread invariant). */
-
 struct reply_node
 {
     struct edc_mcp_reply *reply;
@@ -33,8 +27,8 @@ struct disconnect_node
 struct edc_mcp_transport
 {
     uv_loop_t *loop;
-    uv_async_t async;      /* lives on the runner loop */
-    uv_mutex_t queue_lock; /* guards both queues */
+    uv_async_t async;
+    uv_mutex_t queue_lock;
     struct reply_node *replies;
     struct notify_node *notifies;
     struct disconnect_node *disconnects;
@@ -45,11 +39,10 @@ struct edc_mcp_transport
     edc_mcp_disconnect_fn disconnect_fn;
     void *ctx;
 
-    /* subclass hooks (types from edc_mcp_transport_internal.h) */
     mcp_transport_send_fn send_fn;
     mcp_transport_cancel_fn cancel_fn;
     mcp_transport_close_fn close_fn;
-    void *impl; /* HTTP: per-server edc_https_client + state; stdio: process state */
+    void *impl;
 };
 
 void edc_mcp_reply_free(struct edc_mcp_reply *r)
@@ -63,8 +56,6 @@ void edc_mcp_reply_free(struct edc_mcp_reply *r)
     free(r);
 }
 
-/* Thread-safe: called from the network thread (HTTP) or runner thread (stdio). Takes ownership
- * of |reply|. Returns false if the transport is closing (caller frees the reply then). */
 bool edc_mcp_transport_enqueue_reply(struct edc_mcp_transport *t, struct edc_mcp_reply *reply)
 {
     if (!t || !reply)
@@ -89,7 +80,6 @@ bool edc_mcp_transport_enqueue_reply(struct edc_mcp_transport *t, struct edc_mcp
     return true;
 }
 
-/* Thread-safe enqueue of a notification. Copies method/params. */
 bool edc_mcp_transport_enqueue_notify(struct edc_mcp_transport *t, const char *method, cJSON *params)
 {
     if (!t || !method)
@@ -139,13 +129,10 @@ bool edc_mcp_transport_enqueue_disconnect(struct edc_mcp_transport *t, const cha
     return true;
 }
 
-/* Runner thread only. */
 static void on_async(uv_async_t *handle)
 {
     struct edc_mcp_transport *t = (struct edc_mcp_transport *)handle->data;
 
-    /* Drain notifications first so a list_changed notification is seen before the reply that
-     * triggered it (ordering within each queue is preserved; cross-queue order is best effort). */
     uv_mutex_lock(&t->queue_lock);
     struct notify_node *n = t->notifies;
     t->notifies = NULL;
@@ -204,12 +191,6 @@ struct edc_mcp_transport *edc_mcp_transport_base_new(struct uv_loop_s *loop, edc
     return t;
 }
 
-/* Common free: mark closing, call subclass close, drop queued items, close the async handle.
- * The async handle's close callback is a no-op; the runner loop must still be alive when this is
- * called (app teardown frees transports before stopping the runner). */
-/* Async close callback: the async handle's memory is embedded in t, so t can only be freed once
- * libuv is done with the handle. The subclass impl was already released by close_fn (called
- * synchronously in base_free), and the queues were drained there too. */
 static void on_async_close(uv_handle_t *handle)
 {
     struct edc_mcp_transport *t = (struct edc_mcp_transport *)handle->data;
@@ -255,7 +236,6 @@ void edc_mcp_transport_base_free(struct edc_mcp_transport *t)
         free(cur);
         cur = next;
     }
-    /* uv_close is asynchronous; on_async_close frees t once the loop has finished with it. */
     if (!uv_is_closing((uv_handle_t *)&t->async))
         uv_close((uv_handle_t *)&t->async, on_async_close);
 }

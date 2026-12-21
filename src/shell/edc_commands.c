@@ -2087,6 +2087,11 @@ static void edc_commands_handle_group_list(struct edc_session_manager *sm, struc
                            g->is_orphaned ? "[orphan] " : "",
                            g->is_archived ? "[archived] " : "", edc_id_str(g->group_id), g->member_count,
                            edc_task_group_status_label(g));
+        /* Show the group title when one has been set (LLM-assigned or tool-driven). The title
+         * is sanitized to single-line printable text when stored, so it is safe to inline. */
+        const char *title = edc_task_group_get_title(g);
+        if (title && *title)
+            out = sdscatprintf(out, "  — %s", title);
         if (g->is_archived)
             out = sdscatprintf(out, " — archived %s", when ? when : "at an unknown time");
         out = sdscat(out, "\n");
@@ -2615,18 +2620,25 @@ static void edc_commands_handle_group_info(struct edc_session_manager *sm, struc
  * display and placement layers treat it differently. It therefore keeps its DB row under
  * flush (mark_seen_group). Hard delete is a separate, confirmed step. */
 
-/* Resolve a group id the way /group fold does: a task id finds its owning session; a
- * group's id IS its leader's task id. */
+/* Resolve the id printed by `/group list`: that is a GROUP id, so look it up as one -- the
+ * same lookup /group info, /group files and /group list use. Resolving it as a task id and
+ * taking t->group_id (as fold does) is wrong here: an id that names a plain MEMBER task then
+ * silently retires that member's whole group (report: "archive xxx retired yyy"). Every
+ * group in the session -- archived ones included -- stays in sess->groups, so a group-id
+ * lookup also covers restore and rm. */
 static struct edc_task_group *retire_resolve_group(struct edc_session_manager *sm, struct edc_scheduler *sched,
                                                    const char *id, struct edc_session **out_session)
 {
-    struct edc_session *owner = NULL;
-    struct edc_task *t = edc_session_store_resolve_task(sm, sched, (int64_t)strtoll(id, NULL, 10), &owner);
-    if (!t || !owner)
+    (void)sched;
+    if (!id || !*id)
         return NULL;
-    if (out_session)
-        *out_session = owner;
-    return edc_session_find_group(owner, t->group_id);
+    struct edc_session *sess = edc_session_manager_get_active(sm);
+    if (!sess)
+        return NULL;
+    struct edc_task_group *g = edc_session_find_group(sess, (int64_t)strtoll(id, NULL, 10));
+    if (g && out_session)
+        *out_session = sess;
+    return g;
 }
 
 /* Pick a live group to take the foreground when `departing` is archived: not system,
@@ -4503,9 +4515,11 @@ static bool edc_commands_handle_mcp(struct edc_config *cfg, struct edc_session_m
     if (*sub == '\0' || strcmp(sub, "list") == 0)
     {
         sds status = edc_mcp_registry_status(r);
-        sds reply = sdscatprintf(sdsempty(), "## MCP servers\n\n%s%s",
-                                 sdslen(status) > 0 ? status : "  (no servers configured)\n",
-                                 "Commands: /mcp reconnect <name> | /mcp disable <name> | /mcp enable <name>\n");
+        /* The panel renders through md4c: one bullet per server (see edc_mcp_registry_status),
+         * a blank line before the Commands paragraph so it is not swallowed as a lazy
+         * continuation of the last bullet. */
+        sds reply = sdscatprintf(sdsempty(), "## MCP servers\n\n%s\nCommands: /mcp reconnect <name> | /mcp disable <name> | /mcp enable <name>\n",
+                                 sdslen(status) > 0 ? status : "- (no servers configured)\n");
         edc_commands_reply(to, reply);
         sdsfree(reply);
         sdsfree(status);

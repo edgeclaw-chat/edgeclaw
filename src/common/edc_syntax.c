@@ -11,20 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Max string arguments a predicate like #any-of? may carry from a query. */
 #define EDC_SYNTAX_MAX_PRED_ARGS 32
 
-/*
- * Syntax highlighting engine.
- *
- * Each language contributes a grammar entry point (tree_sitter_<lang>) and a
- * highlight query compiled into the binary by //src/common:embedded_queries.
- * The query tags syntax nodes with nvim-treesitter-style capture names;
- * map_capture() folds them into the small, stable edc_syntax_group set so the
- * theme layer does not depend on grammar-specific capture names.
- */
-
-/* Grammar entry points are C symbols from the parser.c archives. */
 const TSLanguage *tree_sitter_c(void);
 const TSLanguage *tree_sitter_cpp(void);
 const TSLanguage *tree_sitter_python(void);
@@ -66,7 +54,7 @@ const TSLanguage *tree_sitter_markdown(void);
 const TSLanguage *tree_sitter_markdown_inline(void);
 
 typedef struct {
-    const char *name; /* canonical language tag (see edc_syntax_lang.h) */
+    const char *name;
     const TSLanguage *(*language)(void);
     const char *query;
     size_t query_size;
@@ -116,14 +104,6 @@ static const syntax_lang LANGS[] = {
 
 static const size_t NLANGS = sizeof(LANGS) / sizeof(LANGS[0]);
 
-/* Compiling a highlight query with ts_query_new() is expensive (~30ms each for
- * the larger grammars) but depends only on the immutable (grammar, query-text)
- * pair -- both static here. Cache one compiled TSQuery per language, built on
- * first use. A TSQuery is immutable after construction and safe to reuse across
- * query cursors, so a single shared instance per language is enough. All
- * callers are on the UI/render thread (markdown.cpp), so no locking is needed;
- * the cache is process-lifetime like the static grammars and reclaimed at exit.
- * sizeof is not a constant expression in C, hence the fixed-size array bound. */
 #define EDC_QUERY_CACHE_CAP (sizeof(LANGS) / sizeof(LANGS[0]))
 static TSQuery *g_query_cache[EDC_QUERY_CACHE_CAP];
 
@@ -136,14 +116,12 @@ static TSQuery *get_query(const syntax_lang *sl)
     TSQueryError qerr = 0;
     uint32_t qerr_off = 0;
     q = ts_query_new(sl->language(), sl->query, (uint32_t)sl->query_size, &qerr_off, &qerr);
-    g_query_cache[idx] = q; /* may stay NULL on error: retry next time is harmless */
+    g_query_cache[idx] = q;
     return q;
 }
 
 static const syntax_lang *find_lang(const char *lang)
 {
-    /* Aliases/extension names are resolved by the shared mapping so the
-     * highlighter and the fs tool's path tagging can never drift apart. */
     const char *canonical = edc_syntax_normalize_lang(lang);
     if (!canonical)
         return NULL;
@@ -153,13 +131,8 @@ static const syntax_lang *find_lang(const char *lang)
     return NULL;
 }
 
-/* Capture name -> semantic group. Prefix match handles dotted refinements
- * like "keyword.return" or "function.method.call". Longer/specific prefixes
- * are checked before short ones so "constant.builtin" is not mislabeled. */
 static edc_syntax_group map_capture(const char *name, uint32_t len)
 {
-    /* diff.plus / diff.minus mark whole added/removed lines; check them before
-     * the generic prefixes so the renderer can paint row backgrounds. */
     if (len >= 9 && memcmp(name, "diff.plus", 9) == 0)
         return EDC_SYNTAX_DIFF_PLUS;
     if (len >= 10 && memcmp(name, "diff.minus", 10) == 0)
@@ -184,7 +157,7 @@ static edc_syntax_group map_capture(const char *name, uint32_t len)
         return EDC_SYNTAX_NUMBER;
     if (len >= 4 && memcmp(name, "type", 4) == 0)
         return EDC_SYNTAX_TYPE;
-    return EDC_SYNTAX_COUNT; /* unknown capture: ignore */
+    return EDC_SYNTAX_COUNT;
 }
 
 static int span_cmp(const void *a, const void *b)
@@ -201,11 +174,6 @@ static int span_cmp(const void *a, const void *b)
     return 0;
 }
 
-/* Higher value wins when several captures cover the exact same byte range.
- * nvim-treesitter queries often attach several capture names to one node (e.g.
- * a Python parameter is @variable/@constant via a #match? predicate); the C
- * tree-sitter API does not evaluate predicates, so without this the renderer
- * would get conflicting colours for identical bytes. */
 static int group_priority(edc_syntax_group g)
 {
     switch (g) {
@@ -218,14 +186,12 @@ static int group_priority(edc_syntax_group g)
     case EDC_SYNTAX_CONSTANT: return 4;
     case EDC_SYNTAX_OPERATOR: return 3;
     case EDC_SYNTAX_VARIABLE: return 2;
-    case EDC_SYNTAX_DIFF_PLUS: return 1; /* row background, lowest: tokens win */
+    case EDC_SYNTAX_DIFF_PLUS: return 1;
     case EDC_SYNTAX_DIFF_MINUS: return 1;
     default:                  return 1;
     }
 }
 
-/* Sort, then collapse identical [start,end) ranges to the highest-priority
- * group. Operates in place. */
 static size_t dedupe_spans(edc_syntax_span *spans, size_t count)
 {
     if (count < 2)
@@ -262,26 +228,15 @@ static bool push_span(edc_syntax_result *out, uint32_t start, uint32_t end,
     return true;
 }
 
-/* tree-sitter's C API records query predicates (#match?, #eq?, ...) but does
- * NOT evaluate them: ts_query_cursor_next_match returns matches even when a
- * predicate would reject them. nvim-treesitter queries rely on predicates to
- * distinguish e.g. an ALL_CAPS constant from a plain variable, so ignoring them
- * over-captures. Evaluate the predicates our shipped .scm files use; anything
- * else (including nvim's "#is-not? local") is left as a no-op. */
-
-/* The node captured with |capture_id| in |match|, or a null node when that
- * capture is not part of this match. */
 static TSNode capture_node(const TSQueryMatch *match, uint32_t capture_id)
 {
     for (uint16_t i = 0; i < match->capture_count; i++)
         if (match->captures[i].index == capture_id)
             return match->captures[i].node;
-    TSNode null_node = {0}; /* no ts_node_null_node() in this tree-sitter version */
+    TSNode null_node = {0};
     return null_node;
 }
 
-/* Text of the capture with |capture_id| in |match|, or NULL when that capture
- * is not part of this match. */
 static const char *capture_text(const TSQueryMatch *match, uint32_t capture_id,
                                 const char *code, size_t *out_len)
 {
@@ -293,29 +248,23 @@ static const char *capture_text(const TSQueryMatch *match, uint32_t capture_id,
     return code + s;
 }
 
-/* One predicate = steps between two Done sentinels. Returns false only when a
- * recognised predicate actively rejects the match. */
 static bool eval_predicate(const TSQueryPredicateStep *steps, uint32_t n,
                            const TSQuery *query, const TSQueryMatch *match,
                            const char *code)
 {
     if (n < 3 || steps[0].type != TSQueryPredicateStepTypeString)
-        return true; /* malformed/unknown shape: do not reject */
+        return true;
     uint32_t name_len = 0;
     const char *name = ts_query_string_value_for_id(query, steps[0].value_id, &name_len);
-    /* tree-sitter stores predicate names WITHOUT the leading '#' that the .scm
-     * syntax uses: the string value here is "match?", "eq?", "is-not?", etc. */
     bool is_match = name && strcmp(name, "match?") == 0;
     bool is_eq = name && strcmp(name, "eq?") == 0;
     bool is_any_of = name && strcmp(name, "any-of?") == 0;
     bool is_ancestor = name && strcmp(name, "has-ancestor?") == 0;
     if (!is_match && !is_eq && !is_any_of && !is_ancestor)
-        return true; /* #is-not? and friends: not a colour decision */
+        return true;
 
     uint32_t cap_id = 0;
     bool have_cap = false;
-    /* #eq?/#match? have one string argument; #any-of? has several. Collect
-     * up to EDC_SYNTAX_MAX_PRED_ARGS, ignoring any extra (malformed) ones. */
     const char *args[EDC_SYNTAX_MAX_PRED_ARGS];
     uint32_t arg_lens[EDC_SYNTAX_MAX_PRED_ARGS];
     uint32_t nargs = 0;
@@ -338,8 +287,6 @@ static bool eval_predicate(const TSQueryPredicateStep *steps, uint32_t n,
 
     if (is_ancestor)
     {
-        /* (#has-ancestor? @cap "type1" "type2"): true when any ancestor node
-         * of @cap has a type equal to one of the string arguments. */
         TSNode node = capture_node(match, cap_id);
         if (ts_node_is_null(node))
             return true;
@@ -351,13 +298,13 @@ static bool eval_predicate(const TSQueryPredicateStep *steps, uint32_t n,
                 if (strlen(ptype) == arg_lens[a] && memcmp(ptype, args[a], arg_lens[a]) == 0)
                     return true;
         }
-        return false; /* no ancestor of a listed type -> reject */
+        return false;
     }
 
     size_t text_len = 0;
     const char *text = capture_text(match, cap_id, code, &text_len);
     if (!text)
-        return true; /* capture absent from this match: nothing to reject */
+        return true;
 
     if (is_eq)
         return text_len == arg_lens[0] && memcmp(text, args[0], arg_lens[0]) == 0;
@@ -365,25 +312,22 @@ static bool eval_predicate(const TSQueryPredicateStep *steps, uint32_t n,
     {
         for (uint32_t a = 0; a < nargs; a++)
             if (text_len == arg_lens[a] && memcmp(text, args[a], arg_lens[a]) == 0)
-                return true; /* one match is enough */
-        return false; /* none matched -> reject */
+                return true;
+        return false;
     }
-    /* #match?: compile the query's PCRE (the .scm patterns use \d, which the
-     * POSIX ERE wrapper would not understand), match against the node text. */
     int err = 0;
     PCRE2_SIZE off = 0;
     pcre2_code *re = pcre2_compile((PCRE2_SPTR)args[0], arg_lens[0], 0,
                                    &err, &off, NULL);
     if (!re)
-        return true; /* bad pattern in a shipped query: do not reject */
+        return true;
     pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
     int rc = pcre2_match(re, (PCRE2_SPTR)text, text_len, 0, 0, md, NULL);
     pcre2_match_data_free(md);
     pcre2_code_free(re);
-    return rc >= 0; /* PCRE2_ERROR_NOMATCH => reject */
+    return rc >= 0;
 }
 
-/* True when all recognised predicates of this match hold. */
 static bool match_predicates_hold(TSQuery *query, const TSQueryMatch *match, const char *code)
 {
     uint32_t nsteps = 0;
@@ -417,7 +361,7 @@ int edc_syntax_highlight(const char *code, size_t len, const char *lang,
 
     memset(out, 0, sizeof(*out));
 
-    TSQuery *query = get_query(sl); /* cached: ts_query_new was the hot path */
+    TSQuery *query = get_query(sl);
     if (!query)
         return -1;
 
@@ -440,8 +384,6 @@ int edc_syntax_highlight(const char *code, size_t len, const char *lang,
 
     TSQueryMatch match;
     while (ts_query_cursor_next_match(cursor, &match)) {
-        /* Honour #match?/#eq? predicates that the tree-sitter C API does not
-         * evaluate itself (e.g. only ALL_CAPS identifiers are @constant). */
         if (!match_predicates_hold(query, &match, code))
             continue;
         for (uint16_t i = 0; i < match.capture_count; ++i) {
@@ -463,7 +405,6 @@ int edc_syntax_highlight(const char *code, size_t len, const char *lang,
     ts_query_cursor_delete(cursor);
     ts_tree_delete(tree);
     ts_parser_delete(parser);
-    /* query is cached and shared -- do NOT delete it here. */
     return 0;
 
 fail:

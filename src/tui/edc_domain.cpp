@@ -6,7 +6,6 @@ namespace edc::domain
 namespace
 {
 
-// Default claim policy: the semantics of the old free functions, verbatim.
 class PullOnDisplayedPolicy : public SnapshotClaimPolicy
 {
   public:
@@ -14,9 +13,6 @@ class PullOnDisplayedPolicy : public SnapshotClaimPolicy
     {
         if (snap.session_id.empty())
             return false;
-        /* Nothing adopted yet: let the first reply claim the slot. Snapshots are
-         * only ever replies to a pull, so the one that can arrive here is the
-         * answer to the bootstrap pull -- it names the active session. */
         if (displayed_session.empty())
             return true;
         return displayed_session == snap.session_id;
@@ -27,15 +23,12 @@ class PullOnDisplayedPolicy : public SnapshotClaimPolicy
     {
         if (event_session.empty())
             return false;
-        // Tab switch: the caller already adopted the new session, so pull.
         if (reason == "active")
             return true;
-        // Otherwise only the displayed tree pulls.
         return event_session == displayed_session;
     }
 };
 
-// Default routing: the displayed session only shows its active task's output.
 class ForegroundOnlyRouting : public OutputRoutingPolicy
 {
   public:
@@ -43,14 +36,14 @@ class ForegroundOnlyRouting : public OutputRoutingPolicy
                       const std::string &displayed_session, bool interface_feedback) const override
     {
         if (interface_feedback || session_id.empty())
-            return OutputRoute::Shown; // command reply: always visible
+            return OutputRoute::Shown;
         if (session_id != displayed_session)
             return OutputRoute::OtherSession;
         return from_active_task ? OutputRoute::Shown : OutputRoute::Silent;
     }
 };
 
-} // namespace
+}
 
 const SnapshotClaimPolicy &SnapshotClaimPolicy::Default()
 {
@@ -64,4 +57,4 @@ const OutputRoutingPolicy &OutputRoutingPolicy::Default()
     return kInstance;
 }
 
-} // namespace edc::domain
+}

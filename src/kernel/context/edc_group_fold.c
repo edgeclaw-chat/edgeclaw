@@ -96,7 +96,6 @@ bool edc_group_fold_in_flight(struct edc_task_group *group)
     return false;
 }
 
-/* Attach the FOLD_HOLD barrier to |task| while a round is in flight or held. */
 int edc_group_fold_hold_task(struct edc_task *task)
 {
     if (!task || !task->group || !task->group->session)
@@ -130,8 +129,6 @@ bool edc_group_fold_is_volume_failure(int task_fail)
            task_fail == EDC_FAIL_CONTEXT_OVERFLOW;
 }
 
-/* Halve this group's corpus budget after a failed round. Called from the *_note_failure hooks,
- * never from build_prompt: a retry of a byte-identical corpus fails identically forever. */
 void edc_group_fold_note_failure(struct edc_task_group *group)
 {
     if (!group)
@@ -163,9 +160,6 @@ void edc_group_fold_note_progress(struct edc_task_group *group)
     group->fold_corpus_budget = 0;
 }
 
-/* The token axis is the ONLY axis. A <= 0 window here means a broken config: refuse to fold rather
- * than guess (edc_init_env normally repairs it). Archived groups are refused too -- no automatic
- * background work on retired history. */
 bool edc_group_fold_due(struct edc_task_group *group, const struct edc_config *conf)
 {
     if (!group || edc_task_group_count_foldable(group) == 0)
@@ -183,8 +177,6 @@ bool edc_group_fold_due(struct edc_task_group *group, const struct edc_config *c
     return ctx > (int64_t)window - EDC_FOLD_RESERVE_TOKENS;
 }
 
-/* Scans every session, so a background session folds too, not only when switched back to. Starts at
- * most one fold; |*out_session| (optional) names the session whose group was folded. */
 bool edc_group_fold_try(struct edc_scheduler *sched, struct edc_session_manager *sessions, struct edc_config *conf,
                         struct edc_session **out_session)
 {
@@ -219,11 +211,6 @@ bool edc_group_fold_try(struct edc_scheduler *sched, struct edc_session_manager 
                     return true;
                 }
             }
-            /* No per-tick trace here. The scheduler runs this check on every event, so a group
-             * that sits below the fold threshold logged the same two numbers a couple of times
-             * a second: 178,243 lines in one day of real use, 91% of the whole log. The
-             * decision is already reported where it matters -- "L1 fold trigger" above when a
-             * fold actually starts, and the fold/failure lines below when one runs. */
         }
     }
     return false;
@@ -356,11 +343,6 @@ int edc_group_fold_tracked_files(const struct edc_task_group *group, sds *out_re
     return (int)edc_fold_files_count(files);
 }
 
-/* Prompt and cut are computed together, from ONE pass, so the corpus sent and the prefix applied
- * can never disagree. Selection walks the unfolded messages newest-first, keeping the newest
- * KEEP_RECENT as detail; the cut lands on a message boundary. A group under that budget folds the
- * oldest half instead, or a small group could never fold. The corpus is then capped, moving the cut
- * back until what is sent can be compressed in one call. */
 static sds fold_build_prompt(struct edc_task_group *group, const char *focus, struct edc_fold_cut *out_cut,
                              struct edc_fold_scope *out_scope, struct edc_fold_files **out_files)
 {
@@ -761,9 +743,6 @@ static void fold_save_memory_body(struct edc_task_group *group, sds body)
                                           group->memory_covers_to);
 }
 
-/* Landing: the only place the memory, the watermark and the folded prefix advance together. A
- * truncated summary is refused here, so half a summary never replaces a whole one -- the old memory
- * survives and the task fails. */
 bool edc_group_fold_deliver_memory(struct edc_task *task, const char *content)
 {
     struct edc_task_group *group = task ? task->sink_group : NULL;
@@ -773,8 +752,6 @@ bool edc_group_fold_deliver_memory(struct edc_task *task, const char *content)
                   edc_id_str(task ? task->task_id : 0), group ? "yes" : "none",
                   (content && *content) ? "non-empty" : "empty");
         edc_group_fold_note_failure(group);
-        /* The round is over even though it failed: never leave its FOLD_HOLD edges hanging.
-         * A retry (if one is still allowed) re-attaches fresh holds to the live members. */
         edc_group_fold_release_holds(task);
         return false;
     }

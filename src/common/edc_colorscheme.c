@@ -9,23 +9,18 @@
 #include <string.h>
 #include <uv.h>
 
-/* A colorscheme is a tiny file, but refusing to read an unbounded one keeps a
- * malformed install from stalling startup. 512 KiB is orders of magnitude more
- * than any real Vim theme (they are a few KB). */
 #define EDC_CS_MAX_FILE (512u * 1024u)
 #define EDC_CS_MAX_GROUPS 512
 #define EDC_CS_MAX_LINKS 512
 #define EDC_CS_MAX_NAME 96
 
-/* ── raw colour values ───────────────────────────────────────────────────── */
-
 enum cs_color_kind
 {
     CS_UNSET = 0,
     CS_RGB,
-    CS_NONE, /* "NONE": transparent / inherit */
-    CS_FG_REF, /* "fg": Normal's foreground */
-    CS_BG_REF, /* "bg": Normal's background */
+    CS_NONE,
+    CS_FG_REF,
+    CS_BG_REF,
 };
 
 struct cs_color
@@ -110,16 +105,12 @@ static bool cs_valid_name(const char *s)
     return true;
 }
 
-/* ── named colours ────────────────────────────────────────────────────────── */
-
 struct cs_named
 {
     const char *name;
     uint32_t rgb;
 };
 
-/* The names colourschemes actually use: Vim's own 8, the xterm grey family,
- * and the common X11-ish extras. Case-insensitive lookup. */
 static const struct cs_named k_named[] = {
     {"black", 0x000000},      {"white", 0xffffff},      {"red", 0xff0000},
     {"green", 0x008000},      {"yellow", 0xffff00},     {"blue", 0x0000ff},
@@ -155,9 +146,6 @@ static bool cs_parse_named(const char *s, uint32_t *out)
     return false;
 }
 
-/* xterm's 256-colour cube, for numeric ctermfg/ctermbg in themes that have no
- * GUI colours. Kept here rather than in C++ so the parser's output is complete
- * and the C++ side only has to map roles. */
 static uint32_t cs_xterm256(int n)
 {
     static const uint8_t cube[] = {0, 95, 135, 175, 215, 255};
@@ -184,7 +172,6 @@ static uint32_t cs_xterm256(int n)
 
 static bool cs_parse_hex(const char *s, uint32_t *out)
 {
-    /* Accept #RRGGBB and #RGB (each nibble doubled), with either case. */
     if (*s != '#')
         return false;
     s++;
@@ -212,7 +199,6 @@ static bool cs_parse_hex(const char *s, uint32_t *out)
     return false;
 }
 
-/* Parse one `guifg=` / `ctermfg=` style value. */
 static struct cs_color cs_parse_color_value(const char *v)
 {
     struct cs_color c = {CS_UNSET, 0};
@@ -238,8 +224,6 @@ static struct cs_color cs_parse_color_value(const char *v)
         c.kind = CS_RGB;
         return c;
     }
-    /* A plain decimal number is a cterm index; some themes use them for guifg
-     * too, and mapping them is better than dropping the colour. */
     if (*v >= '0' && *v <= '9')
     {
         char *end = NULL;
@@ -256,15 +240,10 @@ static struct cs_color cs_parse_color_value(const char *v)
     return c;
 }
 
-/* ── tokenising one highlight line ───────────────────────────────────────── */
-
-/* Fill |tokens| with whitespace-split words; stop at a Vim comment (`"`). */
 static size_t cs_tokenize(char *line, char **tokens, size_t cap)
 {
     size_t n = 0;
     char *p = line;
-    /* Vimscript line comments start with a double quote. Values here never
-     * legitimately contain one, so cutting there is safe. */
     char *quote = strchr(p, '"');
     if (quote)
         *quote = '\0';
@@ -300,7 +279,7 @@ static void cs_apply_kv(struct cs_group *g, char *token)
 {
     char *eq = strchr(token, '=');
     if (!eq)
-        return; /* gui=bold / cterm=italic: we do not paint attributes */
+        return;
     *eq = '\0';
     const char *key = token;
     const char *val = eq + 1;
@@ -308,8 +287,6 @@ static void cs_apply_kv(struct cs_group *g, char *token)
     if (cs_ieq(key, "guifg") || cs_ieq(key, "ctermfg") || cs_ieq(key, "fg"))
     {
         parsed = cs_parse_color_value(val);
-        /* GUI colours win over cterm; an earlier guifg is not overwritten by a
-         * later ctermfg on the same line. */
         if (cs_istarts(key, "gui") || g->fg.kind == CS_UNSET || g->fg.kind == CS_NONE)
         {
             if (parsed.kind != CS_UNSET || g->fg.kind == CS_UNSET)
@@ -333,8 +310,6 @@ static void cs_parse_line(struct cs_parser *p, char *line)
     while (*s && cs_is_space(*s))
         s++;
 
-    /* A command name ends at whitespace, at NUL, or at the `!` bang modifier
-     * (`hi!`, `highlight!`) that real colorschemes use to force a redefine. */
     bool is_link_cmd = false;
     if (cs_istarts(s, "hilink") && (s[6] == '\0' || cs_is_space(s[6]) || s[6] == '!'))
     {
@@ -348,7 +323,6 @@ static void cs_parse_line(struct cs_parser *p, char *line)
     else
         return;
 
-    /* Skip the bang modifier if present. */
     if (*s == '!')
         s++;
 
@@ -368,8 +342,6 @@ static void cs_parse_line(struct cs_parser *p, char *line)
     }
 
     size_t first_kv = 0;
-    /* `hi default Foo ...`, `hi link Foo Bar` and `hi! link Foo Bar` are all valid
-     * Vim. The modifiers come BEFORE the group name. */
     if (first_kv < n && cs_ieq(tokens[first_kv], "default"))
         first_kv++;
     if (first_kv < n && cs_ieq(tokens[first_kv], "link"))
@@ -394,8 +366,6 @@ static void cs_parse_line(struct cs_parser *p, char *line)
         cs_apply_kv(g, tokens[i]);
 }
 
-/* ── link + reference resolution ─────────────────────────────────────────── */
-
 static struct cs_group *cs_find_group(struct cs_parser *p, const char *name)
 {
     return cs_get_group(p, name, false);
@@ -406,7 +376,6 @@ static void cs_resolve_one(struct cs_parser *p, struct cs_group *g, int depth)
     if (depth > 8)
         return;
 
-    /* `hi link A B` etc. */
     for (size_t i = 0; i < p->link_count; i++)
     {
         if (!cs_ieq(p->links[i].from, g->name))
@@ -414,7 +383,6 @@ static void cs_resolve_one(struct cs_parser *p, struct cs_group *g, int depth)
         struct cs_group *target = cs_find_group(p, p->links[i].to);
         if (target && target != g)
         {
-            /* The link makes A inherit B's unset-for-A fields. Resolve B first. */
             cs_resolve_one(p, target, depth + 1);
             if (g->fg.kind == CS_UNSET)
                 g->fg = target->fg;
@@ -441,9 +409,6 @@ static void cs_resolve_one(struct cs_parser *p, struct cs_group *g, int depth)
 
 static void cs_resolve(struct cs_parser *p)
 {
-    /* Materialise every group named only as a link source or target. Otherwise a
-     * `hi! link Todo Special` with no separate `hi Todo` line never becomes a
-     * group, is never visited below, and roles mapped from Todo stay unset. */
     for (size_t i = 0; i < p->link_count; i++)
     {
         cs_get_group(p, p->links[i].from, true);
@@ -453,17 +418,13 @@ static void cs_resolve(struct cs_parser *p)
         cs_resolve_one(p, &p->groups[i], 0);
 }
 
-/* ── group → role mapping ─────────────────────────────────────────────────── */
-
 struct cs_binding
 {
     int role;
     const char *group;
-    bool background; /* take the group's bg rather than its fg */
+    bool background;
 };
 
-/* Ordered by priority within a role; the first group that has a usable colour
- * wins. Names cover plain Vim, common plugin groups, and markdown. */
 static const struct cs_binding k_bindings[] = {
     {EDC_CS_WINDOW_BG, "Normal", true},
     {EDC_CS_PANE_BG, "Normal", true},
@@ -477,13 +438,6 @@ static const struct cs_binding k_bindings[] = {
     {EDC_CS_DIALOG_BG, "Pmenu", true},
     {EDC_CS_DIALOG_BG, "Visual", true},
     {EDC_CS_DIALOG_BG, "Folded", true},
-    /* The accent should read as the theme's dominant colour -- the colour a user
-     * sees most when they open a source file in nvim. In real code the Type group
-     * (type names, classes, namespaces, builtin types, constructors) produces far
-     * more coloured tokens than Keyword/Function, so Type is the best automatic
-     * proxy for "this theme's signature colour": cyberdream -> purple #bd5eff,
-     * tokyonight -> cyan/teal, everforest -> gold. Keyword etc. stay as fallbacks
-     * for themes that do not define Type. */
     {EDC_CS_ACCENT, "Type", false},
     {EDC_CS_ACCENT, "Keyword", false},
     {EDC_CS_ACCENT, "Statement", false},
@@ -502,10 +456,6 @@ static const struct cs_binding k_bindings[] = {
     {EDC_CS_THOUGHT_CLOSED, "Comment", false},
     {EDC_CS_PROMPT, "Keyword", false},
     {EDC_CS_PROMPT, "Statement", false},
-    /* The user-rule rail (separatorHeavy on user turns and the top-left notice
-     * chip) wears the same colour as the accent in the built-in palettes. Keep
-     * them in sync for imported themes too: Type is the theme's dominant colour,
-     * so the rail matches the accent instead of splitting off to Keyword's hue. */
     {EDC_CS_USER_RULE, "Type", false},
     {EDC_CS_USER_RULE, "Keyword", false},
     {EDC_CS_USER_RULE, "Statement", false},
@@ -523,8 +473,6 @@ static const struct cs_binding k_bindings[] = {
     {EDC_CS_MD_H4, "markdownH4", false},
     {EDC_CS_MD_H4, "htmlH4", false},
     {EDC_CS_MD_H4, "PreProc", false},
-    /* H5/H6 are first-class roles now: themes that define markdownH5/H6 get six
-     * distinct heading colours instead of 5+6 collapsing onto md_h4. */
     {EDC_CS_MD_H5, "markdownH5", false},
     {EDC_CS_MD_H5, "htmlH5", false},
     {EDC_CS_MD_H5, "Statement", false},
@@ -533,9 +481,6 @@ static const struct cs_binding k_bindings[] = {
     {EDC_CS_MD_H6, "String", false},
     {EDC_CS_MD_CODE, "markdownCode", false},
     {EDC_CS_MD_CODE, "String", false},
-    /* Inline code deliberately avoids the fenced-code group: on themes where both
-     * are the same colour the two kinds of code read as one. Constant / Number are
-     * usually a different tint, so a `code span` stands apart from a fenced block. */
     {EDC_CS_MD_CODE_INLINE, "markdownCodeDelimiter", false},
     {EDC_CS_MD_CODE_INLINE, "Constant", false},
     {EDC_CS_MD_CODE_INLINE, "Number", false},
@@ -553,29 +498,18 @@ static const struct cs_binding k_bindings[] = {
     {EDC_CS_MD_LIST, "markdownListMarker", false},
     {EDC_CS_MD_LIST, "markdownOrderedListMarker", false},
     {EDC_CS_MD_LIST, "Statement", false},
-    /* Links take markdownLinkText first but fall back to a NAVIGATION-flavoured
-     * group rather than Keyword (which is usually the heading/accent colour). */
     {EDC_CS_MD_LINK, "markdownLinkText", false},
     {EDC_CS_MD_LINK, "Underlined", false},
     {EDC_CS_MD_LINK, "Directory", false},
     {EDC_CS_MD_LINK, "Function", false},
-    /* Table headers get their own role. Question / DiagnosticWarn are usually a
-     * bright "attention" tint; markdownH1 is the last resort so most themes colour
-     * the header row somehow. */
     {EDC_CS_MD_TABLE_HEAD, "markdownTableHead", false},
     {EDC_CS_MD_TABLE_HEAD, "Question", false},
     {EDC_CS_MD_TABLE_HEAD, "DiagnosticWarn", false},
     {EDC_CS_MD_TABLE_HEAD, "WarningMsg", false},
     {EDC_CS_MD_TABLE_HEAD, "markdownH1", false},
-    /* PASTE_* are deliberately absent: the input chip's warm hue is content
-     * semantics, not a Vim group, and the C++ side derives it from the theme. */
     {EDC_CS_MENTION_TEXT, "markdownListMarker", false},
     {EDC_CS_MENTION_TEXT, "Error", false},
     {EDC_CS_MENTION_TEXT, "Keyword", false},
-    /* Fenced-code syntax groups. Map to Vim's standard highlight groups so an
-     * imported theme colours code with the same palette it uses for the editor.
-     * Per-group fallbacks: nvim-treesitter-derived themes often define the
-     * @-style names too, listed first where they exist. */
     {EDC_CS_SYNTAX_COMMENT, "Comment", false},
     {EDC_CS_SYNTAX_KEYWORD, "Keyword", false},
     {EDC_CS_SYNTAX_KEYWORD, "Statement", false},
@@ -615,8 +549,6 @@ static void cs_fill_roles(struct cs_parser *p, struct edc_colorscheme *out)
     }
 }
 
-/* ── public parser API ────────────────────────────────────────────────────── */
-
 void edc_colorscheme_reset(struct edc_colorscheme *cs)
 {
     if (!cs)
@@ -655,8 +587,6 @@ bool edc_colorscheme_parse(const char *text, size_t len, struct edc_colorscheme 
     edc_colorscheme_reset(out);
     cs_fill_roles(&parser, out);
 
-    /* A theme with only `highlight clear` and no groups is not usable. Normal's
-     * foreground or background is the minimum signal we can build on. */
     return out->set[EDC_CS_TEXT] || out->set[EDC_CS_PANE_BG];
 }
 
@@ -683,8 +613,6 @@ bool edc_colorscheme_parse_file(const char *path, struct edc_colorscheme *out, c
     return ok;
 }
 
-/* ── the colors directory ─────────────────────────────────────────────────── */
-
 bool edc_colorscheme_dir(const char *edc_home, char *buf, size_t cap)
 {
     if (!edc_home || !*edc_home || !buf || cap == 0)
@@ -695,7 +623,6 @@ bool edc_colorscheme_dir(const char *edc_home, char *buf, size_t cap)
 
 bool edc_colorscheme_path(const char *edc_home, const char *name, char *buf, size_t cap)
 {
-    /* Reject anything that could escape the directory before it reaches a path. */
     if (!cs_valid_name(name))
         return false;
     char dir[1024];

@@ -12,10 +12,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* group_title_update: the single way a chat group's display title is set. The calling task's
- * own group is the target (ctx->task->group), so the tool call + result land in that group's
- * transcript as the audit trail. The group-title module owns validation, sanitizing and the
- * rename cooldown; this function only adapts it to the tool protocol. */
 static void group_title_update_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool *tool, cJSON *args,
                                     void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *))
 {
@@ -39,8 +35,6 @@ static void group_title_update_exec(struct edc_toolbox_call_ctx *ctx, struct edc
     const char *before = edc_task_group_get_title(group);
     if (!edc_group_title_set(group, raw))
     {
-        /* A refused rename (cooldown, unchanged, or a non-user group) is not a failure the
-         * model should retry: tell it the current title and let it move on. */
         sds msg = sdscatprintf(sdsempty(),
                                "Title unchanged — it stays \"%s\". Either it is the same title, it was changed "
                                "too recently, or this group cannot be renamed.",
@@ -52,9 +46,9 @@ static void group_title_update_exec(struct edc_toolbox_call_ctx *ctx, struct edc
     const char *now = edc_task_group_get_title(group);
     sds out = sdscatprintf(sdsempty(), "Group title updated to: %s", now);
     sds header = sdsnew("group_title_update");
-    edc_toolbox_emit_tool_message_plain(ctx, header, out); /* emits its own copy */
+    edc_toolbox_emit_tool_message_plain(ctx, header, out);
     sdsfree(header);
-    callback(ctx, out, NULL); /* ownership of |out| transfers to the actor */
+    callback(ctx, out, NULL);
 }
 
 void edc_tools_group_title_register(struct edc_toolbox *tb)

@@ -18,11 +18,6 @@ Color FromRgb(uint32_t rgb)
                       static_cast<uint8_t>(rgb & 0xff));
 }
 
-/* All the repair maths runs on raw 0xRRGGBB values. This ftxui build keeps a
- * Color's channels private with no getter, so luminance cannot be read back
- * from a Color -- but every value we need to reason about comes from the parser
- * as raw RGB anyway. */
-
 float Channel(uint8_t v)
 {
     const double s = v / 255.0;
@@ -44,7 +39,6 @@ float Contrast(uint32_t a, uint32_t b)
     return (std::max(la, lb) + 0.05f) / (std::min(la, lb) + 0.05f);
 }
 
-/* Scale each channel by |factor|, clamped, keeping the hue. */
 uint32_t Scale(uint32_t rgb, float factor)
 {
     uint8_t out[3];
@@ -56,7 +50,6 @@ uint32_t Scale(uint32_t rgb, float factor)
     return ((uint32_t)out[0] << 16) | ((uint32_t)out[1] << 8) | (uint32_t)out[2];
 }
 
-/* Linear mix of two raw colours, t in [0,1]. t=0 -> a, t=1 -> b. */
 uint32_t Mix(uint32_t a, uint32_t b, float t)
 {
     uint8_t out[3];
@@ -69,11 +62,11 @@ uint32_t Mix(uint32_t a, uint32_t b, float t)
     return ((uint32_t)out[0] << 16) | ((uint32_t)out[1] << 8) | (uint32_t)out[2];
 }
 
-} // namespace
+}
 
 style::Palette PaletteFromScheme(const edc_colorscheme &cs, const style::Palette &base, bool base_light)
 {
-    (void)base_light; // the fallback palette is passed explicitly; kept for call-site clarity
+    (void)base_light;
     style::Palette p = base;
 
     auto apply = [&](int role, Color style::Palette::*slot) {
@@ -127,15 +120,6 @@ style::Palette PaletteFromScheme(const edc_colorscheme &cs, const style::Palette
     apply(EDC_CS_DIFF_ADD_BG, &style::Palette::diff_add_bg);
     apply(EDC_CS_DIFF_DEL_BG, &style::Palette::diff_del_bg);
 
-    /* The Thought toggle's two states must be the SAME hue at two brightnesses:
-     * collapsed = a dimmed version of the expanded theme colour. The built-in
-     * palettes do this by hand (yellow 8a8345 -> a89a5e). An imported theme's
-     * `thought_closed` binding (Comment) is usually grey and unrelated to its
-     * `thought_open` (Todo), so it reads as "grey until expanded". Re-derive the
-     * collapsed colour from the expanded one toward the pane, keeping the hue and
-     * guaranteeing the collapsed state is still recognisably the theme. The fade is
-     * deliberately small: the collapsed toggle must stay clearly readable, only a
-     * step dimmer than the expanded colour -- not washed out toward a dark pane. */
     if (cs.set[EDC_CS_THOUGHT_OPEN])
     {
         const uint32_t open = cs.rgb[EDC_CS_THOUGHT_OPEN];
@@ -143,11 +127,6 @@ style::Palette PaletteFromScheme(const edc_colorscheme &cs, const style::Palette
         p.thought_closed = FromRgb(Mix(open, toward, 0.25f));
     }
 
-    /* The borderless split needs a visible step between window_bg and pane_bg.
-     * Imported themes set both from Normal's bg, so they arrive identical: derive
-     * a distinct window tone from the pane's raw RGB. We only touch this when
-     * BOTH roles came from the theme (otherwise the built-in pair already has
-     * the separation designed in). */
     if (cs.set[EDC_CS_WINDOW_BG] && cs.set[EDC_CS_PANE_BG] &&
         Contrast(cs.rgb[EDC_CS_WINDOW_BG], cs.rgb[EDC_CS_PANE_BG]) < style::kMinSurfaceSeparation)
     {
@@ -156,7 +135,6 @@ style::Palette PaletteFromScheme(const edc_colorscheme &cs, const style::Palette
         p.window_bg = FromRgb(Scale(pane, pane_light ? 0.72f : 1.45f));
     }
 
-    /* A pasted chip needs its own surface, distinct from the pane beneath it. */
     if (cs.set[EDC_CS_PASTE_SURFACE] && cs.set[EDC_CS_PANE_BG] &&
         Contrast(cs.rgb[EDC_CS_PASTE_SURFACE], cs.rgb[EDC_CS_PANE_BG]) < 1.12f)
     {
@@ -165,11 +143,6 @@ style::Palette PaletteFromScheme(const edc_colorscheme &cs, const style::Palette
         p.paste_surface = FromRgb(Scale(pane, light ? 0.85f : 1.25f));
     }
 
-    /* The h1 banner background: a theme that defines markdownH1's bg gets it verbatim
-     * (apply() above). Most do not (cyberdream included), and the built-in fallback is
-     * Monokai's hot pink #f92672, which clashes badly with an imported palette. Derive
-     * a banner from the pane surface instead: a subtle raised tone a step away from the
-     * pane, always on the same side of light/dark. The h1 text colour is applied on top. */
     if (!cs.set[EDC_CS_MD_H1_BG] && cs.set[EDC_CS_PANE_BG])
     {
         const uint32_t pane = cs.rgb[EDC_CS_PANE_BG];
@@ -189,8 +162,6 @@ std::shared_ptr<FixedSchemePalette> InstallScheme(const std::string &edc_home, c
     if (!edc_colorscheme_load(edc_home.c_str(), name.c_str(), &cs))
         return nullptr;
 
-    // Decide the fallback from the imported pane: a dark theme borrows the
-    // dark built-in for groups it does not mention, and vice versa.
     const bool light = cs.set[EDC_CS_PANE_BG] && Luma(cs.rgb[EDC_CS_PANE_BG]) > 0.18f;
     const style::Palette &base = light ? style::light_palette() : style::dark_palette();
     auto provider = std::make_shared<FixedSchemePalette>(PaletteFromScheme(cs, base, light));
@@ -203,4 +174,4 @@ void ClearScheme()
     style::SetPaletteProvider(nullptr);
 }
 
-} // namespace edc::theme
+}

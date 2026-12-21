@@ -36,9 +36,6 @@ const char *edc_session_get_workdir(struct edc_session *session)
     return session->workdir;
 }
 
-/* A relative |workdir| resolves against the process cwd here; callers wanting another anchor
- * pre-resolve with edc_session_resolve_workdir. The directory is granted read+write in the sandbox
- * BEFORE it is stored, same as the launch directory, or tool execution there would be denied. */
 bool edc_session_set_workdir(struct edc_session *session, const char *workdir, EdcError **error)
 {
     if (!session)
@@ -69,9 +66,6 @@ bool edc_session_set_workdir(struct edc_session *session, const char *workdir, E
     return true;
 }
 
-/* Absolute as-is; a leading "~" expands to home; any other relative path anchors at |base| (or the
- * process cwd). Returns the normal form: no trailing separator, no mixed ones, so everything
- * downstream sees one spelling of the same directory. */
 sds edc_session_resolve_workdir(const char *base, const char *workdir, EdcError **error)
 {
     if (!workdir || !workdir[0])
@@ -132,15 +126,11 @@ sds edc_session_resolve_workdir(const char *base, const char *workdir, EdcError 
     return out ? out : sdsnew(".");
 }
 
-/* The storing variant of edc_id_str(): that one returns a rotating buffer, so it cannot be kept.
- * Same spelling -- one representation, no prefix. */
 sds edc_session_dir_name(int64_t session_id)
 {
     return sdscatprintf(sdsempty(), "%" PRId64, session_id);
 }
 
-/* An explicitly requested working directory is a PRECONDITION, not a hint: if it cannot be
- * resolved to an existing directory, creation fails rather than silently binding the launch dir. */
 struct edc_session *edc_session_new_with_workdir(struct edc_config *config, int64_t session_id, const char *name,
                                                  const char *workdir)
 {
@@ -178,8 +168,6 @@ struct edc_session *edc_session_new_with_workdir(struct edc_config *config, int6
     return session;
 }
 
-/* Groups and the tasks they own belong to the session: freeing them here releases every session's
- * tree, not just the one the scheduler happened to be bound to. */
 void edc_session_free(struct edc_session *session)
 {
     if (!session)
@@ -243,9 +231,6 @@ size_t edc_session_get_message_count(struct edc_session *session)
     return n;
 }
 
-/* Owner back-pointer: when a task finishes in a background session, the scheduler writes the
- * turn, notice and persist back to THAT session. Core keeps no "current session" to fall back on,
- * so this pointer is the only source of ownership. */
 void edc_session_add_group(struct edc_session *session, struct edc_task_group *group)
 {
     if (!session || !group)
@@ -477,10 +462,6 @@ bool edc_session_save_state_tagged(struct edc_session *session, struct edc_sched
     return ok;
 }
 
-/* The only door the rest of the kernel uses for persistence, so the move to SQLite stops here: the
- * signatures are unchanged and no call site had to know. A quarantined session must NOT persist --
- * its in-memory form is the shell left after a failed load, so writing it would overwrite a newer
- * database copy with nothing. */
 bool edc_session_save_state(struct edc_session *session, struct edc_scheduler *sched)
 {
     return edc_session_save_state_tagged(session, sched, "direct");

@@ -4,12 +4,10 @@
 #include <stddef.h>
 #include <string.h>
 
-/* One parsed version. |pre| points INTO the caller's string and is not NUL-terminated at the
- * '+' (build metadata is skipped by comparing only up to it), so the end is carried too. */
 struct parsed
 {
     long major, minor, patch;
-    const char *pre; /* NULL when there is no pre-release suffix */
+    const char *pre;
     size_t pre_len;
 };
 
@@ -19,8 +17,6 @@ static bool parse_number(const char **p, long *out)
     if (!isdigit((unsigned char)*s))
         return false;
     long v = 0;
-    /* Three digits is enough for any real component; the guard is against overflow on a
-     * malformed string, not against a legitimate version. */
     int digits = 0;
     while (isdigit((unsigned char)*s))
     {
@@ -41,8 +37,6 @@ static bool parse_version(const char *s, struct parsed *out)
 
     memset(out, 0, sizeof(*out));
 
-    /* The leading "v" is this project's tag form; harmless to accept, and accepting it means
-     * callers do not have to strip it in three places. */
     if (*s == 'v' || *s == 'V')
         s++;
 
@@ -67,11 +61,9 @@ static bool parse_version(const char *s, struct parsed *out)
             s++;
         out->pre_len = (size_t)(s - out->pre);
         if (out->pre_len == 0)
-            return false; /* "1.2.3-" is malformed */
+            return false;
     }
 
-    /* Build metadata, if present, is skipped: it does not affect precedence. Anything else
-     * after the version means we did not understand the string. */
     if (*s == '+')
     {
         s++;
@@ -84,13 +76,11 @@ static bool parse_version(const char *s, struct parsed *out)
     return *s == '\0';
 }
 
-/* Compare pre-release identifiers, semver §11. Both sides are known non-empty. */
 static int compare_prerelease(const char *a, size_t alen, const char *b, size_t blen)
 {
     size_t ai = 0, bi = 0;
     while (ai < alen && bi < blen)
     {
-        /* One dot-separated identifier at a time. */
         size_t ae = ai, be = bi;
         while (ae < alen && a[ae] != '.')
             ae++;
@@ -113,9 +103,6 @@ static int compare_prerelease(const char *a, size_t alen, const char *b, size_t 
         int cmp;
         if (a_num && b_num)
         {
-            /* Numeric identifiers compare by value, not by length: rc.10 > rc.9. Leading
-             * zeros are not valid semver, so a plain length-then-bytewise comparison is
-             * enough after stripping them. */
             size_t az = 0, bz = 0;
             while (az + 1 < asl && as[az] == '0')
                 az++;
@@ -129,7 +116,7 @@ static int compare_prerelease(const char *a, size_t alen, const char *b, size_t 
         }
         else if (a_num)
         {
-            cmp = -1; /* numeric identifiers have lower precedence than alphanumeric */
+            cmp = -1;
         }
         else if (b_num)
         {
@@ -149,7 +136,6 @@ static int compare_prerelease(const char *a, size_t alen, const char *b, size_t 
         bi = be < blen ? be + 1 : be;
     }
 
-    /* A shorter identifier list is lower when everything compared equal: rc.1 < rc.1.1. */
     const bool a_more = ai < alen;
     const bool b_more = bi < blen;
     if (a_more == b_more)
@@ -166,7 +152,6 @@ static int compare_parsed(const struct parsed *a, const struct parsed *b)
     if (a->patch != b->patch)
         return a->patch < b->patch ? -1 : 1;
 
-    /* A release outranks any pre-release of the same number: 1.2.3-rc.1 < 1.2.3. */
     if (!a->pre && !b->pre)
         return 0;
     if (!a->pre)

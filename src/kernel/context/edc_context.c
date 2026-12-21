@@ -48,8 +48,6 @@ static void append_context_file(sds *out, sds *seen, size_t *seen_n, const char 
         seen[(*seen_n)++] = sdsnew(path);
 }
 
-/* Walks up from |workdir| collecting project instruction files, skipping any already seen (the
- * same file reached twice would be injected twice). */
 static sds load_project_context(const char *workspace, const char *workdir, bool skip)
 {
     if (skip)
@@ -426,8 +424,6 @@ static const char *kTodoPlanningGuide =
     "- Simple single-step requests or direct conversation do NOT need a todo list — just answer "
     "without creating one.\n";
 
-/* The full reminder text with its <system-reminder> wrapper. Shares the body renderer with the
- * todowrite tool, so the two are byte-identical. */
 sds edc_context_render_todo_reminder(cJSON *items)
 {
     int has_list = items && cJSON_GetArraySize(items) > 0;
@@ -508,7 +504,20 @@ int edc_context_append_system_part(cJSON *msgs, struct edc_config *conf, struct 
         cJSON *mem = cJSON_CreateObject();
         cJSON_AddStringToObject(mem, "role", "system");
         sds rendered = edc_fold_files_render(group_memory_text, group->fold_files);
-        sds mc = sdscatprintf(sdsempty(), "## Group Memory\n%s", rendered);
+        sds mc = sdscatprintf(sdsempty(), "## Group Memory\n");
+        /* The current discussion topic (group title) lives here, in the fold-stable prefix --
+         * NOT in the per-request title hint. A rename only re-bakes this section on the next
+         * fold, so the cacheable prefix stays stable until then. The summary below is the
+         * detail behind this topic. */
+        if (group && sdslen(group->title) > 0)
+            mc = sdscatprintf(mc,
+                              "## Current Discussion Topic: \"%s\"\n"
+                              "This is the current topic of this chat group -- a short label for what has been "
+                              "discussed so far (the summary below holds the detail). If the conversation shifts "
+                              "to a substantially different topic, call the `group_title_update` tool with a new "
+                              "short title (at most 8 words); otherwise keep it as is.\n",
+                              group->title);
+        mc = sdscatsds(mc, rendered);
         cJSON_AddStringToObject(mem, "content", mc);
         cJSON_AddItemToArray(msgs, mem);
         sdsfree(mc);

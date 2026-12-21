@@ -58,9 +58,6 @@ static void edc_log_rotate(void)
     if (new_file)
     {
         setvbuf(new_file, NULL, _IOLBF, 0);
-        /* Remember the path we actually opened, for the "see the log" message a failed
-         * startup prints. Recorded only on success, so a reader is never pointed at a
-         * file that does not exist. */
         snprintf(g_log_path, sizeof(g_log_path), "%s", filename);
         FILE *old = g_log_file;
         g_log_file = new_file;
@@ -78,38 +75,22 @@ void edc_log_init(void)
     uv_mutex_init(&g_log_mutex);
     log_set_quiet(true);
 #ifdef EDGECLAW_DEBUG
-    /* Debug build (bazel -c dbg): keep every level, trace/debug included. */
     const int level = LOG_TRACE;
 #else
-    /* Release/fastbuild: INFO and above only; log_debug/log_trace are dropped
-     * so debug breadcrumbs never reach the log file in normal builds. */
     const int level = LOG_INFO;
 #endif
     log_set_level(level);
     edc_log_rotate();
-    /* NB: in this pinned log.c, log_set_level() only gates the (quiet) stderr
-     * path — a callback is filtered solely by the level it is registered with.
-     * The file callback therefore has to be registered at |level|, not
-     * LOG_TRACE, or log_debug/log_trace would still land in the file. */
     log_add_callback(edc_log_file_callback, NULL, level);
 }
 
 const char *edc_log_path(void)
 {
-    /* Empty until the first rotate() succeeds. Callers must handle that: a startup that
-     * failed before the log opened has nothing useful to point at. */
     return g_log_path;
 }
 
-/* Close the log file handle. Must be called after all actor threads have stopped (else
- * a concurrent log writes to a closed FILE*). Once g_log_file is NULLed, a late log
- * callback safely no-ops -- so the mutex is kept (not destroyed), or a late callback
- * would lock a destroyed mutex. */
 void edc_log_close(void)
 {
-    /* Stage-0 baseline: emit the state-persistence summary while the log file is
-     * still open, so it lands where a reader will look for it. No-ops unless
-     * EDGECLAW_STATE_PROBE was set. */
     edc_state_probe_summary();
 
     uv_mutex_lock(&g_log_mutex);

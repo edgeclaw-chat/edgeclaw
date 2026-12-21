@@ -17,7 +17,6 @@
 #include <linux/seccomp.h>
 #include <sys/prctl.h>
 
-/* Architecture detection for BPF audit check */
 #if defined(__x86_64__)
 #define ARCH_NR AUDIT_ARCH_X86_64
 #elif defined(__aarch64__)
@@ -34,24 +33,8 @@
 
 #if defined(ARCH_NR)
 
-/* ioctl() request that sets inode flags (the chattr path). Landlock does not
- * mediate ioctl, so this single request is denied by argument in
- * build_filter(). Computed with the kernel's _IOW encoding (dir = WRITE << 30,
- * size << 16, type << 8, nr) so it is correct for both LP64 (0x40086602) and
- * ILP32 (0x40046602). */
 #define EDC_FS_IOC_SETFLAGS ((1u << 30) | ((unsigned int)sizeof(long) << 16) | ((unsigned int)'f' << 8) | 2u)
 
-/*
- * ---- Syscall fallback definitions ----
- *
- * Ensure every SYS_xxx macro we reference is defined.
- * <sys/syscall.h> provides arch-correct numbers (SYS_read=0 on x86_64,
- * SYS_read=63 on aarch64, etc.) and omits macros for syscalls that don't
- * exist on the target architecture.  We default missing ones to 0 so that
- * filter construction can skip them with a simple "(0) continue" check.
- */
-
-/* Syscalls not present on all architectures (e.g. aarch64 uses *at variants) */
 #ifndef SYS_stat
 #define SYS_stat 0
 #endif
@@ -94,9 +77,6 @@
 #ifndef SYS_fork
 #define SYS_fork 0
 #endif
-/* RISC-V has no separate renameat syscall: glibc implements rename/renameat via
- * renameat2(flags=0), which is filtered separately below. Treat plain renameat
- * as absent here so the filter skips it rather than failing to compile. */
 #ifndef SYS_renameat
 #define SYS_renameat 0
 #endif
@@ -200,7 +180,6 @@
 #define SYS_renameat2 0
 #endif
 
-/* Syscalls removed from Linux (absent on all modern kernels) */
 #ifndef SYS_afs_syscall
 #define SYS_afs_syscall 0
 #endif
@@ -277,7 +256,6 @@
 #define SYS_epoll_wait_old 0
 #endif
 
-/* Syscalls added after ~Linux 3.17 (may be absent from older headers) */
 #ifndef SYS_membarrier
 #define SYS_membarrier 0
 #endif
@@ -354,12 +332,9 @@
 #define SYS_finit_module 0
 #endif
 
-/* Syscalls added after ~Linux 5.x */
 #ifndef SYS_openat2
 #define SYS_openat2 0
 #endif
-/* fchmodat2 (452) and the *at variants of the xattr mutators (Linux 6.13+).
- * Older headers lack them; the filter skips a rule whose number is 0. */
 #ifndef SYS_fchmodat2
 #define SYS_fchmodat2 0
 #endif
@@ -430,7 +405,6 @@
 #define SYS_ioperm 0
 #endif
 
-/* SysV IPC — may be compiled out on some kernel configs */
 #ifndef SYS_semget
 #define SYS_semget 0
 #endif
@@ -468,7 +442,6 @@
 #define SYS_msgctl 0
 #endif
 
-/* POSIX message queues — optional kernel feature */
 #ifndef SYS_mq_open
 #define SYS_mq_open 0
 #endif
@@ -478,12 +451,6 @@
 #ifndef SYS_mq_timedsend
 #define SYS_mq_timedsend 0
 #endif
-/* Clocks and timers, 32-bit arm: musl there carries the time64 spellings
- * (clock_gettime64, timerfd_settime64, ...) and does not define the plain names at
- * all, because every one of those entry points is a 32-bit-time ABI that the libc
- * does not implement. The guards above cover the syscalls a 32-bit target simply
- * lacks; these cover the ones a 32-bit target renamed, which shows up as
- * "SYS_clock_gettime undeclared" rather than as a missing syscall at run time. */
 #ifndef SYS_clock_gettime
 #define SYS_clock_gettime 0
 #endif
@@ -525,14 +492,6 @@
 #define SYS_mq_getsetattr 0
 #endif
 
-/* Syscalls glibc names but 32-bit musl omits from bits/syscall.h. On RV32 musl
- * the kernel still has these numbers, but the libc header exposes only the
- * ILP32/time64 spellings (e.g. __NR_fcntl64, __NR_utimensat_time64) and emits
- * no SYS_xxx alias for the plain name. Follow the same "absent => 0 => skipped"
- * convention as the fallbacks above: the filter construction drops 0 entries,
- * and the kernel rejects bad seccomp numbers, so a wrong nonzero guess here
- * would be worse than leaving the syscall to the filter's default-allow path.
- * The #ifndef makes this a no-op on every arch where the alias does exist. */
 #ifndef SYS_lseek
 #define SYS_lseek 0
 #endif
@@ -588,13 +547,6 @@
 #define SYS_setrlimit 0
 #endif
 
-/* ---- NR_xxx definitions (arch-correct, from <sys/syscall.h>) ---- */
-/*
- * All syscall numbers are derived from the system header.
- * If a syscall falls back to 0 (absent on the target arch), the filter
- * construction loop silently skips it — no per-architecture tables needed.
- */
-
 /* File I/O */
 #define NR_read SYS_read
 #define NR_write SYS_write
@@ -621,7 +573,6 @@
 #define NR_readahead SYS_readahead
 #define NR_fadvise64 SYS_fadvise64
 
-/* File stat / attributes */
 #define NR_stat SYS_stat
 #define NR_fstat SYS_fstat
 #define NR_lstat SYS_lstat
@@ -641,7 +592,6 @@
 #define NR_utimes SYS_utimes
 #define NR_utime SYS_utime
 
-/* File metadata modification */
 #define NR_chmod SYS_chmod
 #define NR_fchmod SYS_fchmod
 #define NR_fchmodat SYS_fchmodat
@@ -658,7 +608,6 @@
 #define NR_syncfs SYS_syncfs
 #define NR_sync SYS_sync
 
-/* Name / directory operations */
 #define NR_creat SYS_creat
 #define NR_mkdir SYS_mkdir
 #define NR_mkdirat SYS_mkdirat
@@ -675,7 +624,6 @@
 #define NR_mknod SYS_mknod
 #define NR_mknodat SYS_mknodat
 
-/* Extended attributes */
 #define NR_setxattr SYS_setxattr
 #define NR_lsetxattr SYS_lsetxattr
 #define NR_fsetxattr SYS_fsetxattr
@@ -688,12 +636,9 @@
 #define NR_removexattr SYS_removexattr
 #define NR_lremovexattr SYS_lremovexattr
 #define NR_fremovexattr SYS_fremovexattr
-/* Linux 6.13+ *at variants of the mutators (the read-only get/list ones above
- * stay permitted). */
 #define NR_setxattrat SYS_setxattrat
 #define NR_removexattrat SYS_removexattrat
 
-/* Memory management */
 #define NR_mmap SYS_mmap
 #define NR_mprotect SYS_mprotect
 #define NR_munmap SYS_munmap
@@ -716,7 +661,6 @@
 #define NR_userfaultfd SYS_userfaultfd
 #define NR_remap_file_pages SYS_remap_file_pages
 
-/* Process management */
 #define NR_clone SYS_clone
 #define NR_clone3 SYS_clone3
 #define NR_fork SYS_fork
@@ -783,7 +727,6 @@
 #define NR_getpriority SYS_getpriority
 #define NR_setpriority SYS_setpriority
 
-/* Timers & clocks */
 #define NR_clock_gettime SYS_clock_gettime
 #define NR_clock_settime SYS_clock_settime
 #define NR_clock_getres SYS_clock_getres
@@ -805,7 +748,6 @@
 #define NR_timerfd_settime SYS_timerfd_settime
 #define NR_timerfd_gettime SYS_timerfd_gettime
 
-/* Resources & limits */
 #define NR_getrlimit SYS_getrlimit
 #define NR_setrlimit SYS_setrlimit
 #define NR_prlimit64 SYS_prlimit64
@@ -813,7 +755,6 @@
 #define NR_sysinfo SYS_sysinfo
 #define NR_uname SYS_uname
 
-/* File descriptor operations */
 #define NR_fcntl SYS_fcntl
 #define NR_flock SYS_flock
 #define NR_dup SYS_dup
@@ -836,7 +777,6 @@
 #define NR_epoll_ctl_old SYS_epoll_ctl_old
 #define NR_epoll_wait_old SYS_epoll_wait_old
 
-/* eventfd / signalfd / inotify / fanotify */
 #define NR_eventfd SYS_eventfd
 #define NR_eventfd2 SYS_eventfd2
 #define NR_signalfd SYS_signalfd
@@ -890,7 +830,6 @@
 #define NR_msgrcv SYS_msgrcv
 #define NR_msgctl SYS_msgctl
 
-/* POSIX message queues */
 #define NR_mq_open SYS_mq_open
 #define NR_mq_unlink SYS_mq_unlink
 #define NR_mq_timedsend SYS_mq_timedsend
@@ -898,7 +837,6 @@
 #define NR_mq_notify SYS_mq_notify
 #define NR_mq_getsetattr SYS_mq_getsetattr
 
-/* Miscellaneous kernel features */
 #define NR_futex SYS_futex
 #define NR_getrandom SYS_getrandom
 #define NR_memfd_create SYS_memfd_create
@@ -911,7 +849,6 @@
 #define NR_process_mrelease SYS_process_mrelease
 #define NR_lookup_dcookie SYS_lookup_dcookie
 
-/* Filesystem mount API (Linux 5.2+) */
 #define NR_fsopen SYS_fsopen
 #define NR_fsconfig SYS_fsconfig
 #define NR_fsmount SYS_fsmount
@@ -919,11 +856,8 @@
 #define NR_open_tree SYS_open_tree
 #define NR_move_mount SYS_move_mount
 
-/* pidfd (Linux 5.1+) */
 #define NR_pidfd_open SYS_pidfd_open
 #define NR_pidfd_send_signal SYS_pidfd_send_signal
-
-/* ---- Deny list syscalls ---- */
 
 #define NR_ptrace SYS_ptrace
 #define NR_process_vm_readv SYS_process_vm_readv
@@ -970,8 +904,6 @@
 #define NR__sysctl SYS__sysctl
 #define NR_vserver SYS_vserver
 
-/* ---- Historical syscalls (safe list — allow if present) ---- */
-
 #define NR_afs_syscall SYS_afs_syscall
 #define NR_tuxcall SYS_tuxcall
 #define NR_security SYS_security
@@ -986,8 +918,6 @@
 #define NR_sethostname SYS_sethostname
 #define NR_setdomainname SYS_setdomainname
 #define NR_uselib SYS_uselib
-
-/* ---- BPF filter construction ---- */
 
 static int count_nonzero(const int *arr)
 {
@@ -1337,11 +1267,6 @@ static struct sock_filter *build_filter(size_t *out_len, bool block_metadata)
         -1,
     };
 
-    /* Metadata mutators that Landlock does not mediate, so they need a seccomp
-     * backstop -- but only when the mount-namespace sandbox is NOT active: it makes
-     * the read-only paths immutable (EROFS) while leaving writable paths alone,
-     * whereas these rules are path-blind and would also break chmod/xattr on
-     * writable paths. */
     static const int deny_metadata_syscalls[] = {
         NR_chmod,     NR_fchmod,      NR_fchmodat,     NR_fchmodat2,    NR_chown,      NR_fchown,        NR_fchownat,
         NR_lchown,    NR_utimensat,   NR_utimes,       NR_futimesat,    NR_utime,      NR_setxattr,      NR_fsetxattr,
@@ -1351,13 +1276,6 @@ static struct sock_filter *build_filter(size_t *out_len, bool block_metadata)
     int safe_n = count_nonzero(safe_syscalls);
     int deny_n = count_nonzero(deny_syscalls) + (block_metadata ? count_nonzero(deny_metadata_syscalls) : 0);
 
-    /*
-     * Deny rules that must also match a syscall argument. seccomp can read the
-     * argument registers, so a single ioctl() request can be forbidden without
-     * banning ioctl() itself (terminals, sockets, ... all use it). Each entry
-     * is {syscall, arg index, value}; the ioctl request is argument 1.
-     * FS_IOC_SETFLAGS is the chattr-style inode-flag setter, which Landlock
-     * does not mediate. Terminated by nr == -1. */
     static const struct
     {
         int nr;
@@ -1376,28 +1294,9 @@ static struct sock_filter *build_filter(size_t *out_len, bool block_metadata)
                 arg_n++;
     }
 
-    /*
-     * Layout:
-     *   [arch check][load nr]
-     *   safe block: chunks of <= SAFE_CHUNK JEQ entries. Each chunk's matches
-     *       jump forward to an inline ALLOW stub at the end of the chunk, while
-     *       the fall-through runs an unconditional JA placed *before* that stub
-     *       to skip over it and continue with the next chunk (or the deny
-     *       block). The JA is essential: without it the fall-through lands on
-     *       the stub and returns ALLOW for every syscall not in the safe list,
-     *       which made the deny block unreachable.
-     *   deny block: one JEQ per denied syscall -> jump to DENY_TARGET.
-     *   default: ALLOW (fail-open for unknown syscalls).
-     *   DENY_TARGET: return EPERM.
-     * JEQ jt/jf are u8, so every jump must stay within 255 instructions of its
-     * source; the chunk size keeps safe jumps <= SAFE_CHUNK and deny_n stays
-     * small (< 255).
-     */
 #define SAFE_CHUNK 200
     int nchains = safe_n > 0 ? (safe_n + SAFE_CHUNK - 1) / SAFE_CHUNK : 0;
 
-    /* header (4) + safe entries + 2 (JA + ALLOW stub) per chunk + deny entries
-     * + arg-nr checks + 4 per arg rule block + default ALLOW + DENY_TARGET. */
     size_t cap =
         HDR_LEN + (size_t)safe_n + 2 * (size_t)nchains + (size_t)deny_n + (size_t)arg_n + 4 * (size_t)arg_n + 2 + 8;
     struct sock_filter *f = calloc(cap, sizeof(struct sock_filter));
@@ -1410,16 +1309,14 @@ static struct sock_filter *build_filter(size_t *out_len, bool block_metadata)
     f[pos++] = BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ARCH_NR, 1, 0);
     f[pos++] = BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL);
 
-    /* load syscall number */
     f[pos++] = BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0);
 
-    /* Emit the safe block, chunk by chunk. */
     int emitted = 0;
     int i = 0;
     while (emitted < safe_n)
     {
         int count = (safe_n - emitted) > SAFE_CHUNK ? SAFE_CHUNK : (safe_n - emitted);
-        int stub_pos = (int)pos + count + 1; /* after the count JEQs + the JA */
+        int stub_pos = (int)pos + count + 1;
         int j = 0;
         for (; safe_syscalls[i] != -1 && j < count; i++)
         {
@@ -1430,29 +1327,16 @@ static struct sock_filter *build_filter(size_t *out_len, bool block_metadata)
             j++;
             emitted++;
         }
-        /* Fall-through: skip the ALLOW stub and continue with the next block.
-         * Compute the offset first: using `pos` in the RHS of `f[pos++] = ...`
-         * is unsequenced (UB) and the compiler may read the post-increment value. */
         int next_pos = stub_pos + 1;
         int ja = next_pos - (int)pos - 1;
         f[pos++] = BPF_JUMP(BPF_JMP | BPF_JA, (unsigned int)ja, 0, 0);
         f[pos++] = BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW); /* stub */
     }
 
-    /*
-     * Tail layout (every jump is forward -- classic BPF jumps cannot go back):
-     *   [deny_n plain checks]     -> DENY_TARGET
-     *   [arg_n nr checks]         -> that rule's block below
-     *   [default ALLOW]
-     *   [4 * arg_n rule blocks]   self-contained: LD args[i]; JEQ value (skip
-     *                             next); RET ALLOW; RET ERRNO
-     *   [DENY_TARGET]
-     */
     int deny_target_pos = (int)pos + deny_n + arg_n + 4 * arg_n + 1;
     int default_allow_pos = (int)pos + deny_n + arg_n;
     int blocks_base = default_allow_pos + 1;
 
-    /* Plain deny checks -> DENY_TARGET. */
     for (int d = 0; deny_syscalls[d] != -1; d++)
     {
         if (deny_syscalls[d] == 0)
@@ -1461,7 +1345,6 @@ static struct sock_filter *build_filter(size_t *out_len, bool block_metadata)
         f[pos++] = BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned int)deny_syscalls[d], (unsigned char)jt, 0);
     }
 
-    /* Metadata deny checks (fallback only) -> DENY_TARGET. */
     if (block_metadata)
     {
         for (int d = 0; deny_metadata_syscalls[d] != -1; d++)
@@ -1474,7 +1357,6 @@ static struct sock_filter *build_filter(size_t *out_len, bool block_metadata)
         }
     }
 
-    /* Arg-aware deny checks -> the matching rule block. */
     {
         int r = 0;
         for (int a = 0; r < arg_n && deny_arg_syscalls[a].nr != -1; a++)
@@ -1488,11 +1370,8 @@ static struct sock_filter *build_filter(size_t *out_len, bool block_metadata)
         }
     }
 
-    /* default: unknown syscall -> ALLOW (fail-open) */
     f[pos++] = BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
 
-    /* One self-contained block per arg rule. args[] start at offset 16 in
-     * struct seccomp_data (8 bytes each); the low 32 bits hold the request. */
     {
         int r = 0;
         for (int a = 0; r < arg_n && deny_arg_syscalls[a].nr != -1; a++)
@@ -1546,7 +1425,7 @@ bool edc_bpf_sandbox_apply(const char *sandbox_root)
     return edc_bpf_sandbox_apply_ex(sandbox_root, true);
 }
 
-#else /* !defined(ARCH_NR) */
+#else
 
 bool edc_bpf_sandbox_apply_ex(const char *sandbox_root, bool block_metadata)
 {

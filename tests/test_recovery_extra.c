@@ -104,6 +104,91 @@ static void test_classify_variants(void)
     remove(keyhash);
 }
 
+static void test_classify_locked_db_is_not_key_damage(void)
+{
+    printf("\n-- a locked DB (second instance) must NOT be misreported as key damage --\n");
+    /* Simulate the real multi-instance startup: config.json holds a ciphertext api_key and
+     * .key_hash exists (so key loading actually SUCCEEDED), but the DB is held by another
+     * process. classify_config must not claim the key could not be decrypted. */
+    char cfg[600], keyhash[600], ws[600], db[640];
+    snprintf(cfg, sizeof(cfg), "%s/config.json", g_home);
+    snprintf(keyhash, sizeof(keyhash), "%s/.key_hash", g_home);
+    snprintf(ws, sizeof(ws), "%s/workspace", g_home);
+    snprintf(db, sizeof(db), "%s%cedgeclaw.db", ws,
+#ifdef _WIN32
+             '\\'
+#else
+             '/'
+#endif
+    );
+    test_mkdir_p(ws);
+
+    write_file(keyhash, "v 1\nkdf pbkdf2-sha256\niter 600000\nsalt 00\nverify 00\n");
+    char keyjson[256];
+    snprintf(keyjson, sizeof(keyjson), "{\"api_key\":\"%sAAAA\",\"model\":\"m\"}", BC_SECRET_PREFIX);
+    write_file(cfg, keyjson);
+
+    /* Create a DB and hold the lock the way edc_state_store does: locking_mode=EXCLUSIVE
+     * (default DELETE journal) plus a write, which keeps the exclusive file lock until close.
+     * A probe on a separate read-only connection then gets SQLITE_BUSY => EDC_STORE_LOCKED.
+     * WAL would not work here: WAL readers do not block on a writer. */
+    sqlite3 *holder = NULL;
+    bool locked = false;
+    if (sqlite3_open(db, &holder) == SQLITE_OK)
+    {
+        sqlite3_exec(holder, "PRAGMA locking_mode=EXCLUSIVE; CREATE TABLE IF NOT EXISTS t(x);",
+                     NULL, NULL, NULL);
+        sqlite3_exec(holder, "INSERT INTO t VALUES(1);", NULL, NULL, NULL); /* takes the lock */
+        locked = true;
+    }
+
+    char *reason = NULL;
+    edc_recovery_kind kind = edc_recovery_classify_startup_failure(g_home, &reason);
+    CHECK(kind == EDC_RECOVERY_NONE,
+          "ciphertext config + locked DB -> NONE (not KEY, not a key failure)");
+    if (reason)
+    {
+        CHECK(strstr(reason, "decrypt") == NULL, "reason does not blame decryption");
+        CHECK(strstr(reason, "locked") != NULL, "reason names the lock as the real cause");
+    }
+    free(reason);
+
+    if (locked)
+    {
+        sqlite3_exec(holder, "ROLLBACK;", NULL, NULL, NULL);
+        sqlite3_close(holder);
+    }
+    remove(keyhash);
+    remove(db);
+    remove(cfg);
+
+    /* Damaged DB (not a real database) is likewise not a key failure. */
+    write_file(db, "this is not a sqlite database at all");
+    reason = NULL;
+    kind = edc_recovery_classify_startup_failure(g_home, &reason);
+    CHECK(kind == EDC_RECOVERY_NONE, "ciphertext config + damaged DB -> NONE");
+    CHECK(reason && strstr(reason, "damaged") != NULL, "reason names DB damage");
+    free(reason);
+    remove(db);
+
+    /* NULL out_reason and NULL app_home must be tolerated (guards in the classifier). */
+    /* config.json was removed above, so a NULL out_reason run classifies it as CONFIG; the
+     * point here is only that passing NULL does not crash. */
+    CHECK(edc_recovery_classify_startup_failure(g_home, NULL) == EDC_RECOVERY_CONFIG,
+          "startup classifier tolerates NULL out_reason");
+    CHECK(edc_recovery_classify_startup_failure(NULL, NULL) == EDC_RECOVERY_CONFIG,
+          "startup classifier tolerates NULL app_home (no DB -> classifies config)");
+
+    /* Fall-through: no DB file (MISSING) does not disprove a key failure, so a ciphertext key
+     * is still classified as KEY through the byte-level classifier. */
+    write_file(cfg, keyjson);
+    reason = NULL;
+    kind = edc_recovery_classify_startup_failure(g_home, &reason);
+    CHECK(kind == EDC_RECOVERY_KEY, "no DB + ciphertext key -> KEY (falls through to classify_config)");
+    free(reason);
+    remove(cfg);
+}
+
 static void test_prepare_config_branch(void)
 {
     printf("\n-- prepare(CONFIG) stages a healthy DB copy in scratch workspace --\n");
@@ -243,6 +328,7 @@ int main(void)
 
     test_detect_null_and_empty();
     test_classify_variants();
+    test_classify_locked_db_is_not_key_damage();
     test_prepare_config_branch();
     test_guidance_config_variant();
     test_confirm_answers();

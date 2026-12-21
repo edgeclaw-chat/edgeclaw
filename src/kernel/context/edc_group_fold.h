@@ -12,18 +12,11 @@ struct edc_config;
 struct edc_task;
 struct edc_task_group;
 
-/* A group folds when its estimated context exceeds `context_window - RESERVE`; the newest
- * KEEP_RECENT of detail survive and everything older becomes the corpus. */
 #define EDC_FOLD_RESERVE_TOKENS 16384
 #define EDC_FOLD_KEEP_RECENT_TOKENS 20000
 
-/* The summary's OUTPUT budget, tuned to the corpus cap rather than derived from the trigger margin:
- * a budget too small for the corpus made every call hit finish_reason=length, so the fold never
- * landed and the group retried unchanged forever. */
 #define EDC_FOLD_SUMMARY_MAX_TOKENS 32768
 
-/* Corpus cap per fold, in estimate units: keeps the ratio achievable (<= 4:1). Over it the cut
- * moves back -- keep more detail, fold less, fold the rest next round. Always a message boundary. */
 #define EDC_FOLD_MAX_CORPUS_TOKENS (EDC_FOLD_SUMMARY_MAX_TOKENS * 4)
 
 #define EDC_FOLD_MIN_CORPUS_TOKENS 16384
@@ -32,14 +25,8 @@ extern int64_t edc_group_fold_corpus_cap(const struct edc_task_group *group);
 
 extern void edc_group_fold_shrink_corpus(struct edc_task_group *group);
 
-/* At the cap automatic folding STOPS (manual /group fold is exempt), so "fail -> still due -> retry
- * unchanged" cannot become a perpetual motion machine. Each consecutive failure halves the corpus.
- * Starting a fold does NOT reset the count; a successful landing does. */
 #define EDC_FOLD_MAX_FAILURES 3
 
-/* Due when the group has foldable tasks and ctx > window - EDC_FOLD_RESERVE_TOKENS. The token axis is
- * the ONLY axis (the message-count branch was deleted). Archived groups are refused -- no automatic
- * background work on retired history; the manual fold bypasses this predicate. */
 extern bool edc_group_fold_due(struct edc_task_group *group, const struct edc_config *conf);
 
 extern bool edc_group_fold_try(struct edc_scheduler *sched, struct edc_session_manager *sessions,

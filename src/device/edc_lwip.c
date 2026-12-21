@@ -21,8 +21,6 @@ void edc_lwip_init_loopback(void)
     lwip_initialized = true;
 }
 
-/* ---- PPPoS client: connect to a remote device over serial ---- */
-
 static ppp_pcb *g_pppos_pcb;
 static int g_pppos_fd;
 static volatile int g_pppos_link_up;

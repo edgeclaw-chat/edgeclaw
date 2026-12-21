@@ -263,9 +263,16 @@ int main(void)
 
         printf("\n── /group list ──\n");
         {
+            /* A titled group must show its title in the listing. Regression: /group list used
+             * to print only id/members/status and silently dropped the title.
+             * Use t->group: the walk above advances g past the group that holds t. */
+            const char *kTitle = "report-title-check";
+            CHECK(t->group != NULL, "fixture: task has a group pointer");
+            CHECK(t->group && edc_task_group_set_title(t->group, kTitle), "fixture: group title set");
             sds r = say(cfg, sm, sched, "/group list");
             printf("    reply: %.200s\n", r ? r : "(none)");
             CHECK(r != NULL && HAS(r, "## Groups"), "/group list renders a group list");
+            CHECK(r != NULL && HAS(r, kTitle), "/group list shows the group title");
             /* Formatted from the TASK's own group_id rather than from a re-walk of the
              * session's group list: it is the id that matters, and it does not depend on
              * edc_id_str's rotating buffer or on which group the walk landed in. */

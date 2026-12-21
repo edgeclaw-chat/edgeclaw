@@ -4,18 +4,11 @@
 
 #if defined(_MSC_VER)
 #include <intrin.h>
-/* MSVC has no __sync_add_and_fetch; _InterlockedIncrement64 is its equivalent and also
- * returns the incremented value. */
 static __inline uint64_t edc_atomic_inc_u64(volatile uint64_t *p)
 {
     return (uint64_t)_InterlockedIncrement64((volatile __int64 *)p);
 }
 #else
-/* __atomic_* is the modern GCC builtin. On 32-bit targets (RV32) a 64-bit
- * operation cannot be a single instruction and is lowered to a libatomic call
- * (__atomic_add_fetch_8); the legacy __sync_add_and_fetch lowers instead to
- * __sync_add_and_fetch_8, which libatomic does not export. src/tui/BUILD links
- * -latomic for the RV32 target to supply the __atomic_* helper. */
 #define edc_atomic_inc_u64(p) __atomic_add_fetch((p), 1, __ATOMIC_SEQ_CST)
 #endif
 
@@ -83,8 +76,6 @@ void edc_actor_runner_start(edc_actor_runner_t *runner)
     if (!runner)
         return;
     uv_thread_create(&runner->thread, actor_thread_func, runner);
-    /* Before anything can try to stop us: the join must not depend on the thread having got
-     * as far as setting `running`. */
     runner->thread_started = 1;
 
     for (int i = 0; i < runner->actor_count; ++i)
@@ -96,8 +87,6 @@ void edc_actor_runner_start(edc_actor_runner_t *runner)
 
 void edc_actor_runner_stop(edc_actor_runner_t *runner)
 {
-    /* `thread_started`, not `running` (see the field). Joining a thread that already exited
-     * is both fine and required: it reaps it. */
     if (!runner || !runner->thread_started)
         return;
 
@@ -126,16 +115,11 @@ void edc_actor_runner_free(edc_actor_runner_t *runner)
         edc_actor_runner_stop(runner);
     }
 
-    /* uv_close() is asynchronous: the handles are unlinked only when the loop runs again, and
-     * uv_loop_close() answers UV_EBUSY until then. Draining matters for more than leaks -- a
-     * child watcher left linked in libuv's process-global tree points into freed memory. */
     uv_walk(&runner->loop, close_all_handles_cb, NULL);
     for (int i = 0; i < 50 && uv_run(&runner->loop, UV_RUN_NOWAIT) != 0; i++)
     {
     }
 
-    /* Something is still registered. Leaking the loop is the lesser failure: freeing it is
-     * what corrupts libuv's global state, and the crash surfaces in an unrelated caller. */
     if (uv_loop_close(&runner->loop) != 0)
     {
         return;

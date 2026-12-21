@@ -100,6 +100,33 @@ static void test_mention_trigger(void)
     TEST("the LAST @ wins");
     h = at_end("@a @b");
     CHECK(h.active && h.begin == 3 && h.query == "b", "begin 3, query 'b'");
+
+    /* A shell description is a quoted string; when the description STARTS with a file
+     * reference the `@` sits right after the opening quote (which for +new-group also
+     * follows the `+` sigil). The lexer strips that quote before the mention pass, so the
+     * reference lands at the start of the payload and expands -- completion must open too. */
+    TEST("@ right after a shell description's opening quote triggers (plain message form)");
+    h = at_end("\"@sr");
+    CHECK(h.active && h.begin == 1 && h.query == "sr", "after the leading quote: begin 1, query 'sr'");
+
+    TEST("@ after the +new-group sigil then the opening quote triggers");
+    h = at_end("+\"@sr");
+    CHECK(h.active && h.begin == 2 && h.query == "sr", "after + and the quote: begin 2, query 'sr'");
+
+    TEST("single-quoted and $'…' shell descriptions trigger too");
+    h = at_end("'@sr");
+    CHECK(h.active && h.begin == 1 && h.query == "sr", "single quote: begin 1");
+    h = at_end("$'@sr");
+    CHECK(h.active && h.begin == 2 && h.query == "sr", "$'...' : begin 2");
+
+    TEST("a quote mid-line is NOT an opening description quote (no false trigger)");
+    h = at_end("look \"@sr");
+    CHECK(!h.active, "@ after a non-leading quote stays inert");
+
+    TEST("an @ that opens its OWN quoted reference after the description quote is still handled");
+    h = at_end("\"@\"my fi");
+    CHECK(h.active && h.quoted && h.quote == '"' && h.query == "my fi",
+          "@\"…\" right after the description quote is a quoted reference");
 }
 
 static void test_mention_quoted(void)
@@ -193,6 +220,27 @@ static void test_mention_insert_quoted(void)
     hash.SetFileSource({{"log#1.txt", ""}});
     hash.Update("@log", 4);
     CHECK(hash.MentionInsert() == "@\"log#1.txt\" ", "a '#' in the name is protected by the quotes");
+
+    /* End to end for a shell line whose description STARTS with the reference. The caller
+     * replaces [trigger_begin, cursor) with MentionInsert(); the opening description quote
+     * sits BEFORE the trigger, so it must survive and leave a still-typable shell line. */
+    TEST("completing inside a shell description keeps the outer quote, producing a valid line");
+    for (const char *typed : {"\"@sr", "+\"@sr"})
+    {
+        CommandPalette sh;
+        sh.SetFileSource({{"src/main.c", ""}});
+        const int cur = static_cast<int>(strlen(typed));
+        sh.Update(typed, cur);
+        CHECK(sh.mode() == CommandPalette::Mode::Mention, "shell description opened mention mode");
+        const int trig = sh.trigger_begin();
+        const std::string insert = sh.MentionInsert();
+        std::string line = std::string(typed).substr(0, trig) + insert + std::string(typed).substr(cur);
+        /* The leading quote (and, for the + form, the sigil before it) is untouched, and the
+         * completed line still begins with the shell-description prefix. */
+        CHECK(line[0] == '"' || (line[0] == '+' && line.size() > 1 && line[1] == '"'),
+              "the shell description prefix survives completion");
+        CHECK(line.find("@src/main.c") != std::string::npos, "the completed reference is in the line");
+    }
 }
 
 static void test_mention_insert(void)

@@ -6,8 +6,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* A delta entry is either a request-shaped schema ({"type":"function","function":{"name":…}})
- * or a removal ({"name":…}); both name a tool, and that name is the only identity we use. */
 static const char *entry_name(cJSON *entry)
 {
     if (!entry)
@@ -36,10 +34,6 @@ static int cmp_entries(const void *a, const void *b)
     return strcmp(na, nb);
 }
 
-/* A duplicate of |arr| with the entries in name order. Sorting in place would mean moving
- * cJSON children around their owner; ordering is a property this module owns, so it just
- * rebuilds the array instead. Determinism is not cosmetic here -- the result goes into the
- * request's cached prefix (see the header). */
 static cJSON *sorted_copy(cJSON *arr)
 {
     cJSON *out = cJSON_CreateArray();
@@ -84,7 +78,6 @@ cJSON *edc_toolset_initial(struct edc_toolbox *tb, uint32_t scope)
         struct edc_tool *tool, *tmp;
         HASH_ITER(hh, tb->tools, tool, tmp)
         {
-            /* DEFERRED tools are named in prose rather than declared in the field (B4). */
             if (tool->exposure != EDC_TOOL_EXPOSURE_DIRECT)
                 continue;
             if ((tool->scope & scope) == 0)
@@ -112,9 +105,6 @@ cJSON *edc_toolset_replay(cJSON *initial, cJSON *history, bool *has_non_additive
         if (!role || !cJSON_IsString(role) || strcmp(role->valuestring, "system") != 0)
             continue;
 
-        /* Any removal at all counts, even one that names a tool which never entered the
-         * field: this is the conservative side -- recomputing when nothing changed yields
-         * the identical array, so the cache survives anyway. */
         cJSON *removed = cJSON_GetObjectItem(msg, "tools_removed");
         if (cJSON_IsArray(removed))
         {
@@ -129,9 +119,6 @@ cJSON *edc_toolset_replay(cJSON *initial, cJSON *history, bool *has_non_additive
             }
         }
 
-        /* An addition either appends (a tool the model had never seen) or replaces a
-         * same-name declaration -- and a replacement is not "additive": it changes an entry
-         * the cached prefix already carries. */
         cJSON *added = cJSON_GetObjectItem(msg, "tools_added");
         if (cJSON_IsArray(added))
         {
@@ -166,10 +153,6 @@ cJSON *edc_toolset_replay(cJSON *initial, cJSON *history, bool *has_non_additive
     return sorted;
 }
 
-/* A delta may carry the schema of a tool that is not DIRECT (that is how the model learns a
- * deferred tool by name). It must not enter the `tools` field: deferred means "not declared
- * here, reachable by name". Filtering by the registry's CURRENT exposure also means flipping a
- * live tool to deferred removes it from the field on the next request. */
 static void drop_non_direct(struct edc_toolbox *tb, cJSON *set)
 {
     if (!tb || !set)
@@ -193,23 +176,11 @@ cJSON *edc_toolset_resolve(struct edc_toolbox *tb, cJSON *history, uint32_t scop
     cJSON *current = edc_toolset_replay(initial, history, &non_additive);
     cJSON_Delete(initial);
 
-    /* ALWAYS the current set. The `tools` field is the contract: it is the only place the
-     * model gets a tool's parameter schema, so it has to describe what exists right now --
-     * adding, removing or redefining a DIRECT tool all change it. An earlier version froze
-     * the field on pure additions to save a cache miss, which silently downgraded a direct
-     * tool to a deferred one (name known, schema unknown): the saving was real, the semantics
-     * were not. What preserves the prefix now is the CONFIG: a tool that should not disturb
-     * it is declared deferred, and then never enters the field in the first place.
-     *
-     * `non_additive` stays useful, but only for attribution: it says whether this change
-     * rewrote entries the cached prefix already carried (one miss) or just appended. */
     drop_non_direct(tb, current);
     if (non_additive)
         log_debug("toolset: the transcript's deltas are non-additive (removal/redefinition)");
     return current;
 }
-
-/* ── recording a change ───────────────────────────────────────────────────────── */
 
 bool edc_toolset_note_change(struct edc_toolbox *tb, struct edc_task_group *group, cJSON *added_schemas,
                              const char **removed_names, size_t n_removed, const char *reason)
@@ -222,7 +193,6 @@ bool edc_toolset_note_change(struct edc_toolbox *tb, struct edc_task_group *grou
 
     const char *why = reason && *reason ? reason : "unspecified";
 
-    /* The notice itself: one line of prose plus the machine-readable delta. */
     sds text = sdscatprintf(sdsempty(), "Tool set changed (%s).", why);
     if (n_added > 0)
     {
@@ -260,18 +230,10 @@ bool edc_toolset_note_change(struct edc_toolbox *tb, struct edc_task_group *grou
     }
     sdsfree(text);
 
-    /* The delta must be IN history before the set is recomputed (replay reads the transcript),
-     * and the recomputation must happen before the notice is duplicated into tool_deltas --
-     * the appended section is part of that notice. So: add to history first, finish the
-     * message, then take the master copy. */
     char *before = group->tools_decl ? cJSON_PrintUnformatted(group->tools_decl) : NULL;
     edc_task_group_history_add_owned(group, msg);
     cJSON_Delete(group->tools_decl);
     {
-        /* The replay has to see the transcript, and the history is ids now, so this loads
-         * it. Acceptable because it is NOT the per-request path: a group resolves its
-         * toolset once, and recomputes only when a change is non-additive (a removal or a
-         * redefinition). The request path never comes through here. */
         cJSON *hist = edc_task_group_history_msgs(group, 0, -1);
         group->tools_decl = edc_toolset_resolve(tb, hist, EDC_TOOL_SCOPE_NORMAL);
         if (hist)
@@ -279,11 +241,6 @@ bool edc_toolset_note_change(struct edc_toolbox *tb, struct edc_task_group *grou
     }
     char *after = group->tools_decl ? cJSON_PrintUnformatted(group->tools_decl) : NULL;
 
-    /* The system prompt's tool section was frozen into history[0] when the group started and
-     * is NEVER rewritten (that would invalidate everything behind it for no reason beyond the
-     * one miss the field already costs). Instead the notice carries a fresh copy: the section
-     * is tagged `<tools>`, so a later copy supersedes the earlier one -- which is why it can
-     * append instead of rewriting. */
     sds section = edc_toolset_render_prompt(tb, EDC_TOOL_SCOPE_NORMAL, group->tools_decl);
     if (section && sdslen(section) > 0)
     {
@@ -298,7 +255,6 @@ bool edc_toolset_note_change(struct edc_toolbox *tb, struct edc_task_group *grou
     if (section)
         sdsfree(section);
 
-    /* Master copy last: it now carries the appended section (a history rebuild replays it). */
     if (!group->tool_deltas)
         group->tool_deltas = cJSON_CreateArray();
     cJSON_AddItemToArray(group->tool_deltas, cJSON_Duplicate(msg, 1));
@@ -323,7 +279,6 @@ static int cmp_tools_by_name(const void *a, const void *b)
     return strcmp(ta->name, tb_->name);
 }
 
-/* Is |name| in a declaration set? */
 static bool decl_has(cJSON *decl, const char *name)
 {
     if (!decl || !name)
@@ -345,8 +300,6 @@ static struct edc_tool *tool_by_name(struct edc_toolbox *tb, const char *name)
     return tool;
 }
 
-/* The rules no JSON schema can carry: they are about the SET, not about one tool. Kept in
- * code so they follow the declared set instead of drifting from it. */
 static void append_rules(sds *out, struct edc_toolbox *tb, cJSON *decl)
 {
     const bool exec = decl_has(decl, "exec_shell");
@@ -359,20 +312,12 @@ static void append_rules(sds *out, struct edc_toolbox *tb, cJSON *decl)
                        "- Use exec_shell for searching and listing: this session has no grep/find tool.\n");
     if (grep && find)
         rules = sdscat(rules, "- Prefer grep/find over exec_shell when searching file contents.\n");
-    /* The file tools against the shell. Without this the model reads and writes through exec_shell,
-     * which leaves no record: docs/limitations.md quotes a session with 917 exec_shell calls to 1
-     * read_file, where /group files was empty because everything went through the shell. Gated on
-     * `exec` -- with no shell declared the model cannot reach `cat` anyway, so the rule is noise. */
     if (exec && decl_has(decl, "read_file"))
         rules = sdscat(rules, "- Read files with read_file, not `cat`/`head`/`tail`/`sed` in exec_shell: it is "
                               "bounded, pages with offset, and a read stays visible in the transcript.\n");
     if (exec && decl_has(decl, "edit_file"))
         rules = sdscat(rules, "- Change a file with edit_file, not `sed -i`: exact, shown as a diff, and refused "
                               "rather than guessed when old_text is ambiguous.\n");
-    /* write_file gets its own line rather than a parenthetical in the one above: a whole file being
-     * replaced is a different decision from a narrow edit, and the shell idiom it competes with (a
-     * heredoc) has a failure mode the model has no reason to suspect -- a `$` or a backslash in the
-     * body, or a line equal to the delimiter, silently changes the content. */
     if (exec && decl_has(decl, "write_file"))
         rules = sdscat(rules, "- Create or replace a whole file with write_file, not a heredoc or a shell "
                               "redirect: there is no quoting or delimiter to get wrong.\n");
@@ -380,8 +325,6 @@ static void append_rules(sds *out, struct edc_toolbox *tb, cJSON *decl)
         rules = sdscat(rules,
                        "- Read a file before editing it: edit_file's old_text must match the file byte for byte.\n");
 
-    /* Behavioural notes that belong to a tool but not to its schema. Stable order: the
-     * declaration set is already name-sorted. */
     for (int i = 0; decl && i < cJSON_GetArraySize(decl); i++)
     {
         const char *name = entry_name(cJSON_GetArrayItem(decl, i));
@@ -408,9 +351,6 @@ static void append_rules(sds *out, struct edc_toolbox *tb, cJSON *decl)
 
 sds edc_toolset_render_prompt(struct edc_toolbox *tb, uint32_t scope, cJSON *decl)
 {
-    /* |decl| = the set to describe. NULL means "the initial set" (the system prompt's
-     * snapshot at group start); a change notice passes the group's CURRENT set, so the
-     * appended section and the `tools` field cannot disagree. */
     cJSON *own = NULL;
     if (!decl)
     {
@@ -418,9 +358,6 @@ sds edc_toolset_render_prompt(struct edc_toolbox *tb, uint32_t scope, cJSON *dec
         decl = own;
     }
 
-    /* Deferred tools are not declared in the field, so this section is the only place the
-     * model can learn they exist -- "deferred" has to mean "named here, called by name", or
-     * it just means "invisible". */
     struct edc_tool **by_name = NULL;
     size_t n_by_name = 0;
     if (tb)
@@ -454,9 +391,6 @@ sds edc_toolset_render_prompt(struct edc_toolbox *tb, uint32_t scope, cJSON *dec
         return sdsempty();
     }
 
-    /* The tag is what makes a LATER copy authoritative: every prompt section is wrapped in a
-     * tag of its own name, so an update appended mid-conversation supersedes the earlier one
-     * instead of contradicting it. `history[0]` therefore never has to be rewritten. */
     sds out = sdsnew("\n<tools>\n## Tools\n\n");
     for (int i = 0; i < n; i++)
     {

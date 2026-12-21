@@ -52,8 +52,6 @@ bool ParseScope(const std::string &name, Scope *out)
     return false;
 }
 
-/* Compare an event against a named ftxui constant. Event::operator== compares the raw input
- * bytes, so this is exact and does not depend on character encoding. */
 static bool Is(const ::ftxui::Event &e, const ::ftxui::Event &constant)
 {
     return e == constant;
@@ -64,11 +62,9 @@ std::string Normalize(const ::ftxui::Event &event)
     using ::ftxui::Event;
     const std::string &in = event.input();
 
-    // Printable characters and mouse are never mappable keys.
     if (event.is_character() || event.is_mouse())
         return "";
 
-    // Control characters that ftxui reports as Special with a single raw byte.
     if (in.size() == 1)
     {
         const unsigned char c = static_cast<unsigned char>(in[0]);
@@ -82,14 +78,12 @@ std::string Normalize(const ::ftxui::Event &event)
             return "<BS>";
         if (c >= 1 && c <= 26)
         {
-            // Ctrl+letter: 1='A' ... 26='Z'. Uppercase to match the built-in chord table.
             char letter = static_cast<char>('A' + c - 1);
             return std::string("<C-") + letter + ">";
         }
         return "";
     }
 
-    // Well-known named keys (ftxui parses the terminal bytes into these constants).
     if (Is(event, Event::Return)) return "<CR>";
     if (Is(event, Event::Tab)) return "<Tab>";
     if (Is(event, Event::Backspace)) return "<BS>";
@@ -106,8 +100,6 @@ std::string Normalize(const ::ftxui::Event &event)
     if (Is(event, Event::PageDown)) return "<PageDown>";
     if (Is(event, Event::TabReverse)) return "<S-Tab>";
 
-    // Alt+Enter in all the encodings m419 documents: classic ESC+CR/LF, kitty CSI-u
-    // (ESC[13;3u / ESC[10;3u, optional '>' prefix) and xterm modifyOtherKeys (ESC[27;3;13~).
     if (in.size() == 2 && in[0] == 27 && (in[1] == 13 || in[1] == 10))
         return "<A-CR>";
     if (in.size() >= 6 && in[0] == 27 && in[1] == '[')
@@ -115,7 +107,6 @@ std::string Normalize(const ::ftxui::Event &event)
         size_t i = 2;
         if (in[i] == '>')
             ++i;
-        // kitty uses ';' between key and modifier in the simple form, ':' in the extended form.
         const size_t semi = in.find_first_of(":;", i);
         if (semi != std::string::npos)
         {
@@ -135,10 +126,6 @@ std::string Normalize(const ::ftxui::Event &event)
                 return "<A-CR>";
         }
 
-        // Ctrl+digit: the session jump keys <C-1>..<C-9>. Terminals send these as
-        // ESC[1;5N (xterm/kitty modifyOtherKeys), ESC[1;5N~ (some xterm builds), or
-        // CSI-u ESC[N;5u. FromChord("<C-N>") emits the first form. Match all three so the
-        // binding actually resolves instead of being swallowed as an unknown escape.
         auto ctrl_digit = [&](char d) -> bool {
             if (d < '1' || d > '9')
                 return false;
@@ -152,7 +139,6 @@ std::string Normalize(const ::ftxui::Event &event)
                 return std::string("<C-") + d + ">";
     }
 
-    // Ctrl+letter / Alt+letter / Ctrl+Alt+letter constants ftxui exposes.
     struct Letter
     {
         const ::ftxui::Event *ctrl;
@@ -186,7 +172,6 @@ std::string Normalize(const ::ftxui::Event &event)
             return std::string("<C-") + upper + ">";
     }
 
-    // Function keys F1..F12.
     const ::ftxui::Event *fkeys[] = {&Event::F1, &Event::F2, &Event::F3, &Event::F4, &Event::F5, &Event::F6,
                                      &Event::F7, &Event::F8, &Event::F9, &Event::F10, &Event::F11, &Event::F12};
     for (int i = 0; i < 12; i++)
@@ -197,8 +182,6 @@ std::string Normalize(const ::ftxui::Event &event)
             return buf;
         }
 
-    // Anything else (CSI-u for an unlisted key, focus/paste markers, cursor reports) is NOT
-    // guessed: leaving it unmapped is safer than binding the wrong action (design doc risk).
     return "";
 }
 
@@ -221,7 +204,6 @@ std::string Normalize(const ::ftxui::Event &event)
     if (chord == "<PageDown>") return Event::PageDown;
     if (chord == "<S-Tab>") return Event::TabReverse;
 
-    // <C-x> / <A-x> / <C-A-x> for letters a-z.
     if (chord.size() == 4 && chord[0] == '<' && chord[3] == '>' && chord[1] == 'C' && chord[2] >= 'A' &&
         chord[2] <= 'Z')
     {
@@ -259,9 +241,6 @@ std::string Normalize(const ::ftxui::Event &event)
                 return *e.alt;
     }
 
-    // <C-PageDown> / <C-PageUp> / <C-1>..<C-9> have no direct ftxui Event constant; the window
-    // handles those as Special byte sequences, so FromChord returns a synthetic Special here.
-    // Callers that need to forward them compare against Normalize() output instead of an Event.
     if (chord == "<C-PageDown>") return Event::Special("\x1b[6;5~");
     if (chord == "<C-PageUp>") return Event::Special("\x1b[5;5~");
     if (chord.size() == 4 && chord[0] == '<' && chord[1] == 'C' && chord[2] >= '1' && chord[2] <= '9' &&
@@ -298,17 +277,15 @@ void Keymap::LoadFromStore()
 {
     LoadFromDefaults();
 
-    // Overlay the DB rows. A row with enabled=0 removes the binding; a rebind changes the chord.
     struct edc_keybinding_row *rows = NULL;
     int n = 0;
     if (!edc_state_store_keybinding_list(&rows, &n))
-        return; // defaults already loaded
+        return;
     for (int i = 0; i < n; i++)
     {
         Scope scope = Scope::Normal;
         if (!ParseScope(rows[i].scope, &scope))
             continue;
-        // Find the action's default chord (or an existing binding) to remove the stale entry.
         for (auto it = bindings_[scope].begin(); it != bindings_[scope].end();)
         {
             if (it->second == rows[i].action_id)
@@ -360,8 +337,6 @@ bool Keymap::IsStaleDefault(Scope scope, const std::string &chord) const
         ParseScope(defs[i].scope, &def_scope);
         if (def_scope != scope || defs[i].chord != chord)
             continue;
-        // This chord is the action's built-in default. If the action now sits on a different
-        // chord (or is unbound), this key is stale and must not trigger the old behaviour.
         if (ChordFor(scope, defs[i].action_id) != defs[i].chord)
             return true;
     }
@@ -374,7 +349,7 @@ std::vector<std::string> Keymap::Describe(Scope scope) const
     auto s = bindings_.find(scope);
     if (s == bindings_.end())
         return lines;
-    std::vector<std::pair<std::string, std::string>> rows; // chord -> action
+    std::vector<std::pair<std::string, std::string>> rows;
     for (const auto &kv : s->second)
         rows.emplace_back(kv.first, kv.second);
     std::sort(rows.begin(), rows.end());
@@ -386,4 +361,4 @@ std::vector<std::string> Keymap::Describe(Scope scope) const
     return lines;
 }
 
-} // namespace edc::keymap
+}

@@ -19,25 +19,19 @@ struct edc_config;
 struct edc_task;
 struct edc_task_move_report;
 
-/* "Where is it" (step) and "is it alive" (life) are separate axes, so a phase survives being
- * persisted instead of collapsing into one coarse value: (AWAIT_TOOLS, INTERRUPTED) is neither
- * running nor awaiting tools, and both facts must be kept. */
 typedef enum
 {
     EDC_TASKSTEP_READY,          /* ready to run */
-    EDC_TASKSTEP_AWAIT_DEPS,     /* waiting on dependencies */
-    EDC_TASKSTEP_AWAIT_EXEC,     /* waiting on the executor's LLM reply */
-    EDC_TASKSTEP_AWAIT_TOOLS,    /* waiting on tool results */
-    EDC_TASKSTEP_AWAIT_RESOURCE, /* waiting on a resource slot (reserved) */
-    EDC_TASKSTEP_DONE,           /* this step is over */
+    EDC_TASKSTEP_AWAIT_DEPS,
+    EDC_TASKSTEP_AWAIT_EXEC,
+    EDC_TASKSTEP_AWAIT_TOOLS,
+    EDC_TASKSTEP_AWAIT_RESOURCE,
+    EDC_TASKSTEP_DONE,
 } edc_task_step;
 
 typedef enum
 {
     EDC_LIFE_ALIVE,
-    /* The loop stopped while this was running: the process went down mid-flight and no decision
-     * has been made yet. Like ERROR it can be resumed and it propagates to its dependents, but it
-     * never holds the front -- it will not advance on its own. */
     EDC_LIFE_INTERRUPTED,
     EDC_LIFE_COMPLETED,
     EDC_LIFE_CANCELLED,
@@ -54,14 +48,11 @@ extern edc_task_end edc_task_classify_end(const char *name);
 
 extern void edc_task_set_fail(struct edc_task *task, edc_task_fail fail);
 
-/* Where the output goes. With EDC_LIFE_* it is one of the orthogonal axes: the defaults
- * (CHANNEL) describe a user task, and only a system task flips it -- which is why a fold needs
- * neither a private protocol nor a hidden flag. */
 typedef enum
 {
-    EDC_SINK_CHANNEL,        /* the transcript */
-    EDC_SINK_GROUP_MEMORY,   /* the group's L1 fold */
-    EDC_SINK_SESSION_MEMORY, /* the session's L2 memory (curation) */
+    EDC_SINK_CHANNEL,
+    EDC_SINK_GROUP_MEMORY,
+    EDC_SINK_SESSION_MEMORY,
 } edc_sink;
 
 extern const char *edc_task_sink_name(edc_sink sink);
@@ -97,9 +88,6 @@ struct edc_task_dep
     struct edc_task_dep *next;
 };
 
-/* PENDING = registered but not dispatched; EXECUTING = the toolbox confirmed it really started
- * (BC_ACTOR_MSG_TOOL_STARTED), which is what lets the resume ledger tell "never ran" from "ran
- * and its result was lost". */
 typedef enum
 {
     TOOL_CALL_PENDING = 0,
@@ -115,7 +103,6 @@ struct edc_tool_call_record
     struct edc_tool_call_record *next;
 };
 
-/* For logs only: four static buffers are rotated, so at most four calls per printf. */
 static inline const char *edc_id_str(int64_t id)
 {
     static char bufs[4][24];
@@ -154,7 +141,7 @@ struct edc_task
     EdcQueue turns;
     struct edc_turn *active_turn;
 
-    void *current_request_id; /* the registration key; a late reply must match it to land */
+    void *current_request_id;
     int cancelled_request;
 
     int llm_rounds;
@@ -168,15 +155,14 @@ struct edc_task
 
     int64_t last_total_tokens;
 
-    /* Snapshot of what the last request carried, so a fold trigger can be judged without rebuilding. */
     uint32_t last_fold_epoch;
     int last_hist_len;
     int last_turn_len;
 
-    uint64_t memo_seen_seq;      /* how much of the memory change feed this task has been told */
+    uint64_t memo_seen_seq;
     uint64_t last_prefix_tokens;
 
-    bool memo_baseline_done;     /* the catalogue has been injected once (it is not part of the feed) */
+    bool memo_baseline_done;
 
     bool memo_notice_catalogue;
 
@@ -191,7 +177,6 @@ struct edc_task
     struct edc_task *forked_from;
     uint32_t fork_point_completion_seq;
 
-    /* Both directions of the DAG. output is what JOIN injects downstream; it outlives the turn. */
     struct edc_task_dep *deps;
     struct edc_task_dep *dependents;
     size_t deps_total;
@@ -202,21 +187,18 @@ struct edc_task
     int has_deferred_vars;
 
     edc_task_end end;
-    char *blocked_by;      /* for END_BLOCKED: the source that did not produce */
-    edc_task_end blocked_end; /* how that source ended, so a resume can explain itself */
+    char *blocked_by;
+    edc_task_end blocked_end;
 
     edc_task_fail fail;
 
     struct edc_tool_call_record *tool_calls;
 
-    /* A `!cmd`'s redirections, applied by the tool layer; the append flags are per stream. */
     sds redirect_stdout;
     sds redirect_stderr;
     bool redirect_append;
     bool redirect_stderr_append;
 
-    /* A fold / curation in progress: the cut point it was built from, so a landing can be checked
-     * against the group as it is now. */
     struct edc_task_group *sink_group;
     int64_t fold_cut_task_id;
     uint32_t fold_cut_turn;
@@ -233,7 +215,6 @@ struct edc_task
     struct edc_task *prev, *next;
 };
 
-/* task_id must already exist as a row (the store allocates ids); group_id 0 = lead a new group. */
 extern struct edc_task *edc_task_new(int64_t task_id, int64_t session_id, int64_t group_id,
                                      const char *desc, edc_channel_type channel_type);
 struct edc_payload;
@@ -263,8 +244,6 @@ extern bool edc_task_mark_blocked(struct edc_task *task, edc_task_life life, con
 
 extern bool edc_task_mark_interrupted(struct edc_task *task);
 
-/* move() enforces the state matrix (edc_task_is_valid_transition) and refuses an illegal pair;
- * force_move() is for load / repair, where the state on disk is already the fact. */
 extern bool edc_task_move(struct edc_task *task, edc_task_step step, edc_task_life life);
 extern void edc_task_force_move(struct edc_task *task, edc_task_step step, edc_task_life life);
 
@@ -344,7 +323,6 @@ extern bool edc_task_has_unresolved_deps(const struct edc_task *task);
 extern bool edc_task_depends_on(const struct edc_task *target, const struct edc_task *source);
 
 extern bool edc_task_drop_dep(struct edc_task *target, struct edc_task *source);
-/* Point every FOLD_HOLD edge waiting on |old| at |fresh| (a retry fold). Returns how many moved. */
 extern int edc_task_rebind_fold_holds(struct edc_task *old, struct edc_task *fresh);
 extern void edc_group_fold_release_holds(struct edc_task *fold);
 extern void edc_task_on_dep_cancelled(struct edc_task *target, struct edc_task *source);
@@ -355,8 +333,6 @@ extern bool edc_task_is_running(const struct edc_task *task);
 
 extern void edc_task_send_signal(struct edc_task *task, edc_task_signal sig);
 
-/* Why a task moved because of someone else: cascaded (taken down with its source), released
- * (a barrier let it go) or unblocked (its deps are satisfied). The report is drained once. */
 typedef enum
 {
     EDC_MOVE_CASCADED,
@@ -387,8 +363,6 @@ extern bool edc_task_has_pending_tool_calls(const struct edc_task *task);
 
 extern const char *edc_task_interrupted_tool_note(void);
 
-/* Idempotent. Gives every EXECUTING record that lost its result a synthetic tool response, so the
- * turn is a complete assistant(tool_calls) + tool pair and the request is accepted again. */
 extern void edc_task_repair_dangling_tool_calls(struct edc_task *task);
 
 extern bool edc_task_recover_unanswered_tool_turn(struct edc_task *task);

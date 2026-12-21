@@ -109,10 +109,6 @@ static bool has_column(sqlite3 *db, const char *table, const char *column)
     return ok && n == 1;
 }
 
-/* Is |column| declared NOT NULL on |table|? pragma_table_info.notnull is 1 for a
- * NOT NULL column. Returns false when the column is absent or the query fails. */
-/* "notnull" is a keyword in SQLite: it must be quoted or the prepare fails with
- * 'near "notnull": syntax error'. False when the column is absent or the query fails. */
 static bool column_is_notnull(sqlite3 *db, const char *table, const char *column,
                               char *err, size_t cap)
 {
@@ -125,8 +121,6 @@ static bool column_is_notnull(sqlite3 *db, const char *table, const char *column
     return ok;
 }
 
-/* On failure the partial destination is removed: a truncated copy that looks like a backup is
- * worse than no backup, because the next thing to happen is someone trusting it. */
 static bool copy_file(const char *src, const char *dst, char *err, size_t cap)
 {
     FILE *in = fopen(src, "rb");
@@ -211,9 +205,6 @@ static bool file_is_healthy_db(const char *path, int *task_rows, char *err, size
     return ok;
 }
 
-/* Fold the WAL back into the main file, then copy it aside: after TRUNCATE the main file IS the
- * whole database. The siblings are copied when they exist, because a checkpoint can legitimately
- * refuse (a reader holding an old snapshot) and then the -wal is part of the data. */
 static bool backup_database(sqlite3 *db, const char *db_path, int from, sds *out_path,
                            char *err, size_t cap)
 {
@@ -745,15 +736,6 @@ static bool verify_v19(sqlite3 *db, char *err, size_t cap)
 
 static bool step_v19_to_v20(sqlite3 *db, char *err, size_t cap)
 {
-    /* Scheduled jobs gain a creation-time landing zone: an opaque session label and a
-     * group id within it, so a fired job lands where it was created instead of wherever
-     * the user happens to be. Defaults pin nothing (= active session, foreground group),
-     * which is exactly the pre-v20 behaviour -- existing jobs keep it.
-     *
-     * A real v19 database always has the jobs table (created back at v15), but the
-     * migration tests build minimal fixtures stamped at older versions that skip it, so
-     * ensure the table exists before adding the columns. Idempotent via has_column so a
-     * half-applied step can be repaired on retry. */
     if (!run_sql(db,
                  "CREATE TABLE IF NOT EXISTS jobs ("
                  "  job_id         TEXT PRIMARY KEY,"
@@ -794,9 +776,6 @@ static bool verify_v20(sqlite3 *db, char *err, size_t cap)
 
 static bool step_v20_to_v21(sqlite3 *db, char *err, size_t cap)
 {
-    /* Each session remembers its own decision about project-level MCP config. A single TEXT
-     * column holds a compact JSON object keyed by tool id; '' means "not decided yet". Idempotent
-     * via has_column so a half-applied step can be repaired on retry. */
     if (has_column(db, "sessions", "project_mcp_decision"))
         return true;
     return run_sql(db,
@@ -816,8 +795,6 @@ static bool verify_v21(sqlite3 *db, char *err, size_t cap)
 
 static bool step_v21_to_v22(sqlite3 *db, char *err, size_t cap)
 {
-    /* Each group carries a short LLM-generated display title ('' = none yet). Constant default
-     * keeps this O(1); idempotent via has_column so a half-applied step can be repaired. */
     if (has_column(db, "groups", "title"))
         return true;
     return run_sql(db, "ALTER TABLE groups ADD COLUMN title TEXT NOT NULL DEFAULT ''",
@@ -836,20 +813,11 @@ static bool verify_v22(sqlite3 *db, char *err, size_t cap)
 
 static bool step_v22_to_v23(sqlite3 *db, char *err, size_t cap)
 {
-    /* v23 gives each session an is_open flag: a tab strip shows only open sessions, while a
-     * closed one keeps all its data and can be reopened. The column defaults to 0 (closed), then
-     * exactly the active session is opened -- so an upgrade lands with ONE tab, the one the user
-     * was looking at, not a screenful of resurrected tabs. Idempotent via has_column so a
-     * half-applied step can be repaired on retry: the UPDATE is harmless to re-run (it sets the
-     * same active row open again) and never closes a session the user opened meanwhile. */
     if (has_column(db, "sessions", "is_open"))
         return true;
     if (!run_sql(db, "ALTER TABLE sessions ADD COLUMN is_open INTEGER NOT NULL DEFAULT 0",
                  "add sessions.is_open (v23)", err, cap))
         return false;
-    /* Synthetic migration fixtures build a minimal sessions table (only session_id/workdir)
-     * to test the task-side steps; they have no is_active column. Guard the backfill so those
-     * fixtures still migrate -- a real v22 database always has is_active. */
     if (!has_column(db, "sessions", "is_active"))
         return true;
     return run_sql(db, "UPDATE sessions SET is_open=1 WHERE is_active=1",
@@ -863,8 +831,6 @@ static bool verify_v23(sqlite3 *db, char *err, size_t cap)
         set_err(err, cap, "v23 is stamped but sessions lacks is_open");
         return false;
     }
-    /* Minimal synthetic fixtures have no is_active; for them the column's presence is all
-     * there is to verify (the real-schema case is covered by the dedicated v23 test). */
     if (!has_column(db, "sessions", "is_active"))
         return true;
     sqlite3_int64 active = 0;
@@ -874,9 +840,6 @@ static bool verify_v23(sqlite3 *db, char *err, size_t cap)
     if (!query_one_int(db, "SELECT count(*) FROM sessions WHERE is_active=1 AND is_open=1",
                        &active_and_open, err, cap))
         return false;
-    /* The active session must be open after migration. Using active-vs-(active AND open)
-     * (rather than open-vs-active) means a missing backfill is caught even when there are no
-     * other open rows: active=1 but active_and_open=0. */
     if (active_and_open != active)
     {
         set_err(err, cap, "v23: the active session was not opened");
@@ -893,14 +856,10 @@ static bool verify_v23(sqlite3 *db, char *err, size_t cap)
     return true;
 }
 
-/* Defined in edc_state_store.c; seeds default key bindings from the shared built-in table. */
 extern bool edc_seed_keybindings(struct sqlite3 *db);
 
 static bool step_v23_to_v24(sqlite3 *db, char *err, size_t cap)
 {
-    /* v24: configurable key bindings. Create the table and seed it from the same built-in
-     * default table the TUI reads, so an upgraded install has a complete, editable keymap.
-     * INSERT OR IGNORE makes a half-applied step repairable on retry. */
     if (!run_sql(db,
                  "CREATE TABLE IF NOT EXISTS keybindings ("
                  "  action_id TEXT PRIMARY KEY,"
@@ -945,10 +904,6 @@ static bool verify_v24(sqlite3 *db, char *err, size_t cap)
     return true;
 }
 
-/* v25: retire the session.new shortcut and rebind session navigation to keys that do not need
- * PageUp/PageDown. Also drop the never-fireable help binding (Ctrl-H is read as Backspace).
- * Only default rows are touched; a user's own overrides are left alone. session.new must be
- * deleted before session.next takes <C-N>, or the UNIQUE(scope,chord) index rejects the update. */
 static bool step_v24_to_v25(sqlite3 *db, char *err, size_t cap)
 {
     if (!run_sql(db,
@@ -981,9 +936,6 @@ static bool verify_v25(sqlite3 *db, char *err, size_t cap)
     return true;
 }
 
-/* v26: remove the digit jump shortcuts. Ctrl+digit is unusable on terminals that send it as a
- * bare ESC (indistinguishable from Escape); session navigation is served by <C-N>/<C-P>. Only
- * default rows are removed, so a user's own rebind of an action is untouched. */
 static bool step_v25_to_v26(sqlite3 *db, char *err, size_t cap)
 {
     if (!run_sql(db,

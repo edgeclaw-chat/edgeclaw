@@ -11,11 +11,6 @@
 
 int edc_update_check_cli(bool allow_pre, const char *current_override)
 {
-    /* Both values honour the same environment variables the launch-time check reads (see
-     * edc_update.h): an explicit argument wins, then the variable, then the build's own. That
-     * ordering is what makes this command usable as a diagnostic -- it can be pointed at a
-     * local server and given a version to compare against, which is otherwise impossible
-     * because an unreachable endpoint and "no update" print the same thing. */
     const char *version = (current_override && current_override[0])
                               ? current_override
                               : edc_update_current_version(edc_version());
@@ -26,9 +21,6 @@ int edc_update_check_cli(bool allow_pre, const char *current_override)
     printf("target    %s\n", edc_update_target());
     printf("channel   %s\n", allow_pre ? "pre" : "stable");
 
-    /* The same short-circuit the launch path applies, stated rather than assumed. A dev build
-     * reports the commit hash, which is not a version, so there is nothing to compare a
-     * release against. */
     if (!edc_semver_is_valid(version))
     {
         printf("check     skipped: '%s' is not a release version\n", version);
@@ -58,15 +50,6 @@ int edc_update_check_cli(bool allow_pre, const char *current_override)
     }
     else
     {
-        /* Two different answers, and conflating them is what made this command useless for
-         * the case it exists for: a rate-limited or unreachable GitHub used to print exactly
-         * what an up-to-date install prints. The launch-time check stays silent -- the user
-         * can do nothing about a 403 -- but a command someone ran on purpose has to say which
-         * of the two happened.
-         *
-         * Exit status stays 0 for every outcome, including the failures: this diagnoses the
-         * updater, so a non-zero exit would look like a failure of the thing being diagnosed
-         * (see tests/test_update_cli.c). Read the text, not $?. */
         switch (diag.outcome)
         {
         case EDC_UPDATE_UP_TO_DATE:
@@ -105,7 +88,7 @@ int edc_update_check_cli(bool allow_pre, const char *current_override)
             printf("          (not the same as up to date -- nothing was determined)\n");
             break;
         case EDC_UPDATE_BAD_ARG:
-        case EDC_UPDATE_OK: /* unreachable: OK is always reported through |found| */
+        case EDC_UPDATE_OK:
         default:
             printf("result    could not check: the request could not be made\n");
             break;

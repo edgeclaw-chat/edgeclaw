@@ -103,8 +103,6 @@ static bool path_is_mount_point(const char *path)
     if (stat(path, &st1) != 0)
         return false;
 
-    /* Parent directory, computed inline: this file must stay linkable into the
-     * tiny sandbox_helper binary, so it avoids the sds-based edc_file_utils. */
     char parent[4096];
     if (snprintf(parent, sizeof(parent), "%s", path) >= (int)sizeof(parent))
         return false;
@@ -269,12 +267,6 @@ static bool ns_mount_dir_as_rw(const char *path)
 
     if (mount(NULL, path, NULL, MS_REMOUNT | MS_BIND, NULL) != 0)
     {
-        /* The remount can fail with EPERM for a mount whose superblock lives in
-         * an ancestor user namespace (notably the tmpfs /tmp), even though the
-         * bind already inherited read-write access. Only treat it as an error
-         * when the path really is still read-only -- otherwise the caller would
-         * fall back to recreating the filesystem and silently discard its
-         * contents. */
         struct statvfs vfs;
         if (statvfs(path, &vfs) == 0 && (vfs.f_flag & ST_RDONLY))
         {
@@ -287,23 +279,10 @@ static bool ns_mount_dir_as_rw(const char *path)
     return true;
 }
 
-/* Make an existing mount read-only without discarding its contents. This is
- * the read-only counterpart of ns_mount_dir_as_rw, but it does NOT bind first.
- *
- * It is what /run needs. Recreating a fresh empty tmpfs there erased
- * /run/systemd/resolve, so the /etc/resolv.conf symlink into it dangled and
- * name resolution broke.
- *
- * A bind of /run is refused outright -- the mount's superblock belongs to an
- * ancestor user namespace, so MS_BIND fails with EINVAL ("wrong fs type") --
- * while the read-only remount of the existing mount is allowed. That remount
- * only flips the flags of this namespace's copy of the mount (the sandbox has
- * already made every mount private), so the host is untouched. */
 static bool ns_mount_dir_as_ro(const char *path)
 {
     if (mount(NULL, path, NULL, MS_REMOUNT | MS_BIND | MS_RDONLY, NULL) != 0)
     {
-        /* Some mounts may need the bind first; keep that as a fallback. */
         if (mount(path, path, NULL, MS_BIND, NULL) != 0 ||
             mount(NULL, path, NULL, MS_REMOUNT | MS_BIND | MS_RDONLY, NULL) != 0)
         {
@@ -315,31 +294,12 @@ static bool ns_mount_dir_as_ro(const char *path)
     if (statvfs(path, &vfs) == 0 && (vfs.f_flag & ST_RDONLY))
         return true;
 
-    /* Could not make it read-only. The mount did keep its contents, so the
-     * caller leaves it in place rather than recreating an empty filesystem. */
     log_debug("edc_ns_sandbox: %s kept writable (read-only remount not permitted)", path);
     return false;
 }
 
-/* Mask a REGULAR FILE so that open() FAILS, rather than turning it into a 0-byte
- * file. An empty file is not a mask: a reader cannot tell "denied" from "empty",
- * and a tool that treats the file as present-but-blank gets a wrong answer
- * instead of an error.
- *
- * The trick is the kernel's "unnamed" character device (0:0, what overlayfs uses
- * as a whiteout): opening it fails. Creating one needs CAP_MKNOD over the
- * superblock it lives on, so it has to be made on a tmpfs WE mounted (mknod on
- * the host's /tmp or /dev is refused). That tmpfs is detached and its directory
- * removed right after the bind -- the bind mount keeps the inode alive, so
- * nothing is left behind.
- *
- * Returns false when any step fails, leaving the caller to fall back to the
- * empty-file bind: degraded (open succeeds, contents gone) but logged, and still
- * better than a live file. */
 static bool ns_mask_file(const char *path, const char *scratch_base)
 {
-    /* The scratch dir must be creatable AFTER the tree went read-only, so it has
-     * to be inside a writable path: the first rw path, else /tmp. */
     const char *bases[2] = {scratch_base, "/tmp"};
     char tmpl[PATH_MAX];
     char *dir = NULL;
@@ -348,7 +308,7 @@ static bool ns_mask_file(const char *path, const char *scratch_base)
         if (!bases[b] || !bases[b][0])
             continue;
         if (b > 0 && scratch_base && strcmp(bases[b - 1], bases[b]) == 0)
-            continue; /* same base twice, no point retrying it */
+            continue;
         if (snprintf(tmpl, sizeof(tmpl), "%s/.edc-mask-XXXXXX", bases[b]) >= (int)sizeof(tmpl))
             continue;
         dir = mkdtemp(tmpl);
@@ -372,9 +332,6 @@ static bool ns_mask_file(const char *path, const char *scratch_base)
     }
     else
     {
-        /* Verify the node really refuses to open BEFORE binding it over the
-         * target: if this kernel/filesystem allows it, the empty-file fallback is
-         * the honest outcome rather than a silently readable "mask". */
         int probe = open(node, O_RDONLY | O_CLOEXEC);
         if (probe >= 0)
         {
@@ -391,22 +348,16 @@ static bool ns_mask_file(const char *path, const char *scratch_base)
         }
     }
 
-    /* Detach the scratch tmpfs (the bind above holds its own reference) and drop
-     * the now-empty directory: no leftovers on the host filesystem. */
     umount2(dir, MNT_DETACH);
     rmdir(dir);
     return ok;
 }
 
-/* Mask a path so its contents become unreachable: overlay an empty mode-000
- * tmpfs on a directory, or bind an unopenable 0:0 device node over a regular
- * file. Landlock cannot express a deny inside an allowed parent, so masking is
- * done here, in the mount namespace, where the last mount on a path wins. */
 static bool ns_mask_path(const char *path, const char *scratch_base)
 {
     struct stat st;
     if (stat(path, &st) != 0)
-        return false; /* nothing there to mask */
+        return false;
 
     if (S_ISDIR(st.st_mode))
     {
@@ -425,12 +376,6 @@ static bool ns_mask_path(const char *path, const char *scratch_base)
         return true;
     }
 
-    /* Fallback: bind an empty file over the target, so the CONTENTS are gone even
-     * though open() still succeeds. Do NOT use /dev/null here: the rw handling
-     * above may have replaced /dev with a fresh empty tmpfs, so /dev/null is not
-     * necessarily present in this namespace. /tmp is writable, so create the
-     * blank there and drop its name afterwards -- the bind mount keeps the inode
-     * alive. */
     char tmpl[] = "/tmp/.edc-mask-XXXXXX";
     int fd = mkstemp(tmpl);
     if (fd < 0)
@@ -464,18 +409,6 @@ bool edc_ns_sandbox_apply(const char **ro_paths, const char **rw_paths, const ch
     uid_t uid = getuid();
     gid_t gid = getgid();
 
-    /*
-     * Create a user namespace first. On this kernel, CLONE_NEWUSER
-     * must come before CLONE_NEWNS. Any user can create a user
-     * namespace; after unshare the process has full capabilities
-     * (including CAP_SETUID) within the new namespace, so it can
-     * write its own uid_map/gid_map to become root, which then
-     * allows subsequent mount operations.
-     *
-     * If CLONE_NEWUSER fails and we are not root, mount namespace
-     * creation is also unavailable. In that case we skip namespace
-     * isolation and rely on seccomp-bpf as the primary sandbox layer.
-     */
     bool have_userns = false;
     if (syscall(SYS_unshare, CLONE_NEWUSER) == 0)
     {
@@ -498,14 +431,6 @@ bool edc_ns_sandbox_apply(const char **ro_paths, const char **rw_paths, const ch
     log_info("edc_ns_sandbox: uid = %d, gid = %d --> uid = %d, gid = %d", (int)uid, (int)gid, (int)getuid(),
              (int)getgid());
 
-    /*
-     * Create a mount namespace. This gives us a private copy of the
-     * mount tree, fully isolated from the parent namespace.
-     *
-     * CLONE_NEWNS requires CAP_SYS_ADMIN. This is only available
-     * to root outside a user namespace, or to namespace root
-     * after writing uid_map=0 inside a new user namespace.
-     */
     if (!have_userns)
     {
         log_debug("edc_ns_sandbox: need root privileges for mount namespace");
@@ -518,7 +443,6 @@ bool edc_ns_sandbox_apply(const char **ro_paths, const char **rw_paths, const ch
         return true;
     }
 
-    /* Make root private so our changes don't propagate to the parent namespace */
     if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0)
     {
         log_debug("edc_ns_sandbox: MS_PRIVATE on / failed: %s", strerror(errno));
@@ -536,15 +460,8 @@ bool edc_ns_sandbox_apply(const char **ro_paths, const char **rw_paths, const ch
         if (!is_special_fs(ro_paths[i]))
             continue;
 
-        /* Bind the existing mount onto itself and remount it read-only, so it
-         * keeps its contents (/run in particular carries the resolv.conf
-         * target). The old code replaced these with a fresh empty filesystem,
-         * which silently discarded what was there and broke DNS. */
         if (!ns_mount_dir_as_ro(ro_paths[i]))
         {
-            /* Left as a writable bind on purpose: the contents are preserved,
-             * and dropping them to force the read-only flag would do more
-             * damage than it prevents. */
             log_debug("edc_ns_sandbox: %s left read-only not enforced", ro_paths[i]);
             continue;
         }
@@ -552,33 +469,12 @@ bool edc_ns_sandbox_apply(const char **ro_paths, const char **rw_paths, const ch
         log_info("edc_ns_sandbox: mount %s as readonly.", ro_paths[i]);
     }
 
-    /*
-     * Ensure writable directories. All caller-specified rw_paths need
-     * to be writable for shell commands to function.
-     *
-     * After root is remounted read-only, each path is either on a
-     * special/virtual filesystem (which gets unmounted and remounted
-     * fresh) or on the regular rootfs (which gets a bind mount +
-     * remount to clear the read-only flag without touching the
-     * superblock).
-     */
     for (int i = 0; rw_paths[i]; i++)
     {
-        /* Already writable? Leave it alone. The read-only remount of "/" above
-         * is not recursive, so every separate submount -- the devtmpfs /dev,
-         * the tmpfs /tmp, a bind-mounted workspace, ... -- keeps its own rw
-         * flag. Binding such a path is pointless, and the "recreate a special
-         * filesystem" fallback below is actively harmful: for /dev it replaces
-         * the populated devtmpfs with an empty tmpfs, so every node drops out
-         * (/dev/null, /dev/zero, /dev/urandom, /dev/pts, /dev/shm) and tools
-         * that need /dev/null (git, ssh, ...) break. */
         struct statvfs pre;
         if (statvfs(rw_paths[i], &pre) == 0 && !(pre.f_flag & ST_RDONLY))
             continue;
 
-        /* Under the read-only rootfs: prefer a bind mount, which keeps the
-         * directory's contents, then fall back to recreating a special
-         * filesystem (devtmpfs, pts, some cgroup mounts). */
         if (ns_mount_dir_as_rw(rw_paths[i]))
             continue;
         if (is_special_fs(rw_paths[i]) && ns_mount_special_fs(rw_paths[i], 0))
@@ -586,24 +482,15 @@ bool edc_ns_sandbox_apply(const char **ro_paths, const char **rw_paths, const ch
         log_debug("edc_ns_sandbox: could not make %s writable", rw_paths[i]);
     }
 
-    /* Mask denied paths last so they win over any ro/rw mount above. A mask that
-     * does not take effect is a security hole, not a cosmetic problem -- masking
-     * is the only layer that can deny a path inside an allowed parent -- so it is
-     * a warning rather than a debug line. */
     if (deny_paths)
     {
         for (int i = 0; deny_paths[i]; i++)
         {
-            /* Mask files through a tmpfs under the first writable path (or /tmp),
-             * so the 0:0 node is created on a superblock we own. */
             if (!ns_mask_path(deny_paths[i], rw_paths[0]))
                 log_warn("edc_ns_sandbox: deny path %s was NOT masked -- it stays reachable", deny_paths[i]);
         }
     }
 
-    /* Verify rather than trust: only report "enforced" when "/" really is
-     * read-only and every writable path really is writable. The caller uses
-     * this to decide whether the seccomp metadata deny-list is still needed. */
     bool root_ro = false;
     struct statvfs vfs;
     if (statvfs("/", &vfs) == 0)

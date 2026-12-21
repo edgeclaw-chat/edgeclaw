@@ -20,59 +20,28 @@ static UT_icd ut_size_t_icd = {sizeof(size_t), NULL, NULL, NULL};
 static UT_icd ut_int64_icd = {sizeof(int64_t), NULL, NULL, NULL};
 static UT_icd ut_uint_icd = {sizeof(unsigned int), NULL, NULL, NULL};
 
-/* ── The async shell around fs I/O ───────────────────────────
- *
- * Why: file I/O blocks, and tools run ON THE RUNNER THREAD -- a slow I/O (large file /
- * cold cache / NFS) would freeze ALL actors, not just the task that issued it, violating
- * the rule "the runner thread never blocks".
- *
- * The split:
- *   runner: sandbox check (reads conf's ro/rw/deny tables) -> a verified absolute path
- *   pool:   pure file I/O (uv_fs_*(..., NULL)'s synchronous path does NOT use the thread
- *           pool -- it makes the syscall on the caller thread -- so calling it on a pool
- *           thread makes the I/O happen there)
- *   runner: after_cb -> send the tool message + call callback
- *
- * The sandbox check MUST stay on the runner: /sandbox add-* also mutates those three
- * tables on the runner thread, so moving "check + I/O" wholesale into the pool would
- * create a new data race.
- *
- * Two lifetime rules:
- *   1. args must NOT enter the pool. Once exec returns, the toolbox frees the req (and
- *      args) while an async tool's exec returns immediately -- a pool thread reading args
- *      is a use-after-free. Everything the pool needs is copied into the job on the
- *      runner.
- *   2. ctx is safe by contrast. call_ctx is managed by the toolbox's inflight registry
- *      and is freed only in the callback -- holding it across this hop is the architecture
- *      every async tool uses (the shell does the same with its spawn/exit pair).
- *
- * Aside (no behaviour change): the pool defaults to 4. Four stuck fs ops make later ones
- * queue, but the runner stays alive -- exactly the goal of this change. No deadline for
- * fs: a pool thread cannot be interrupted. */
 struct fs_job
 {
     uv_work_t req;
     struct edc_toolbox_call_ctx *ctx;
     void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *);
-    sds (*io)(struct fs_job *, EdcError **); /* runs on a pool thread */
-    sds safe_path;                           /* computed on the runner; read-only in the pool */
-    sds arg_path;                            /* the raw path, for the reply text only */
-    sds header;                              /* send a tool message only when non-NULL (edit_file does not, as before) */
-    const char *highlight_lang;              /* static tag from edc_syntax_lang_for_path(arg_path); borrowed, not owned */
-    bool highlight_result;                   /* true only when result IS source content (read_file), not a status message */
-    sds content;                             /* write_file's body */
+    sds (*io)(struct fs_job *, EdcError **);
+    sds safe_path;
+    sds arg_path;
+    sds header;
+    const char *highlight_lang;
+    bool highlight_result;
+    sds content;
     sds old_text;                            /* edit_file */
     sds new_text;
-    /* read_file's line window (1-based offset; 0 limit = the tool's own ceiling). Set on the
-     * runner, read on the pool. */
     int64_t offset;
     int64_t limit;
     bool replace_all;
     int64_t occurrence;
     int64_t line_hint;
     int64_t expected_replacements;
-    sds result; /* filled by the pool thread */
-    sds diff;   /* edit_file: unified diff of the edit, emitted on screen (not to the model) */
+    sds result;
+    sds diff;
     EdcError *error;
 };
 
@@ -87,13 +56,6 @@ static void edc_fs_after_cb(uv_work_t *req, int status)
     (void)status;
     struct fs_job *job = (struct fs_job *)req->data;
 
-    /* One emit path: decide (content, lang) from what the pool thread produced,
-     * then emit once. The model still gets job->result via the callback below.
-     *  - edit_file: content = the diff, lang = "diff:<src>" -> red/green rows
-     *    with the source language's token colours inside them.
-     *  - read_file: content = the file, lang = the path-derived source language.
-     *  - write_file/list_dir: content = a status message -> plain (no lang).
-     */
     if (job->header)
     {
         const char *content = NULL;
@@ -137,7 +99,6 @@ static void edc_fs_after_cb(uv_work_t *req, int status)
     free(job);
 }
 
-/* Runner half: build the job. tool_name NULL -> no tool message (edit_file never sends one). */
 static struct fs_job *edc_fs_job_new(struct edc_toolbox_call_ctx *ctx,
                                      void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *),
                                      sds (*io)(struct fs_job *, EdcError **), const char *tool_name,
@@ -156,7 +117,6 @@ static struct fs_job *edc_fs_job_new(struct edc_toolbox_call_ctx *ctx,
     return job;
 }
 
-/* Runner half: sandbox check -> enqueue. On failure reply on the runner directly (same path as the old synchronous failure). */
 static void edc_fs_kick_path_tool(struct edc_toolbox_call_ctx *ctx, cJSON *args, const char *tool_name, bool write,
                                   void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *),
                                   sds (*io)(struct fs_job *, EdcError **),
@@ -172,17 +132,10 @@ static void edc_fs_kick_path_tool(struct edc_toolbox_call_ctx *ctx, cJSON *args,
         return;
     }
     struct fs_job *job = edc_fs_job_new(ctx, callback, io, tool_name, path, safe);
-    /* |fill| runs on the runner, before the job is handed to the pool: this is where a tool
-     * copies the rest of its arguments (the pool must never touch `args`, §4.4). */
     if (fill)
         fill(job, args);
     uv_queue_work(ctx->tb->scheduler->loop, &job->req, edc_fs_work_cb, edc_fs_after_cb);
 }
-
-/*
- * Below is the I/O half of the four tools: it only consumes the job, touching NEITHER
- * conf NOR args.
- */
 
 struct edc_list_dir_ctx
 {
@@ -196,37 +149,6 @@ static void edc_tool_list_dir_cb(const char *name, int type, void *userdata)
     lctx->result = sdscatprintf(lctx->result, "%s%s\n", prefix, name);
 }
 
-/* No tool reads a whole file any more. read_file pages with offset/limit, edit_file scans for its
- * matches and rewrites through a temporary file, and the create probe reads a bounded prefix -- so
- * there is no "largest file this will open", and a file's size is never trusted enough to be
- * allocated. (The constant that used to sit here, EDC_READ_MAX_BYTES_TOTAL, is gone with the last
- * caller: it existed only because the path came from the model and its size was not ours to trust.) */
-
-/* ── A leading UTF-8 BOM: metadata on Windows, content elsewhere ─────────────
- *
- * PowerShell writes UTF-8 WITH a BOM by default (and so do most Windows editors), so a file the
- * model has just created through exec_shell starts with U+FEFF. Left in, it shows up as an
- * invisible character in read_file's result AND makes edit_file's first-line match fail
- * against a string that looks identical to the one on screen.
- *
- * Stripped here, at the TOOL boundary, and NOT inside edc_file_read(): that reader also feeds
- * config and session state, where the bytes must stay exactly as they are on every platform.
- * Whether a BOM is metadata at all is the platform's answer (edc_platform_bom_is_metadata).
- *
- * |had_bom| reports what was dropped, so a rewrite can put it back: an edit must not change
- * bytes it was not asked to change. */
-/* |size_out| is the file's size as the reader saw it, which is what tells "over the limit"
- * apart from "could not read": an unreadable file has no size worth reporting. */
-/* Strip a leading UTF-8 BOM when the platform treats one as metadata, reporting what was
- * dropped so a rewrite can put it back.
- *
- * Pure, and it takes the platform's answer as an argument rather than asking for it, because
- * edc_platform_bom_is_metadata() is a compile-time constant (true only on Windows). Without
- * the parameter the stripping branch is unreachable on a POSIX host, which is how a broken
- * caller -- edit_file reading through the raw reader, so had_bom was always false and the
- * restore branch below was dead -- went unnoticed for as long as it did.
- *
- * |content| is owned by the caller and is either returned unchanged or freed. */
 sds edc_fs_strip_bom_for_tool(sds content, bool bom_is_metadata, bool *had_bom)
 {
     if (had_bom)
@@ -241,15 +163,9 @@ sds edc_fs_strip_bom_for_tool(sds content, bool bom_is_metadata, bool *had_bom)
     return edc_str_strip_utf8_bom(content);
 }
 
-/* read_file's own ceilings. They exist because the tool has to bound itself: the toolbox's
- * generic cap (tool_max_output_size, 10 KB by default) cuts from the head with no idea where
- * the next line starts, so a model that hit it could never ask for the rest. This tool
- * declares keep_full_output (see edc_tool_create_read_file) and applies these instead, with a
- * marker that says which lines were returned and how to continue. */
 #define EDC_READ_MAX_LINES ((int64_t)2000)
 #define EDC_READ_MAX_BYTES ((size_t)64 * 1024)
 
-/* Count the lines of |content|. A trailing newline does not open an extra empty line. */
 static int64_t count_lines(const char *p, size_t len)
 {
     if (len == 0)
@@ -265,14 +181,6 @@ static int64_t count_lines(const char *p, size_t len)
     return (p[len - 1] == '\n') ? n : n + 1;
 }
 
-/* The one place the window's text is written, so a caller that collected the bytes some other way
- * (read_file streams a file too large to load) cannot drift from the in-memory path.
- *
- * |total| < 0 means the file's line count is not known, because the streaming reader stopped once
- * the window was full instead of scanning to the end -- reading 10 GB to write "of N" would defeat
- * the point of paging. |has_more| then carries what the marker needs, so the continuation hint is
- * never guessed. |whole| is the caller's answer to "is this the entire file, so no marker is
- * needed". */
 static sds edc_fs_format_file_window(const char *body, size_t body_len, int64_t offset, int64_t taken,
                                      int64_t total, bool line_cut, bool whole, bool has_more)
 {
@@ -288,7 +196,6 @@ static sds edc_fs_format_file_window(const char *body, size_t body_len, int64_t 
     }
     out = sdscatlen(out, body, body_len);
 
-    /* How to fetch the rest -- worth saying only when something is left. */
     if (line_cut)
         out = sdscat(out, "\n[that line is longer than 64 KiB and was cut]\n");
     else if (!whole && has_more)
@@ -296,16 +203,6 @@ static sds edc_fs_format_file_window(const char *body, size_t body_len, int64_t 
     return out;
 }
 
-/* Take the requested window out of |content|.
- *
- * Two linear passes (count, then locate) rather than a per-line seek: the first version
- * re-scanned from the start for every line it collected, which is quadratic and would stall
- * the pool thread on a large file.
- *
- * When the window is not the whole file, one line at the HEAD says which lines it holds. The
- * head is deliberate: a result that is long enough to be cut is cut from the front, so a
- * trailer would be exactly the part that disappears (the shell tool's notices sit at the head
- * for the same reason). */
 sds edc_fs_read_file_window(const char *p, size_t len, int64_t offset, int64_t limit_in)
 {
     const int64_t total = count_lines(p, len);
@@ -316,8 +213,6 @@ sds edc_fs_read_file_window(const char *p, size_t len, int64_t offset, int64_t l
     if (total == 0 || offset > total)
         return sdscatprintf(sdsempty(), "[no line %" PRId64 ": the file has %" PRId64 " line(s)]\n", offset, total);
 
-    /* One pass to locate [start, stop): from `offset`, take lines while both budgets allow.
-     * Always on a line boundary, so the model never gets half a line to guess at. */
     size_t pos = 0, start = 0, stop = 0;
     int64_t lineno = 0, taken = 0;
     while (pos < len)
@@ -338,15 +233,12 @@ sds edc_fs_read_file_window(const char *p, size_t len, int64_t offset, int64_t l
         if (taken == 0)
             start = pos;
         else if ((line_end - start) > EDC_READ_MAX_BYTES)
-            break; /* the byte budget ends the window, on a boundary */
+            break;
         stop = line_end;
         taken++;
         pos = line_end;
     }
 
-    /* A single line can be longer than the whole budget (a minified bundle, a base64 blob).
-     * Then the window cannot end on a boundary: cut it, and say so -- the alternative is
-     * handing the model a megabyte it never asked for. */
     size_t body_len = stop - start;
     const bool line_cut = body_len > EDC_READ_MAX_BYTES;
     if (line_cut)
@@ -357,18 +249,6 @@ sds edc_fs_read_file_window(const char *p, size_t len, int64_t offset, int64_t l
     return edc_fs_format_file_window(p + start, body_len, offset, taken, total, line_cut, whole, has_more);
 }
 
-/* Read through the STREAMING window, so the file's size stops being a limit.
- *
- * This used to load the whole file (up to 8 MiB) and cut the requested lines out of it, which
- * made a 9 MiB log unreadable and told the model to go and use `sed -n` instead -- the one
- * answer that leaves no record of the read anywhere. Only the window costs memory now, so a
- * file of any size pages, and EDC_READ_MAX_BYTES below is what bounds one reply.
- *
- * The output shape is edc_fs_format_file_window's, exactly as the in-memory path produced it:
- * that formatter exists so the two cannot drift (it was written for this caller).
- *
- * Not applicable to edit_file: old_text can sit anywhere in the file, so a windowed read would
- * miss it. That one keeps its whole-file ceiling and says why. */
 static sds edc_tool_read_file_io(struct fs_job *job, EdcError **error)
 {
     const int64_t offset = job->offset > 0 ? job->offset : 1;
@@ -378,17 +258,11 @@ static sds edc_tool_read_file_io(struct fs_job *job, EdcError **error)
     int64_t total = 0;
     bool line_cut = false;
     bool at_eof = false;
-    /* want_total = false: the pass stops once the window is full. Asking for the file's line count
-     * would make one page of a large file cost a scan of the whole file, which is the trade the
-     * paging exists to avoid -- the marker simply omits "of N" when the count is unknown. */
     sds body = edc_file_read_line_window(job->safe_path, offset, limit, EDC_READ_MAX_BYTES, &taken, &total,
                                          &line_cut, false, &at_eof, error);
     if (!body)
         return NULL;
 
-    /* An empty file, or an offset past the end. Saying so beats an empty reply: the model can act
-     * on "the file has 5 lines" and cannot act on nothing. Both cases reach EOF, so the count is
-     * known even though want_total was false. */
     if (taken == 0 || total == 0)
     {
         sds msg = sdscatprintf(sdsempty(), "[no line %" PRId64 ": the file has %" PRId64 " line(s)]\n",
@@ -397,18 +271,12 @@ static sds edc_tool_read_file_io(struct fs_job *job, EdcError **error)
         return msg;
     }
 
-    /* Same BOM rule as the in-memory path: on Windows a leading BOM is metadata, so it must not
-     * show up as an invisible character in what the model reads. Only at offset 1 -- anywhere
-     * else the BOM is not at the window's start. */
     if (offset == 1)
         body = edc_fs_strip_bom_for_tool(body, edc_platform_bom_is_metadata(), NULL);
 
-    /* Two different questions, and conflating them is a bug I made once: at_eof says the READ pass
-     * reached the end of the file, has_more says the WINDOW is not the last page. A 5-line file read
-     * from offset 2 with limit 2 finishes at EOF and still has lines 4-5 after the window. */
     const bool whole = (offset == 1) && (total >= 0) && (taken == total) && !line_cut;
-    const bool has_more = (total >= 0) ? (offset + taken - 1) < total : true; /* unknown count = there was more */
-    (void)at_eof; /* the count above already came from it */
+    const bool has_more = (total >= 0) ? (offset + taken - 1) < total : true;
+    (void)at_eof;
     sds out = edc_fs_format_file_window(body, sdslen(body), offset, taken, total, line_cut, whole, has_more);
     sdsfree(body);
     return out;
@@ -447,13 +315,8 @@ static sds edc_tool_list_dir_io(struct fs_job *job, EdcError **error)
     return lctx.result;
 }
 
-
-/* Runner half: the two window arguments are copied into the job here, because the pool
- * thread must not read `args` (§4.4). Absent/0 keeps the defaults (offset 1, limit 2000). */
 static void read_file_fill(struct fs_job *job, cJSON *args)
 {
-    /* read_file's result IS the file content, so it may be syntax-highlighted
-     * by extension. Other fs tools emit status text and stay plain. */
     job->highlight_result = true;
     cJSON *j = cJSON_GetObjectItemCaseSensitive(args, "offset");
     if (j && cJSON_IsNumber(j) && j->valuedouble > 0)
@@ -480,9 +343,6 @@ static void edc_tool_create_read_file(struct edc_toolbox *tb)
     EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("limit", edc_param_int_type("How many lines to read (default 2000)", 1, 100000), false));
     struct edc_tool *tool = edc_tool_new(name, desc, params, edc_tool_exec_read_file_async);
     edc_tool_set_snippet(tool, "Read a file (whole or a line range); preferred over cat/head/tail");
-    /* Both halves of this are now true: the window really exists (offset/limit), and the tool
-     * really bounds itself at 2000 lines or 64 KiB -- which is why it keeps its output whole
-     * instead of letting the generic cap cut it mid-line with no way to continue. */
     edc_tool_set_guidelines(tool, "A read returns at most 2000 lines or 64 KiB regardless of the file's "
                                   "size; when a file is longer the first line says which lines you got, and "
                                   "offset fetches the rest.");
@@ -494,7 +354,6 @@ static void edc_tool_exec_write_file_async(struct edc_toolbox_call_ctx *ctx, str
                                            void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *))
 {
     (void)tool;
-    /* content must be copied on the runner: args is freed once exec returns (§4.4). */
     const char *path = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(args, "path"));
     const char *content = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(args, "content"));
     EdcError *error = NULL;
@@ -521,11 +380,6 @@ static void edc_tool_create_write_file(struct edc_toolbox *tb)
 
     struct edc_tool *tool = edc_tool_new(name, desc, params, edc_tool_exec_write_file_async);
     edc_tool_set_snippet(tool, "Write a file; preferred over a shell heredoc (nothing to escape)");
-    /* The shell's equivalent is a heredoc or a redirect, and the honest reason to prefer this one
-     * is not size or speed: it is that the content is a JSON string, so there is no quoting layer to
-     * get wrong. A heredoc with a backslash, a `$`, or a line that happens to equal the delimiter
-     * mangles the file silently -- and on Windows it does not work at all, since `sh` may not exist.
-     * Deliberately NOT claiming the write is atomic: it still truncates in place (edc_file_write). */
     edc_tool_set_guidelines(tool, "The content is written as given, with no shell quoting or heredoc delimiter to "
                                   "escape, and missing parent directories are created.");
     edc_toolbox_register(tb, tool);
@@ -547,10 +401,6 @@ static void edc_tool_create_list_dir(struct edc_toolbox *tb)
     EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("path", edc_param_str_type("The directory path to list", NULL), true));
     struct edc_tool *tool = edc_tool_new(name, desc, params, edc_tool_exec_list_dir_async);
     edc_tool_set_snippet(tool, "List one directory level; preferred over ls");
-    /* `ls` earns its keep at a terminal because a human reads the columns. The model does not: it
-     * reads `[DIR]  name` / `[FILE] name` one per line, without permissions, sizes or colours to
-     * skip. Naming the habit is what makes the preference land -- a snippet that only says "list"
-     * competes badly with a command the model has seen a million times. */
     edc_tool_set_guidelines(tool, "One level only -- it does not recurse; use find to match names across a tree. "
                                   "Entries come out one per line, tagged [DIR]/[FILE], with no ls styling to read "
                                   "around.");
@@ -580,10 +430,6 @@ static sds edc_edit_file_try_create(const char *path, sds safe_path, const char 
 
     if (old_text && old_text[0] == '\0')
     {
-        /* "Empty old_text" means create-or-overwrite, but never clobber a file that has content.
-         * Checking that used to read the whole file; a bounded prefix answers it without a ceiling,
-         * and the one case it cannot answer -- a file that is still all-whitespace past the prefix --
-         * is refused rather than guessed at. */
 #define EDC_CREATE_PROBE_BYTES ((size_t)64 * 1024)
         EdcError *gerror = NULL;
         sds head = edc_file_read_range(safe_path, 0, EDC_CREATE_PROBE_BYTES, &gerror);
@@ -625,7 +471,6 @@ static sds edc_edit_file_try_create(const char *path, sds safe_path, const char 
     return NULL;
 }
 
-/* The file's line ending, decided by its first newline: 2 = CRLF, 1 = LF, 0 = no newline. */
 static int edit_file_eol_of(const char *text, size_t len)
 {
     for (size_t i = 0; i < len; i++)
@@ -634,8 +479,6 @@ static int edit_file_eol_of(const char *text, size_t len)
     return 0;
 }
 
-/* Re-spell every line ending in |text| as CRLF (eol == 2) or LF (eol == 1). NULL when the text
-already used that ending, so the caller can tell "no conversion needed" from "converted". */
 static sds edit_file_respell_eol(const char *text, int eol)
 {
     const char *nl = (eol == 2) ? "\r\n" : "\n";
@@ -668,18 +511,13 @@ static sds edit_file_respell_eol(const char *text, int eol)
     return out;
 }
 
-/* Quote ~25 bytes either side of each of the first |max_preview| matches, for an ambiguity error.
- *
- * This used to slice a buffer holding the WHOLE file. A bounded read per preview keeps the message
- * identical without making the caller hold anything: at most five matches, so at most five small
- * reads. */
 static void edc_edit_file_format_match_list(const char *path, const struct edc_file_match *m, size_t count,
                                             size_t old_len, unsigned int max_preview, sds *out)
 {
     const unsigned int preview = (unsigned int)(count < max_preview ? count : max_preview);
     for (unsigned int i = 0; i < preview; i++)
     {
-        const uint64_t at = m[i].offset;                 /* file-space offset */
+        const uint64_t at = m[i].offset;
         const uint64_t ctx_start = at > 25 ? at - 25 : 0;
         const uint64_t ctx_end = at + old_len + 25;
         EdcError *e = NULL;
@@ -747,9 +585,6 @@ static bool edc_edit_file_select_by_line_hint(const char *path, const struct edc
     return true;
 }
 
-/* Pick which matches to replace. Works from offsets and line numbers alone, so the caller never has
- * to hold the file: |m| is what edc_file_scan_matches returned. |*selected| is malloc'd (free it) and
- * holds indices into |m|, ascending. */
 static bool edc_edit_file_select_matches(const char *path, const struct edc_file_match *m, size_t count,
                                          size_t old_len, bool replace_all, int64_t occurrence, int64_t line_hint,
                                          size_t **selected, size_t *out_n, EdcError **error)
@@ -825,8 +660,6 @@ static bool edc_edit_file_select_matches(const char *path, const struct edc_file
     return true;
 }
 
-/* edit_file's I/O half. All 7 arguments were copied into the job on the runner -- the pool thread must not read args (§4.4). */
-/* A line with its byte length (text is NOT NUL-terminated at the line end). */
 struct diff_line { const char *p; size_t n; };
 
 static size_t split_diff_lines(const char *text, size_t len, struct diff_line **out)
@@ -843,8 +676,6 @@ static size_t split_diff_lines(const char *text, size_t len, struct diff_line **
         n++;
         start = i + 1;
     }
-    /* Last line after the final newline (or the whole input if none). A
-     * trailing newline leaves start == len -> nothing more to emit. */
     if (start < len)
     {
         if (n == cap) { cap *= 2; arr = realloc(arr, cap * sizeof(*arr)); }
@@ -861,10 +692,6 @@ static bool same_line(const struct diff_line *a, const struct diff_line *b)
     return a->n == b->n && memcmp(a->p, b->p, a->n) == 0;
 }
 
-/* Build a unified-diff hunk for an exact old_text -> new_text replacement.
- * A line-level LCS marks only genuinely changed lines as -/+; lines present in
- * both fragments are emitted as context so identical -/+ pairs never appear.
- * The TUI feeds this to tree-sitter-diff for green/red row backgrounds. */
 sds edc_fs_unified_diff(const char *path, const char *old_text, const char *new_text,
                         int64_t first_line)
 {
@@ -873,7 +700,6 @@ sds edc_fs_unified_diff(const char *path, const char *old_text, const char *new_
     size_t on = split_diff_lines(old_text, ol, &old_lines);
     size_t nn = split_diff_lines(new_text, nl, &new_lines);
 
-    /* LCS DP: dp[i*(nn+1)+j] = LCS length of old[i:] and new[j:]. */
     size_t *dp = calloc((on + 1) * (nn + 1), sizeof(*dp));
     if (!dp) { free(old_lines); free(new_lines); return NULL; }
     for (size_t i = on; i-- > 0;)
@@ -884,7 +710,6 @@ sds edc_fs_unified_diff(const char *path, const char *old_text, const char *new_
                                               ? dp[(i + 1) * (nn + 1) + j]
                                               : dp[i * (nn + 1) + (j + 1)]);
 
-    /* First pass: compute counts for the @@ header. */
     size_t ocount = 0, ncount = 0, i = 0, j = 0;
     while (i < on || j < nn)
     {
@@ -897,7 +722,6 @@ sds edc_fs_unified_diff(const char *path, const char *old_text, const char *new_
                            path ? path : "(file)", path ? path : "(file)",
                            first_line, ocount, first_line, ncount);
 
-    /* Second pass: emit context/delete/add lines. */
     i = 0; j = 0;
     while (i < on || j < nn)
     {
@@ -926,27 +750,14 @@ static sds edc_tool_edit_file_io(struct fs_job *job, EdcError **error)
     sds created = edc_edit_file_try_create(path, job->safe_path, old_text, new_text, error);
     if (created || *error)
     {
-        /* safe_path is the JOB's, freed by edc_fs_after_cb -- do not free it here: every early
-         * return used to, and released the same sds twice ("free(): invalid pointer"). */
         return created;
     }
 
-    /* From here the file is never held in memory: the matches are located in one streaming pass and
-     * the rewrite is a second one, through a temporary file. That is what makes an edit of a 10 GB
-     * file work where a whole-file read (and its 8 MiB ceiling) could only refuse.
-     *
-     * The BOM is left alone on purpose. It used to be stripped on read and restored on write, which
-     * needed a flag carried across both; a streaming copy that never removes it cannot lose it, and
-     * matching against the raw file finds the same text one offset further in. */
     bool valid_utf8 = true;
     if (!edc_file_is_utf8(job->safe_path, &valid_utf8, error))
         return NULL;
     if (!valid_utf8)
     {
-        /* The write re-encodes the file from what was read plus new_text (which the model produced
-         * as UTF-8). In a GBK or UTF-16 file the untouched bytes would keep their encoding while the
-         * replaced region became UTF-8 -- mixed and undecodable, with nothing in the result looking
-         * wrong. A NUL byte is legal UTF-8, so a text file with one still edits. */
         edc_error_set(error, EDC_ERR_INVAL,
                       "Error: '%s' is not valid UTF-8, so editing it as text would corrupt the bytes that "
                       "the replacement does not touch. Convert it to UTF-8 first, or change it with a tool "
@@ -955,8 +766,6 @@ static sds edc_tool_edit_file_io(struct fs_job *job, EdcError **error)
         return NULL;
     }
 
-    /* A ceiling on the match COUNT, not on the file: each match costs 16 bytes here, and a needle
-     * that matches a million times is a request to narrow the edit, not to hold a gigabyte. */
 #define EDC_EDIT_MAX_MATCHES ((size_t)1000000)
 
     struct edc_file_match *matches = NULL;
@@ -971,11 +780,6 @@ static sds edc_tool_edit_file_io(struct fs_job *job, EdcError **error)
     if (!edc_file_scan_matches(job->safe_path, old_text, old_len, EDC_EDIT_MAX_MATCHES, &matches, &count, error))
         goto cleanup;
 
-    /* A model writes "\n"; a file checked out with CRLF holds "\r\n", so byte-for-byte matching
-     * misses on every multi-line old_text. That miss is what teaches the model this tool is
-     * unreliable and sends it to `sed -i`. Retry ONCE with the needle re-spelled to the file's own
-     * line ending -- both halves, so the replacement cannot introduce the other one and leave the
-     * file mixed. Only the needle changes; the file keeps its bytes. */
     if (count == 0)
     {
         sds head = edc_file_read_range(job->safe_path, 0, 4096, NULL);
@@ -1021,9 +825,6 @@ static sds edc_tool_edit_file_io(struct fs_job *job, EdcError **error)
         goto cleanup;
     }
 
-    /* The spans to replace, in file order. Deleting text also drops the newline that ends it, so a
-     * deletion removes its line rather than leaving a blank one -- the behaviour this tool has
-     * always had, now expressed per span because the length differs by one in exactly that case. */
     const size_t new_len = strlen(new_text);
     struct edc_file_span *spans = (struct edc_file_span *)malloc(selected_n * sizeof(*spans));
     if (!spans)
@@ -1038,7 +839,6 @@ static sds edc_tool_edit_file_io(struct fs_job *job, EdcError **error)
         spans[i].len = old_len;
         if (new_len == 0)
         {
-            /* One byte past the match, to see whether a newline closes the line it was on. */
             EdcError *peek_err = NULL;
             sds after = edc_file_read_range(job->safe_path, m->offset + old_len, 1, &peek_err);
             if (after)
@@ -1057,7 +857,6 @@ static sds edc_tool_edit_file_io(struct fs_job *job, EdcError **error)
 
     if (wrote)
     {
-        /* A diff for the TUI (lang=diff -> red/green rows), anchored at the first replaced line. */
         job->diff = edc_fs_unified_diff(path, old_text, new_text, matches[selected[0]].line);
         result = sdscatprintf(sdsempty(), "Successfully edited %s", path);
     }
@@ -1069,16 +868,12 @@ static sds edc_tool_edit_file_io(struct fs_job *job, EdcError **error)
         sdsfree(old_text_eol);
     if (new_text_eol)
         sdsfree(new_text_eol);
-    /* safe_path is owned by the job and freed by after_cb -- do not free it here. */
     return result;
 }
 
 static void edc_tool_exec_edit_file_async(struct edc_toolbox_call_ctx *ctx, struct edc_tool *tool, cJSON *args,
                                           void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *))
 {
-    /* All 7 arguments are copied into the job on the runner -- the pool thread must not
-     * read args (§4.4). Validation order matches the old implementation (missing arg ->
-     * negative value -> sandbox). */
     const char *path = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(args, "path"));
     const char *old_text = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(args, "old_text"));
     const char *new_text = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(args, "new_text"));
@@ -1124,8 +919,6 @@ static void edc_tool_exec_edit_file_async(struct edc_toolbox_call_ctx *ctx, stru
         return;
     }
 
-    /* edit_file now emits a diff tool message (header set, diff filled by the
-     * pool thread); the model's result is still delivered via the callback. */
     struct fs_job *job = edc_fs_job_new(ctx, callback, edc_tool_edit_file_io, "edit_file", path, safe);
     job->old_text = sdsnew(old_text);
     job->new_text = sdsnew(new_text);

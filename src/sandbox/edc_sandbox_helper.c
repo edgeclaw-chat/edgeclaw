@@ -15,9 +15,6 @@ sds edc_sandbox_helper_path(struct edc_config *conf)
     if (!conf || !conf->edc_home || sdslen(conf->edc_home) == 0)
         return NULL;
 
-    /* Keep the helper in <edc_home>/.cache: it must NOT live inside a sandbox
-     * writable path (the model could otherwise overwrite it), and .cache is not
-     * part of the default rw set. */
     sds dir = edc_path_join(conf->edc_home, ".cache", NULL);
     if (!dir || sdslen(dir) == 0)
     {
@@ -33,7 +30,6 @@ sds edc_sandbox_helper_path(struct edc_config *conf)
         return NULL;
     }
 
-    /* Reuse an already-extracted, executable copy of the right size. */
     struct stat st;
     if (stat(path, &st) == 0 && (size_t)st.st_size == edc_sandbox_helper_blob_size && (st.st_mode & S_IXUSR))
         return path;
@@ -80,7 +76,6 @@ bool edc_sandbox_helper_prepare(struct edc_config *conf, const char *cmd, sds *o
     for (int i = 0; conf->sandbox_deny_paths && conf->sandbox_deny_paths[i]; i++)
         ndeny++;
 
-    /* prog --ro <p>... --rw <p>... --deny <p>... -- <cmd> NULL */
     size_t count = 1 + 1 + nro + 1 + nrw + 1 + ndeny + 1 + 1 + 1;
     char **argv = calloc(count, sizeof(char *));
     if (!argv)

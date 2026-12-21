@@ -16,8 +16,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-/* Registered by edc_channel_actor_bind_scheduler. Cleared in edc_channel_actor_free, so no
- * dangling pointer is left after release. */
 static edc_actor_t *g_channel = NULL;
 
 struct edc_sched_input *edc_channel_input_new(struct edc_channel_message *msg)
@@ -62,8 +60,6 @@ static bool chat_bubble_kind(edc_channel_message_type type, const char **kind)
     }
 }
 
-/* Persist BEFORE displaying, so a page load after a restart reproduces exactly what was
- * rendered. Silent-task output and todowrite echoes stay out of the durable log. */
 static void chat_bubble_persist(struct edc_channel_message *msg)
 {
     const char *kind = NULL;
@@ -92,7 +88,6 @@ static void chat_bubble_persist(struct edc_channel_message *msg)
         log_warn("chat bubble append failed for session %s", msg->session_id);
 }
 
-/* One channel: CHANNEL_SEND goes straight to the adapter callback. */
 static void edc_channel_actor_handle(edc_actor_t *actor, edc_actor_msg_t *msg)
 {
     edc_channel_actor_state_t *state = actor->state;
@@ -164,7 +159,6 @@ void edc_channel_actor_free(edc_actor_t *actor)
 {
     edc_channel_actor_state_t *state = (edc_channel_actor_state_t *)actor->state;
 
-    /* The port provider's registration slot: leave no dangling pointer behind. */
     if (g_channel == actor)
         g_channel = NULL;
     free(state);
@@ -177,8 +171,6 @@ void edc_channel_actor_set_observer(edc_actor_t *actor, edc_actor_t *observer)
     state->observer = observer;
 }
 
-/* The single send exit: publish and both send_task_* go through here, so
- * BC_ACTOR_MSG_CHANNEL_SEND appears exactly once. */
 static void edc_channel_send_msg(struct edc_reply_to to, struct edc_channel_message *msg, void *request_id)
 {
     edc_actor_send(to.channel_actor,
@@ -273,8 +265,6 @@ void edc_channel_notify_active_session(struct edc_actor *channel_actor, const ch
 
 void edc_channel_notify_sessions_changed(struct edc_actor *channel_actor, const char *session_id)
 {
-    /* v23: the tab strip (which sessions are open) changed without necessarily changing the
-     * displayed one. Phase 4's dispatcher uses reason "sessions" to refresh the tab bar only. */
     struct edc_reply_to to = {.channel_actor = channel_actor, .actor = channel_actor,
                               .type = EDC_CHANNEL_MESSAGE_TASK_TREE_CHANGED_TYPE,
                               .session_id = session_id};

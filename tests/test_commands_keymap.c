@@ -183,6 +183,28 @@ int main(void)
         sdsfree(r);
     }
 
+    printf("\n── /keymap argument/scope error branches ──\n");
+    {
+        sds r = say(cfg, sm, sched, "/keymap list bogus");
+        CHECK(HAS(r, "scope must be"), "invalid list scope is refused");
+        sdsfree(r);
+    }
+    {
+        sds r = say(cfg, sm, sched, "/keymap set");
+        CHECK(HAS(r, "Usage"), "set without args is a usage error");
+        sdsfree(r);
+    }
+    {
+        sds r = say(cfg, sm, sched, "/keymap set session.next <C-K> bogus");
+        CHECK(HAS(r, "scope must be"), "invalid set scope is refused");
+        sdsfree(r);
+    }
+    {
+        sds r = say(cfg, sm, sched, "/keymap unset");
+        CHECK(HAS(r, "Usage"), "unset without an action is a usage error");
+        sdsfree(r);
+    }
+
     printf("\n── /session tab subcommands: argument and not-found branches ──\n");
     {
         sds r = say(cfg, sm, sched, "/session switch");

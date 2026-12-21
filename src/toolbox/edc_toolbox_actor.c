@@ -7,18 +7,14 @@
 #include "edc_session.h"
 #include "edc_task.h"
 #include "edc_toolbox.h"
-#include "edc_tools.h" /* struct edc_tool (the abort hook lives on it) */
+#include "edc_tools.h"
 #include "log.h"
 #include "sds.h"
 #include <stdlib.h>
 #include <string.h>
 
-static edc_actor_t *g_toolbox_actor = NULL; /* the port provider's registration slot (see the "ports" section at the end) */
+static edc_actor_t *g_toolbox_actor = NULL;
 
-/* Report "a tool started executing" to the requester (scheduler): data = strdup(call_id),
- * freed by free. On receipt the scheduler marks that call_id's ledger record EXECUTING --
- * so resume can tell "not executed" (PENDING) from "executing" (EXECUTING) precisely,
- * no longer inferring from chain order. */
 static void toolbox_notify_tool_started(edc_actor_t *actor, edc_actor_t *to, void *request_id,
                                         struct edc_toolbox_actor_req *req)
 {
@@ -44,11 +40,6 @@ static struct edc_toolbox_actor_exec_ctx *edc_toolbox_actor_exec_ctx_new(edc_act
     return ctx;
 }
 
-/* ── In-flight tool-call registry ────────────────────────────
- * A tool call is "in flight" from entering TOOL_REQUEST until its last async callback
- * finishes. At teardown the actor loop is uv_stop()ped, so these callbacks never fire and
- * the call context must be released proactively after the actor stops (see
- * edc_toolbox_actor_free). */
 static void edc_toolbox_actor_inflight_add(edc_toolbox_actor_state_t *state, struct edc_toolbox_call_ctx *call)
 {
     if (state->inflight_count == state->inflight_cap)
@@ -56,7 +47,7 @@ static void edc_toolbox_actor_inflight_add(edc_toolbox_actor_state_t *state, str
         size_t cap = state->inflight_cap ? state->inflight_cap * 2 : 4;
         struct edc_toolbox_call_ctx **grown = realloc(state->inflight, cap * sizeof(*grown));
         if (!grown)
-            return; /* registration failed: fall back to the old "leak on exit" behaviour; not fatal */
+            return;
         state->inflight = grown;
         state->inflight_cap = cap;
     }
@@ -75,11 +66,6 @@ static void edc_toolbox_actor_inflight_remove(edc_toolbox_actor_state_t *state, 
     }
 }
 
-/* Fully release one in-flight tool call: the unsent req chain + actor msg + exec ctx +
- * call ctx. Ownership: exec->msg->data may point at the first, not-yet-sent req (the same
- * object as exec->req), or at a previous req already handed to the consumer (mid-chain).
- * Detach msg->data first so msg does not double-free a handed-off req; the reqs this call
- * still holds are released from exec->req along ->next. */
 static void edc_toolbox_actor_inflight_free(struct edc_toolbox_call_ctx *call)
 {
     if (!call)
@@ -105,23 +91,9 @@ static void edc_toolbox_actor_inflight_free(struct edc_toolbox_call_ctx *call)
     edc_toolbox_call_ctx_free(call);
 }
 
-/* Appended to a tool failure so the model reads it as a failed attempt rather than as
- * output. It is constant text -- a `char *` pointing at a string literal said otherwise.
- *
- * Every error that reaches here is one the model can act on: a bad or missing parameter, a
- * tool outside the task's scope, an unknown tool name, a path that does not exist, a file
- * that already exists, an occurrence count out of range, a sandbox refusal. Cancellation and
- * timeout are NOT among them -- the shell tool reports those as `[command timed out]` inside
- * the result with no EdcError at all, so no hint is added for them and the model is not told
- * to "try a different approach" when the right move is to run it again. */
 static const char _HINT[] = "\n\n[Analyze the error above and try a different approach.]";
-/* Two ceilings, whichever comes first: bytes (tool_max_output_size, configurable) and lines
- * (EDC_TOOL_OUTPUT_MAX_LINES). Both are needed -- a log of very long lines and a file of
- * very many short ones hit different ones first, and a single number cannot describe both. */
 #define EDC_TOOL_OUTPUT_MAX_LINES ((size_t)2000)
 
-/* Cut |result| at a line boundary when it has one before |cap| bytes, so the model does not
- * get half a line it would have to guess at. Returns the byte offset to show. */
 static size_t preview_end(const char *p, size_t len, size_t cap, size_t *out_lines, size_t *out_total_lines)
 {
     size_t total_lines = 0, shown_lines = 0, last_boundary = 0, pos = 0;
@@ -143,14 +115,9 @@ static size_t preview_end(const char *p, size_t len, size_t cap, size_t *out_lin
         *out_lines = shown_lines;
     if (out_total_lines)
         *out_total_lines = total_lines;
-    /* No line fits under the cap (one enormous line): fall back to a byte cut, which the
-     * caller marks as such. */
     return last_boundary > 0 ? last_boundary : cap;
 }
 
-/* Replace an over-budget result with: a head notice, a bounded preview, and the path of the
- * whole thing. The head, not the tail -- a preview is cut from the front, so a trailer would
- * be exactly the part that disappears. */
 static sds edc_toolbox_actor_cap_result(edc_toolbox_actor_state_t *state, struct edc_toolbox_call_ctx *tb_ctx,
                                         struct edc_toolbox_actor_req *req, sds result)
 {
@@ -159,7 +126,6 @@ static sds edc_toolbox_actor_cap_result(edc_toolbox_actor_state_t *state, struct
     if (cap == 0 || cap > len)
         cap = len;
 
-    /* Cheap first pass: is it over EITHER ceiling? */
     size_t lines = 0;
     for (size_t i = 0; i < len; i++)
         if (result[i] == '\n')
@@ -167,16 +133,11 @@ static sds edc_toolbox_actor_cap_result(edc_toolbox_actor_state_t *state, struct
     if (len > 0 && result[len - 1] != '\n')
         lines++;
     if (len <= cap && lines <= EDC_TOOL_OUTPUT_MAX_LINES)
-        return result; /* within both: untouched */
+        return result;
 
-    /* spill_output names a DIRECTORY (<ws>/<session>/tool-output), whose session segment is
-     * the session's directory name -- edc_id_str()'s bare "15", the one text form an id has
-     * (edc_session.h: the "s<id>" spelling is gone). */
     const char *session_id = NULL;
     if (tb_ctx->task && tb_ctx->task->group && tb_ctx->task->group->session)
         session_id = edc_id_str(tb_ctx->task->group->session->session_id);
-    /* The whole output goes to a file BEFORE anything is cut: this is the difference between
-     * "truncated" and "lost". A failure here still produces a correct (if lossy) message. */
     sds path = edc_toolbox_spill_output(state->toolbox, req->name, session_id, result, len);
 
     size_t shown_lines = 0, total_lines = 0;
@@ -202,10 +163,6 @@ static void edc_toolbox_actor_callback(struct edc_toolbox_call_ctx *tb_ctx, sds 
 {
     if (error)
     {
-        /* A caller may hand over a result sds AND an error (edc_tools_memory does: it passes
-         * the message it built as the result and wraps the same text in an EdcError). The
-         * error supersedes it, so the result has to be released here -- overwriting the
-         * variable leaked one sds per failed memory call. */
         if (result)
         {
             sdsfree(result);
@@ -237,14 +194,8 @@ static void edc_toolbox_actor_callback(struct edc_toolbox_call_ctx *tb_ctx, sds 
     log_debug("tool call request name = %s, args = %s, result_len = %zu", req->name, args, sdslen(result));
     cJSON_free(args);
 
-    /* A tool may declare that its output must reach the model whole (read_file and the memory
-     * tools: they bound themselves, in a way that knows what the output MEANS). */
     const bool keep_full = tb_ctx->tool && tb_ctx->tool->keep_full_output;
 
-    /* Scrub credentials BEFORE the cap, not after: the cap cuts at a byte offset, so a
-     * token straddling the cut would no longer match and its visible head would survive.
-     * This is the single choke point for tool output (req->result is assigned only below),
-     * which is why the scrub lives here rather than in each tool. */
     {
         sds scrubbed = edc_redact_secrets(result);
         if (scrubbed)
@@ -257,13 +208,7 @@ static void edc_toolbox_actor_callback(struct edc_toolbox_call_ctx *tb_ctx, sds 
     if (!keep_full)
         result = edc_toolbox_actor_cap_result(state, tb_ctx, req, result);
 
-    /* Exactly ONE assignment, after the cap. The cap takes ownership of what it is given
-     * (it frees the original when it cuts) and returns the string to keep, so assigning
-     * req->result BEFORE the call left it pointing at freed memory and req_free() freed it
-     * again -- `free(): invalid pointer`. Re-pointing after the call would work too, but it
-     * relies on remembering to; one assignment leaves no order to get wrong. */
     req->result = result;
-
 
     struct edc_toolbox_actor_req *next = req->next;
     edc_actor_send(msg->from, edc_actor_msg_new(BC_ACTOR_MSG_TOOL_RESPONSE, actor, msg->request_id, req,
@@ -278,9 +223,6 @@ static void edc_toolbox_actor_callback(struct edc_toolbox_call_ctx *tb_ctx, sds 
     }
     else
     {
-        /* Chain tail: the current req was handed to the consumer above, so do not use
-         * inflight_free here (it would free exec->req). Just deregister and free the ctx
-         * itself. */
         msg->data = NULL;
         edc_toolbox_actor_inflight_remove(state, tb_ctx);
         edc_toolbox_call_ctx_free(tb_ctx);
@@ -289,14 +231,6 @@ static void edc_toolbox_actor_callback(struct edc_toolbox_call_ctx *tb_ctx, sds 
     }
 }
 
-/* Every tool that can block already runs off this thread: the shell tool uv_spawn()s and
- * completes from its exit callback, the fs tools uv_queue_work() their I/O, the device tools
- * are uv_tcp/uv_timer state machines. edc_toolbox_exec() therefore DISPATCHES and returns --
- * the only tools that answer synchronously are the in-memory ones (memory_*, todo), whose
- * work is a few string operations.
- *
- * (A "TODO: async exec" used to sit here, from the initial commit. It was done in c859885
- * "fix(fs): move the tool file I/O off the runner thread" and the note outlived it.) */
 static void edc_toolbox_actor_handler(edc_actor_t *actor, edc_actor_msg_t *msg)
 {
     edc_toolbox_actor_state_t *state = (edc_toolbox_actor_state_t *)actor->state;
@@ -323,9 +257,8 @@ static void edc_toolbox_actor_handler(edc_actor_t *actor, edc_actor_msg_t *msg)
 void edc_toolbox_actor_free(edc_actor_t *actor)
 {
     edc_toolbox_actor_state_t *state = (edc_toolbox_actor_state_t *)actor->state;
-    if (g_toolbox_actor == actor) /* the port provider's registration slot: leave no dangling pointer */
+    if (g_toolbox_actor == actor)
         g_toolbox_actor = NULL;
-    /* The runner has stopped; in-flight tool callbacks never fire -- reclaim proactively, or they leak on process exit */
     for (size_t i = 0; i < state->inflight_count; i++)
         edc_toolbox_actor_inflight_free(state->inflight[i]);
     free(state->inflight);
@@ -380,16 +313,6 @@ edc_actor_t *edc_toolbox_actor_new(struct edc_toolbox *toolbox)
     return edc_actor_new("edc_toolbox_actor", edc_toolbox_actor_handler, state);
 }
 
-/* ── Request side: post a request chain to the toolbox actor ──
- * The single posting exit: dispatch and redispatch both go through here, so
- * BC_ACTOR_MSG_TOOL_REQUEST appears exactly twice in the file (here + the actor's own
- * handler). */
-/* One request chain, one post. Note data_free_fn is a PER-NODE freer: normally each node
- * is taken away by its own reply message, but if this chain is dropped in the mailbox
- * (teardown draining it), only the chain head is freed => the tail leaks. Decided
- * (2026-10-09) NOT to fix (it only happens on the process-teardown drain path, and the
- * process exits right after); recorded here so it is not reported as a new bug. Real fix:
- * add a req_chain_free walking ->next and use it here. */
 static void edc_toolbox_actor_send_chain(edc_actor_t *actor, struct edc_scheduler *sched, void *request_id,
                                          struct edc_toolbox_actor_req *chain)
 {
@@ -397,9 +320,6 @@ static void edc_toolbox_actor_send_chain(edc_actor_t *actor, struct edc_schedule
                                             chain, (edc_actor_data_free_fn)edc_toolbox_actor_req_free));
 }
 
-/* Assemble the LLM response's tool_calls into a request chain and post it (the head is a
- * dummy; an empty chain is not posted). Only FUNCTION calls are handled; ownership of
- * name/args/id moves to the req (the response side no longer references them). */
 void edc_toolbox_actor_dispatch(edc_actor_t *actor, struct edc_scheduler *sched, struct edc_task *task, void *llm_resp,
                                 void *request_id)
 {
@@ -408,9 +328,6 @@ void edc_toolbox_actor_dispatch(edc_actor_t *actor, struct edc_scheduler *sched,
 
     struct edc_llm_actor_resp *resp = llm_resp;
 
-    /* Thought echo: putting content on screen is the CHANNEL's job, so it still goes
-     * through the scheduler's send_reply port -- this module does not know the channel
-     * handle (rule: take only what you can get). */
     if ((resp->reasoning_content && sdslen(resp->reasoning_content) > 0) ||
         (resp->content && sdslen(resp->content) > 0))
     {
@@ -447,16 +364,12 @@ void edc_toolbox_actor_dispatch(edc_actor_t *actor, struct edc_scheduler *sched,
         edc_toolbox_actor_send_chain(actor, sched, request_id, req);
 }
 
-/* resume: rebuild the toolbox request chain from the task's tool ledger for records still
- * PENDING (not executed) and post it. EXECUTING records get their interrupt reply from the
- * scheduler during resume and are not included. Returns the number posted. */
 int edc_toolbox_actor_redispatch(edc_actor_t *actor, struct edc_scheduler *sched, struct edc_task *task,
                                  void *request_id)
 {
     if (!actor || !task)
         return 0;
 
-    /* dummy head, matching the dispatch path (an empty req is not chained) */
     struct edc_toolbox_actor_req *head = edc_toolbox_actor_req_new(NULL, NULL, NULL, task->channel_type, task);
     struct edc_toolbox_actor_req *tail = head;
     int count = 0;
@@ -482,17 +395,6 @@ int edc_toolbox_actor_redispatch(edc_actor_t *actor, struct edc_scheduler *sched
     return count;
 }
 
-/* ── Ports: the toolbox provides the two tool ports ─────────
- *
- * The tool protocol (req chain / dispatch / rebuild from the ledger) lives in this file,
- * so "install the ports onto the scheduler" is here too -- the assembly root calls it
- * once at assembly time and never appears on a runtime path again. Port signatures are
- * unchanged; kernel call sites and test fakes are unaffected.
- *
- * The toolbox actor is THE ONLY ONE in the process, so the provider just registers itself
- * at bind (the same reason as the channel: no boundary handle hung on the kernel's
- * scheduler); the registration slot is at the top of the file. */
-
 static void edc_toolbox_cb_dispatch(struct edc_scheduler *sched, struct edc_task *task, void *llm_resp,
                                     void *request_id)
 {
@@ -504,21 +406,12 @@ static int edc_toolbox_cb_redispatch(struct edc_scheduler *sched, struct edc_tas
     return edc_toolbox_actor_redispatch(g_toolbox_actor, sched, task, request_id);
 }
 
-/* A cancelled task's in-flight calls are offered back to the tools that own them. This is
- * the fan-out point: the actor already keeps every in-flight call context (registered on
- * TOOL_REQUEST, released when the last callback finishes), so "which tools are running for
- * this request" needs no new bookkeeping -- and no tool's private registry has to be known
- * from outside. A tool with nothing to abort simply has no hook (see edc_tool_abort_fn). */
 static void edc_toolbox_actor_abort_request(edc_actor_t *actor, void *request_id)
 {
     if (!actor || !actor->state || !request_id)
         return;
     edc_toolbox_actor_state_t *state = (edc_toolbox_actor_state_t *)actor->state;
 
-    /* Backwards on purpose: a tool's abort may finish the call synchronously (invoking its
-     * callback), and inflight_remove() fills the freed slot with the LAST entry. Walking
-     * from the end means that moved entry was already visited and every index still ahead
-     * of us is untouched. */
     for (size_t i = state->inflight_count; i > 0; i--)
     {
         struct edc_toolbox_call_ctx *ctx = state->inflight[i - 1];

@@ -441,6 +441,13 @@ void TestSessionTabsRender(edc::TUIWindow &win)
     for (int x = 0; x < screen.dimx(); ++x)
         if (screen.CellAt(x, 1).character == "─") rule_cells++;
     Check(rule_cells < kW / 2, "tab 带下方没有分隔横线 (实测 " + std::to_string(rule_cells) + " 格)");
+
+    // Drive the session-navigation keymap actions with two tabs present. Ctrl+N/P resolve to
+    // session.next/prev and Ctrl+W to session.close; each sends a command through the actor.
+    // Assert the keys are consumed (they are window-level, not left to the input box).
+    Check(win.OnEvent(::ftxui::Event::CtrlN), "Ctrl+N (next session) is consumed");
+    Check(win.OnEvent(::ftxui::Event::CtrlP), "Ctrl+P (prev session) is consumed");
+    Check(win.OnEvent(::ftxui::Event::CtrlW), "Ctrl+W (close session) is consumed");
 }
 
 // A running session uses the busy glyph with a breathing colour instead of the idle glyph.

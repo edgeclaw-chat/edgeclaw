@@ -12,29 +12,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* No kernel sandbox backend yet (see src/sandbox: Landlock/seccomp/BPF and Seatbelt are
- * POSIX mechanisms). Windows spawns powershell.exe: -Command takes the rest of the line,
- * and -NonInteractive keeps a prompt from waiting on a console nobody is watching. */
-/* The prologue that makes PowerShell's output UTF-8. Three statements, one broken boundary
- * each -- and all three are needed, they are not belt and braces:
- *
- *  1. [Console]::OutputEncoding -- PS's own text, and the console code page (so a cmd
- *                                 built-in child inherits the fix too: measured);
- *  2. $OutputEncoding           -- what PS uses when it pipes TO a native program. Its
- *                                 default is us-ascii, which silently DROPS non-ASCII;
- *  3. $PSDefaultParameterValues -- the implicit -Encoding of Get-Content / Set-Content /
- *                                 Out-File. Without it `Get-Content f | Select-String 匹配`
- *                                 answers "no match" on a file that contains it: a WRONG
- *                                 ANSWER, not a display artefact. Deliberately these three
- *                                 named cmdlets and NOT '*:Encoding', which would also move
- *                                 Export-Csv / ConvertTo-Json under the user's feet.
- *
- * UTF8Encoding::new($false) rather than [Text.Encoding]::UTF8: the latter's encoder emits a
- * preamble, and a BOM in front of every tool result is not something to depend on NOT
- * happening. It ends with ';' so the command line can be appended to it as-is.
- *
- * -NoProfile in the head below is about TIMING, not about cleaning up: a profile that writes
- * anything to stdout runs BEFORE the prologue and pins the very encoding we are setting. */
 #define EDC_PS_PROLOGUE                                                                                \
     "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);"                                      \
     "$OutputEncoding=[Console]::OutputEncoding;"                                                       \
@@ -45,8 +22,6 @@
 static const char *const k_shell_argv_head[] = {"powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                                                 NULL};
 
-/* The shell tool sizes its spawn vector from EDC_SHELL_ARGV_HEAD_MAX, so a head that grows past
- * it is a compile error HERE instead of an overflow there. */
 _Static_assert(sizeof(k_shell_argv_head) / sizeof(k_shell_argv_head[0]) - 1 <= EDC_SHELL_ARGV_HEAD_MAX,
                "raise EDC_SHELL_ARGV_HEAD_MAX (edc_platform.h): the spawn vector is sized from it");
 
@@ -62,7 +37,7 @@ enum edc_lock_result edc_platform_lock_memory(void *addr, size_t len)
 {
     (void)addr;
     (void)len;
-    return EDC_LOCK_UNSUPPORTED; /* no mlock: the key is not pinned, only kept in memory */
+    return EDC_LOCK_UNSUPPORTED;
 }
 
 void edc_platform_unlock_memory(void *addr, size_t len)
@@ -73,7 +48,7 @@ void edc_platform_unlock_memory(void *addr, size_t len)
 
 void edc_platform_kill_process_group(int64_t pid)
 {
-    (void)pid; /* no process groups here; the caller terminates the child itself */
+    (void)pid;
 }
 
 unsigned int edc_platform_ansi_codepage(void)
@@ -83,13 +58,9 @@ unsigned int edc_platform_ansi_codepage(void)
 
 bool edc_platform_bom_is_metadata(void)
 {
-    /* Everything on this side writes UTF-8 with a BOM: Set-Content, Out-File and `>` (the last
-     * two since the prologue), and most Windows editors. */
     return true;
 }
 
-/* A buffer that grows as lines are appended. Local on purpose: this file is the one that must
- * NOT grow dependencies (see the header), so it does not borrow sds. */
 struct edc_outbuf
 {
     char *p;
@@ -116,9 +87,6 @@ static bool outbuf_append(struct edc_outbuf *o, const char *p, size_t n)
     return true;
 }
 
-/* A line that is neither UTF-8 nor legal in the code page: binary, or a character cut in half
- * by the capture cap. Keep what is ASCII and put one U+FFFD where a sequence should have
- * started, so the result is valid UTF-8 and the damage is VISIBLE instead of plausible. */
 static bool outbuf_append_repaired(struct edc_outbuf *o, const char *p, size_t n)
 {
     static const char replacement[] = "\xEF\xBF\xBD"; /* U+FFFD */
@@ -142,9 +110,6 @@ static bool outbuf_append_repaired(struct edc_outbuf *o, const char *p, size_t n
     return true;
 }
 
-/* One line that is not UTF-8, transcoded from the ANSI code page. MB_ERR_INVALID_CHARS is what
- * separates "a line of GBK" from "a line of bytes that is neither": a byte sequence that is not
- * legal in the code page fails here instead of being mapped to something plausible. */
 static bool outbuf_append_ansi_line(struct edc_outbuf *o, const char *line, size_t len)
 {
     int wide_len = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, line, (int)len, NULL, 0);
@@ -164,7 +129,6 @@ static bool outbuf_append_ansi_line(struct edc_outbuf *o, const char *line, size
             char *utf8 = malloc((size_t)utf8_len);
             if (utf8)
             {
-                /* The line keeps its '\n': it is ASCII, so the round trip preserves it. */
                 if (WideCharToMultiByte(CP_UTF8, 0, wide, wide_len, utf8, utf8_len, NULL, NULL) == utf8_len)
                     ok = outbuf_append(o, utf8, (size_t)utf8_len);
                 free(utf8);
@@ -184,8 +148,6 @@ char *edc_platform_output_to_utf8(const char *buf, size_t len, size_t *out_len, 
     if (!buf || len == 0)
         return NULL;
 
-    /* Most output is ASCII, and a buffer with no byte >= 0x80 is valid UTF-8 by construction:
-     * the decoder never runs for it, and it is the common case. */
     bool maybe_not_utf8 = false;
     for (size_t i = 0; i < len; i++)
     {
@@ -204,7 +166,7 @@ char *edc_platform_output_to_utf8(const char *buf, size_t len, size_t *out_len, 
     while (i < len)
     {
         const char *nl = memchr(buf + i, '\n', len - i);
-        size_t end = nl ? (size_t)(nl - buf) + 1 : len; /* the line KEEPS its '\n' */
+        size_t end = nl ? (size_t)(nl - buf) + 1 : len;
         size_t line_len = end - i;
 
         bool ok;
@@ -230,7 +192,7 @@ char *edc_platform_output_to_utf8(const char *buf, size_t len, size_t *out_len, 
     if (converted == 0)
     {
         free(o.p);
-        return NULL; /* everything was already UTF-8: nothing to say */
+        return NULL;
     }
     if (out_len)
         *out_len = o.len;
@@ -247,8 +209,6 @@ char *edc_platform_output_to_utf8(const char *buf, size_t len, size_t *out_len, 
 
 static const char *const k_shell_argv_head[] = {"sh", "-c", NULL};
 
-/* Compile-time only (no runtime effect on this branch): keeps this head and the spawn vector
- * the shell tool sizes from EDC_SHELL_ARGV_HEAD_MAX provably in agreement. */
 _Static_assert(sizeof(k_shell_argv_head) / sizeof(k_shell_argv_head[0]) - 1 <= EDC_SHELL_ARGV_HEAD_MAX,
                "raise EDC_SHELL_ARGV_HEAD_MAX (edc_platform.h): the spawn vector is sized from it");
 
@@ -256,13 +216,11 @@ static const struct edc_platform_caps k_caps = {
 #if defined(__linux__) || defined(__APPLE__)
     .kernel_sandbox = true,
 #else
-    .kernel_sandbox = false, /* no backend for this system yet */
+    .kernel_sandbox = false,
 #endif
     .spawn_mode = EDC_SPAWN_DETACH,
     .shell_file = "/bin/sh",
     .shell_argv_head = k_shell_argv_head,
-    /* sh -c has no encoding layer of its own: the bytes a command writes are the bytes we
-     * read, and they are already UTF-8. Nothing to put in front of the command line. */
     .shell_prologue = NULL,
 };
 
@@ -282,12 +240,6 @@ void edc_platform_kill_process_group(int64_t pid)
         kill(-(pid_t)pid, SIGKILL);
 }
 
-/* A command's bytes are already what the caller wants here, and nothing converts them:
- * returning NULL IS the platform's answer, so the call site needs one check and no #ifdef.
- * Note what this deliberately does NOT do -- it does not validate. Piping a binary file
- * through `cat`, or running a tool that still emits GBK, must keep returning those exact
- * bytes; a "helpful" validation pass here would turn them into a field of U+FFFD, which is a
- * behaviour change, not a bug fix. */
 char *edc_platform_output_to_utf8(const char *buf, size_t len, size_t *out_len, size_t *converted_lines)
 {
     (void)buf;
@@ -301,12 +253,12 @@ char *edc_platform_output_to_utf8(const char *buf, size_t len, size_t *out_len, 
 
 unsigned int edc_platform_ansi_codepage(void)
 {
-    return 0; /* no code page to name: nothing is converted on this platform */
+    return 0;
 }
 
 bool edc_platform_bom_is_metadata(void)
 {
-    return false; /* a BOM is just bytes here, and nothing on this side writes one */
+    return false;
 }
 #endif
 

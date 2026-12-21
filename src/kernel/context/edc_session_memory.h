@@ -16,14 +16,6 @@ struct edc_task;
 struct edc_task_group;
 struct edc_fold_scope;
 
-/* L2: session-level memory, in two halves with one writer each.
- *  - the EVENT TABLE is a change log with a monotonic seq. It injects nothing: each task keeps a
- *    watermark (task->memo_seen_seq) and request assembly takes the difference as a tail patch.
- *  - the ENTRY TABLE is index + detail. Nothing of it is resident in a request: the head carries
- *    only a constant hint, the index comes on demand and the detail via memory_get.
- * Invariants: seq increases monotonically and is NEVER reused; L2 has no watermark of its own --
- * the trigger is "a fold landed" and the input is the just-landed group memory, serialized with
- * L1 by a dependency edge so the same material never runs twice. */
 enum edc_memo_event_kind
 {
     EDC_MEMO_CREATED,
@@ -39,33 +31,26 @@ enum edc_memo_event_kind
 
 struct edc_memo_event
 {
-    uint64_t seq;   /* the authoritative order; never reused */
-    uint64_t ts;    /* epoch seconds, 0 = unknown (an old archive). May drift -- seq orders, not this */
+    uint64_t seq;
+    uint64_t ts;
     char *entry_id;
     enum edc_memo_event_kind kind;
     char *title;
     char *summary;
-    /* EDC_MEMO_F_* bits, computed inside the mutator while it still holds the old value, so no
-     * caller can forget to pass it. 0 = an old archive (unknown): render the plain way. */
     uint32_t changed;
 };
 
-/* The resident INDEX row. `detail` is not here: it lives only in memo_entries.detail and is read on
- * demand by memory_get / update-compare. */
 struct edc_memo_entry
 {
     char *id;
     char *title;
-    char *summary;     /* clipped for the index */
-    char *sources;     /* origin: group id / completion_seq range covered (audit) */
-    char *proposed_by; /* who proposed it (NULL for the curator) */
+    char *summary;
+    char *sources;
+    char *proposed_by;
     uint64_t created_seq;
-    uint64_t updated_seq; /* the authoritative "rev" for optimistic concurrency */
-    uint64_t created_at;  /* epoch seconds; 0 = unknown (an old archive) */
+    uint64_t updated_seq;
+    uint64_t created_at;
     uint64_t updated_at;
-    /* Two INDEPENDENT usage signals, written only by reads, so extract/curation can be tuned with
-     * data. get_count = memory_get read the DETAIL; search_count = memory_search matched it. A plain
-     * memory_list counts as neither. */
     uint64_t get_count;
     uint64_t search_count;
     bool superseded;
@@ -80,35 +65,24 @@ struct edc_session_memory
     struct edc_memo_entry *entries;
     size_t entry_count, entry_cap;
 
-    uint64_t next_seq;      /* next seq to assign (0 = no events yet) */
-    uint64_t next_entry_id; /* id = "m<n>", never reused */
-    uint64_t pruned_before; /* events with seq <= this are gone (advanced by trim_events) */
-    int fail_count;         /* consecutive failures, in-memory only */
-    /* The entry count the last compaction started at: a compaction that could not get under the cap
-     * must not immediately start another, so the trigger only fires again once the memory GROWS. */
+    uint64_t next_seq;
+    uint64_t next_entry_id;
+    uint64_t pruned_before;
+    int fail_count;
     size_t compact_at_entries;
 };
 
 extern const char *edc_memo_event_kind_name(enum edc_memo_event_kind kind);
 extern enum edc_memo_event_kind edc_memo_event_classify_kind(const char *name);
 
-/* Output cap for a curation call and cap on total entries (an over-cap batch is rejected WHOLE --
- * better to record nothing than let the index run away). 8192 proved too tight: the output was
- * truncated by length and the whole batch was dropped, invisibly. */
 #define EDC_SESSION_MEMORY_MAX_TOKENS 32768
 #define EDC_SESSION_MEMORY_MAX_ENTRIES 200
 
-/* The log is a change FEED, not the knowledge, so it is trimmed to KEEP_EVENTS on the write path
- * whenever it passes TRIM_EVENTS -- a threshold at a natural boundary, not a timer. The ENTRY table
- * is bounded differently, by the compaction task. */
 #define EDC_SESSION_MEMORY_TRIM_EVENTS 512
 #define EDC_SESSION_MEMORY_KEEP_EVENTS 256
 
 #define EDC_SESSION_MEMORY_COMPACT_ENTRIES EDC_SESSION_MEMORY_MAX_ENTRIES
 
-/* Deliberately well below the trigger cap: without a number the model stops at the first size under
- * the cap (201 -> 196) and the table sawtooths back after a handful of entries. Aiming at ~50%
- * makes every compaction a long-lived shrink. The cap stays a hard ceiling; this is the target. */
 #define EDC_SESSION_MEMORY_COMPACT_TARGET 100
 
 extern struct edc_session_memory *edc_session_memory_new(void);
@@ -182,11 +156,6 @@ extern enum edc_memo_write_result edc_session_memory_update(struct edc_session_m
                                                             const char *title, const char *summary, const char *detail,
                                                             uint64_t expected_rev, uint64_t *out_rev);
 
-/* Retire / delete a batch atomically. When `expected_revs` is non-NULL it must point to n revs
- * (one per id, the `updated_seq` the caller read); EVERY entry must still match its rev or the
- * whole batch is refused. Pass NULL to skip the version check (in-memory callers that own the
- * store). Returns false on any unknown id or rev conflict, with nothing changed. `out_conflict`
- * (optional) names the first id whose rev did not match, for a useful tool error. */
 extern bool edc_session_memory_supersede(struct edc_session_memory *m, const char *const *ids, size_t n,
                                          const uint64_t *expected_revs, const char **out_conflict);
 

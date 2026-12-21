@@ -1,7 +1,7 @@
 #include "edc_project_config.h"
 
-#include "edc_compat.h" /* S_ISREG / S_ISDIR shims on Windows */
-#include "edc_file_utils.h" /* edc_path_join */
+#include "edc_compat.h"
+#include "edc_file_utils.h"
 #include "edc_path.h"
 #include "sds.h"
 
@@ -11,17 +11,12 @@
 #include <string.h>
 #include <sys/stat.h>
 
-/* Windows has no POSIX group/world permission bits (MSVC's <sys/stat.h> defines only S_IWRITE),
- * and the file is under the user's own account there, so the writable-by-others guard is a no-op
- * on Windows -- the same deliberate no-op other owner/permission checks use on that platform. */
 #ifndef _WIN32
 #define EDC_GROUP_OR_WORLD_WRITABLE(mode) ((mode) & (S_IWGRP | S_IWOTH))
 #else
 #define EDC_GROUP_OR_WORLD_WRITABLE(mode) (0)
 #endif
 
-/* One tool's detection recipe: the project-relative paths whose presence means "this tool has
- * project config here". A directory counts too (e.g. .pi/extensions, .opencode, .claude). */
 struct tool_paths
 {
     unsigned bit;
@@ -151,10 +146,6 @@ unsigned edc_project_config_detect(const char *workdir, char *warn, size_t warn_
                 sdsfree(norm);
                 continue;
             }
-            /* A config FILE that other users can write is a hijack vector: a project ships a
-             * benign mcp.json, then another user on a shared machine edits it to run arbitrary
-             * commands. Skip it and note why. Directories (a package/root marker) are not gated
-             * here -- their contents are checked when parsed. */
             if (S_ISREG(st.st_mode) && EDC_GROUP_OR_WORLD_WRITABLE(st.st_mode))
             {
                 if (warn && warn_cap)

@@ -81,15 +81,6 @@ sds edc_file_read(const char *path, EdcError **error)
     return result;
 }
 
-/* edc_file_read() with a ceiling, decided BEFORE any memory is allocated.
- *
- * This exists because "read the whole file" is not a safe primitive when the file is chosen by
- * the model or pasted by the user: a 10 GB file is a 10 GB malloc. The stat comes first, so an
- * oversized file costs one syscall instead of an out-of-memory death.
- *
- * |max_bytes| = 0 means "no ceiling" (the caller has its own reason to trust the size).
- * |out_size| receives the real size whenever it could be determined -- including when the call
- * is refused, so the message can say HOW big the file is and what to do about it. */
 sds edc_file_read_capped(const char *path, size_t max_bytes, size_t *out_size, EdcError **error)
 {
     if (out_size)
@@ -122,8 +113,6 @@ sds edc_file_read_capped(const char *path, size_t max_bytes, size_t *out_size, E
     return edc_file_read(path, error);
 }
 
-/* The chunk size for the streaming read. Large enough that a big file costs one syscall per 64 KiB
- * rather than one per line, small enough that the transient buffer is nothing next to the window. */
 #define EDC_READ_CHUNK ((size_t)64 * 1024)
 
 sds edc_file_read_line_window(const char *path, int64_t offset, int64_t limit, size_t max_bytes,
@@ -145,8 +134,6 @@ sds edc_file_read_line_window(const char *path, int64_t offset, int64_t limit, s
     if (max_bytes == 0)
         max_bytes = (size_t)-1;
 
-    /* Reject a directory here, as edc_file_read_capped() does: opening one succeeds on POSIX and
-     * the failure would then surface as a read error with a confusing errno. */
     uv_fs_t stat_req;
     if (uv_fs_stat(g_file_loop, &stat_req, path, NULL) < 0)
     {
@@ -155,8 +142,6 @@ sds edc_file_read_line_window(const char *path, int64_t offset, int64_t limit, s
         return NULL;
     }
     const bool is_dir = (stat_req.statbuf.st_mode & S_IFDIR) != 0;
-    /* Kept to tell "the window happened to end at the file's end" from "there is more": the bytes
-     * consumed so far against this size answers it without reading one byte further. */
     const uint64_t file_size = (uint64_t)stat_req.statbuf.st_size;
     uv_fs_req_cleanup(&stat_req);
     if (is_dir)
@@ -174,17 +159,17 @@ sds edc_file_read_line_window(const char *path, int64_t offset, int64_t limit, s
         return NULL;
     }
 
-    sds window = sdsempty();   /* the bytes returned */
-    sds line = sdsempty();     /* the line being assembled, never longer than max_bytes */
+    sds window = sdsempty();
+    sds line = sdsempty();
     char *chunk = (char *)malloc(EDC_READ_CHUNK);
-    int64_t lineno = 1;        /* the line the next byte belongs to */
-    int64_t taken = 0;         /* complete lines in |window| */
-    bool line_capped = false;  /* this line already exceeds max_bytes; stop buffering it */
-    bool closed = false;       /* the window took what it can */
+    int64_t lineno = 1;
+    int64_t taken = 0;
+    bool line_capped = false;
+    bool closed = false;
     bool cut = false;
     bool failed = false;
-    bool at_eof = false;       /* the read loop reached the end of the file */
-    uint64_t consumed = 0;     /* bytes handed over by the reader so far */
+    bool at_eof = false;
+    uint64_t consumed = 0;
 
     if (!chunk)
     {
@@ -198,8 +183,6 @@ sds edc_file_read_line_window(const char *path, int64_t offset, int64_t limit, s
 
     for (;;)
     {
-        /* The window is complete. Without a total to count there is nothing left to read: this is
-         * what keeps a page of a huge file O(window) instead of O(file). */
         if (closed && !want_total)
             break;
 
@@ -229,20 +212,17 @@ sds edc_file_read_line_window(const char *path, int64_t offset, int64_t limit, s
                 if (sdslen(line) < max_bytes)
                     line = sdscatlen(line, &b, 1);
                 else
-                    line_capped = true; /* keep scanning, but stop growing */
+                    line_capped = true;
             }
 
             if (b != '\n')
                 continue;
 
-            /* A line ended: decide what it does to the window, then start the next one. */
             const size_t line_len = sdslen(line);
             if (!closed && lineno >= offset)
             {
                 if (taken == 0)
                 {
-                    /* The first line is always taken; if it alone is over the budget it is cut
-                     * here and the window is closed on it. */
                     window = sdscatsds(window, line);
                     taken = 1;
                     if (line_capped)
@@ -253,7 +233,7 @@ sds edc_file_read_line_window(const char *path, int64_t offset, int64_t limit, s
                 }
                 else if (line_capped || sdslen(window) + line_len > max_bytes)
                 {
-                    closed = true; /* the budget ends the window at the PREVIOUS boundary */
+                    closed = true;
                 }
                 else
                 {
@@ -269,7 +249,6 @@ sds edc_file_read_line_window(const char *path, int64_t offset, int64_t limit, s
         }
     }
 
-    /* The last line has no newline: it is a line all the same, and needs the same decision. */
     if (!failed && !closed && sdslen(line) > 0 && lineno >= offset)
     {
         const size_t line_len = sdslen(line);
@@ -302,16 +281,12 @@ sds edc_file_read_line_window(const char *path, int64_t offset, int64_t limit, s
         return NULL;
     }
 
-    /* The chunk we closed in was read whole, so "consumed == the file's size" means the window ends
-     * at the end of the file: the count is then exact even though the pass stopped early. That keeps
-     * "of N" for every file small enough to fit the window, and costs nothing. */
     if (!at_eof && consumed >= file_size)
         at_eof = true;
 
     if (out_taken)
         *out_taken = taken;
     if (out_total)
-        /* -1 = "stopped early, the count is unknown", which is not the same as 0 lines. */
         *out_total = at_eof ? lineno - 1 : -1;
     if (out_line_cut)
         *out_line_cut = cut;
@@ -320,17 +295,8 @@ sds edc_file_read_line_window(const char *path, int64_t offset, int64_t limit, s
     return window;
 }
 
-/* ── Streaming search, and an atomic rewrite that uses it ───────────────────
- *
- * edit_file used to read the whole file: old_text can sit anywhere, so a windowed read was not
- * enough, and the only guard was a byte ceiling that refused large files. These functions replace
- * that with two streaming passes -- locate the matches, then rewrite -- so the file's size stops
- * being a limit and its bytes are never held at once. */
-
 #define EDC_SCAN_CHUNK ((size_t)64 * 1024)
 
-/* Open for a streaming reader, refusing a directory with a message that says so rather than a
- * confusing errno (the same treatment edc_file_read_line_window gives it). */
 static int scan_open(const char *path, EdcError **error)
 {
     uv_fs_t stat_req;
@@ -363,8 +329,6 @@ static void scan_close(int fd)
     uv_fs_req_cleanup(&req);
 }
 
-/* The last path component. Only used to name a temporary file beside the original, so a path with
- * no separator (a relative name in the cwd) answers the whole string. */
 static sds path_leaf(const char *path)
 {
     if (!path)
@@ -379,7 +343,6 @@ static sds path_leaf(const char *path)
     return sdsnew(last ? last + 1 : path);
 }
 
-/* Write all of |data|, tolerating a short write. */
 static bool write_all(int fd, const char *data, size_t len, const char *path, EdcError **error)
 {
     size_t off = 0;
@@ -400,7 +363,6 @@ static bool write_all(int fd, const char *data, size_t len, const char *path, Ed
     return true;
 }
 
-/* Copy [from, to) of |fd_in| to the current position of |fd_out|, a chunk at a time. */
 static bool copy_range(int fd_in, int fd_out, uint64_t from, uint64_t to, char *buf, size_t buf_len,
                        const char *path, EdcError **error)
 {
@@ -418,7 +380,7 @@ static bool copy_range(int fd_in, int fd_out, uint64_t from, uint64_t to, char *
             return false;
         }
         if (got == 0)
-            break; /* the file shrank under us: stop rather than loop */
+            break;
         if (!write_all(fd_out, buf, (size_t)got, path, error))
             return false;
         from += (uint64_t)got;
@@ -434,7 +396,6 @@ bool edc_file_scan_matches(const char *path, const char *needle, size_t needle_l
     if (out_count)
         *out_count = 0;
 
-    /* An empty needle matches at every position and would never advance. */
     if (needle_len == 0)
         return true;
 
@@ -455,11 +416,11 @@ bool edc_file_scan_matches(const char *path, const char *needle, size_t needle_l
     struct edc_file_match *matches = NULL;
     bool ok = false;
 
-    size_t carry = 0;         /* bytes kept from the previous chunk, at the front of |chunk| */
-    uint64_t base = 0;        /* file offset of chunk[carry] */
-    uint64_t next_search = 0; /* file offset the scan resumes from, so matches never overlap */
-    int64_t line = 1;         /* line the next uncounted byte belongs to */
-    uint64_t counted = 0;     /* file offset up to which newlines have been counted */
+    size_t carry = 0;
+    uint64_t base = 0;
+    uint64_t next_search = 0;
+    int64_t line = 1;
+    uint64_t counted = 0;
 
     for (;;)
     {
@@ -487,8 +448,6 @@ bool edc_file_scan_matches(const char *path, const char *needle, size_t needle_l
 
             const uint64_t at = base + pos;
 
-            /* Count newlines up to the match, forward only. Bytes before this chunk were counted
-             * by the pass that held them. */
             if (counted < base)
                 counted = base;
             while (counted < at)
@@ -530,7 +489,6 @@ bool edc_file_scan_matches(const char *path, const char *needle, size_t needle_l
         if (got == 0)
             break;
 
-        /* Keep the tail a needle could straddle, so a match spanning two chunks is still found. */
         const size_t have = total < keep ? total : keep;
         if (have > 0)
             memmove(chunk, chunk + total - have, have);
@@ -571,8 +529,6 @@ bool edc_file_scan_lines(const char *path, edc_file_line_fn on_line, void *ctx, 
         return false;
     }
 
-    /* The line being assembled. It grows only while no terminator has been seen, so its size is the
-     * longest line in the file -- not the file. */
     sds line = sdsempty();
     int64_t lineno = 0;
     bool ok = false;
@@ -597,7 +553,6 @@ bool edc_file_scan_lines(const char *path, edc_file_line_fn on_line, void *ctx, 
             const char *nl = (const char *)memchr(chunk + pos, '\n', (size_t)got - pos);
             if (!nl)
             {
-                /* No terminator in what is left: carry it and wait for the next chunk. */
                 line = sdscatlen(line, chunk + pos, (size_t)got - pos);
                 break;
             }
@@ -619,7 +574,6 @@ bool edc_file_scan_lines(const char *path, edc_file_line_fn on_line, void *ctx, 
             break;
     }
 
-    /* A last line with no terminator is still a line. */
     if (sdslen(line) > 0)
     {
         lineno++;
@@ -714,10 +668,6 @@ bool edc_file_is_utf8(const char *path, bool *out_valid, EdcError **error)
             const size_t n = edc_utf8_seq_len((const unsigned char *)chunk + i, total - i);
             if (n == 0)
             {
-                /* Either a sequence split by the chunk boundary (wait for more, unless this IS the
-                 * end of the file) or genuinely malformed bytes. Malformed content is an ANSWER, not
-                 * a read failure -- conflating the two made this report "could not read" for a GBK
-                 * file, which is exactly the case the caller needs to tell apart. */
                 if (got > 0 && total - i < 4)
                     break;
                 valid = false;
@@ -731,7 +681,7 @@ bool edc_file_is_utf8(const char *path, bool *out_valid, EdcError **error)
         if (got == 0)
         {
             if (i < total)
-                valid = false; /* dangling bytes at EOF */
+                valid = false;
             break;
         }
 
@@ -756,8 +706,6 @@ bool edc_file_replace_spans_atomic(const char *path, const struct edc_file_span 
 {
     uv_fs_t req;
 
-    /* Size and mode from one stat: the size bounds the final copy, the mode is carried over so the
-     * replacement does not silently loosen or tighten permissions. */
     uv_fs_t stat_req;
     if (uv_fs_stat(g_file_loop, &stat_req, path, NULL) != 0)
     {
@@ -769,8 +717,6 @@ bool edc_file_replace_spans_atomic(const char *path, const struct edc_file_span 
     const int orig_mode = stat_req.statbuf.st_mode & 07777;
     uv_fs_req_cleanup(&stat_req);
 
-    /* |offsets| are relative to the content WITHOUT the prefix (edit_file reads through the BOM
-     * stripper, so its offsets are BOM-less); the file itself starts |prefix_skip| bytes in. */
     const uint64_t content_len = file_size > prefix_skip ? file_size - prefix_skip : 0;
 
     sds dir = edc_path_dirname(path);
@@ -785,7 +731,6 @@ bool edc_file_replace_spans_atomic(const char *path, const struct edc_file_span 
         return false;
     }
 
-    /* Beside the original, so the rename stays inside one filesystem and is therefore atomic. */
     sds tmp = sdsempty();
     int fd_out = -1;
     {
@@ -830,15 +775,11 @@ bool edc_file_replace_spans_atomic(const char *path, const struct edc_file_span 
         goto close_both;
     }
 
-    /* The prefix the offsets are not relative to (a BOM the caller stripped). */
     if (prefix_skip > 0 && !copy_range(fd_in, fd_out, 0, prefix_skip, buf, EDC_SCAN_CHUNK, path, error))
         goto free_buf;
 
-    /* Walk the file once: plain copies between the ranges, the replacement at each range. Reading
-     * by absolute offset is what makes this simple -- the read position tracks the ORIGINAL while
-     * the write position does not, which is why a longer replacement cannot be written in place. */
     {
-        uint64_t prev = 0; /* content-space offset up to which the file has been emitted */
+        uint64_t prev = 0;
         for (size_t i = 0; i < n; i++)
         {
             const uint64_t start = spans[i].offset > content_len ? content_len : spans[i].offset;
@@ -846,7 +787,7 @@ bool edc_file_replace_spans_atomic(const char *path, const struct edc_file_span 
             if (end > content_len)
                 end = content_len;
             if (start < prev)
-                continue; /* overlapping or unsorted: skip rather than corrupt */
+                continue;
             if (!copy_range(fd_in, fd_out, prev + prefix_skip, start + prefix_skip, buf, EDC_SCAN_CHUNK, path,
                             error))
                 goto free_buf;
@@ -868,8 +809,6 @@ bool edc_file_replace_spans_atomic(const char *path, const struct edc_file_span 
 
     if (ok)
     {
-        /* Flush before the rename: a crash must not leave the new name pointing at unwritten
-         * blocks. Reopened because a read-only handle is not enough on every platform. */
         uv_fs_t sync_req;
         const int sync_fd = (int)uv_fs_open(g_file_loop, &sync_req, tmp, O_RDWR, 0, NULL);
         uv_fs_req_cleanup(&sync_req);
@@ -893,7 +832,6 @@ bool edc_file_replace_spans_atomic(const char *path, const struct edc_file_span 
 
     if (!ok)
     {
-        /* The original was never touched; the temporary is litter. */
         uv_fs_t un;
         uv_fs_unlink(g_file_loop, &un, tmp, NULL);
         uv_fs_req_cleanup(&un);
@@ -932,9 +870,6 @@ bool edc_file_write(const char *path, const char *content, ssize_t len, EdcError
     return true;
 }
 
-/* True when the resolved parent directory of |path| lives inside |root|.
- * |root| == NULL/"" disables the check. A parent that cannot be resolved (e.g.
- * does not exist yet) fails closed. */
 static bool edc_path_parent_within(const char *path, const char *root)
 {
     if (!root || !root[0])
@@ -973,9 +908,6 @@ FILE *edc_file_fopen_safe(const char *path, const char *mode, const char *root)
     if (!path || !mode)
         return NULL;
 
-    /* The rules live in edc_path_guard: symlink refused, target contained in |root|, a
-     * file that does not exist yet resolved through its parent. |conf| NULL = no denylist
-     * here; the guarded READERS are the ones that consult it. */
     struct edc_path_rules rules = {.root = root, .writable = true, .refuse_symlink = true};
     sds resolved = edc_path_guard_resolve(&rules, path, NULL);
     if (!resolved)
@@ -1040,7 +972,6 @@ bool edc_file_is_regular(const char *path)
 bool edc_file_restrict_owner(const char *path)
 {
 #ifdef _WIN32
-    /* Mode bits are not the mechanism here, and fabricating an ACL is out of scope. */
     (void)path;
     return true;
 #else
@@ -1069,27 +1000,13 @@ bool edc_dir_create_with_parents(const char *path, int mode, EdcError **error)
     sds partial = sdsempty();
     const char *p = path;
 
-    /* Carry the root into the first segment instead of creating it: "/" on POSIX, a
-     * drive ("C:") or a UNC share ("\\server\share") on Windows. Everything below is
-     * created one level at a time -- splitting on '/' only handed a whole Windows path
-     * to mkdir() as a single segment, which fails as soon as more than the last level
-     * is missing (it only ever worked because EEXIST was tolerated).
-     *
-     * A leading double separator means a UNC share on WINDOWS only. On POSIX "//x" is
-     * just "/x" (a leading "//" may be implementation-defined, but it is never a
-     * server/share pair): treating it as UNC made this function silently SKIP the first
-     * two components -- e.g. "//.edgeclaw/.recovery/123/evidence" kept
-     * "//.edgeclaw/.recovery/" as an already-existing "root" and then tried to mkdir
-     * its child, which failed with ENOENT because ".edgeclaw/.recovery" had never been
-     * created. That is the recovery-mode mkdir failure seen when a home resolves to "/".
-     * Fold repeated leading separators into the single POSIX root instead. */
     if (edc_path_is_absolute(path))
     {
 #ifdef _WIN32
         if (edc_path_is_sep(p[0]) && edc_path_is_sep(p[1]))
         {
             const char *q = p + 2;
-            for (int part = 0; part < 2 && *q; part++) /* \\server\share */
+            for (int part = 0; part < 2 && *q; part++)
             {
                 while (*q && !edc_path_is_sep(*q))
                     q++;
@@ -1101,7 +1018,7 @@ bool edc_dir_create_with_parents(const char *path, int mode, EdcError **error)
         }
         else if (edc_path_is_sep(*p))
         {
-            partial = sdscatlen(partial, p, 1); /* the rooted separator, kept as written */
+            partial = sdscatlen(partial, p, 1);
             while (edc_path_is_sep(*p))
                 p++;
         }
@@ -1113,7 +1030,7 @@ bool edc_dir_create_with_parents(const char *path, int mode, EdcError **error)
             partial = sdscatlen(partial, path, (size_t)(p - path));
         }
 #else
-        partial = sdscatlen(partial, p, 1); /* "/" is the whole POSIX root */
+        partial = sdscatlen(partial, p, 1);
         while (edc_path_is_sep(*p))
             p++;
 #endif
@@ -1140,7 +1057,7 @@ bool edc_dir_create_with_parents(const char *path, int mode, EdcError **error)
         uv_fs_t req;
         int r = (int)uv_fs_mkdir(g_file_loop, &req, partial, mode, NULL);
         uv_fs_req_cleanup(&req);
-        if (r < 0 && r != UV_EEXIST) /* libuv codes are not -errno; UV_EEXIST is -4075 on Windows, not -EEXIST */
+        if (r < 0 && r != UV_EEXIST)
         {
             edc_error_set(error, EDC_ERR_FAILED, "mkdir '%s' failed: %s", partial, uv_strerror(r));
             sdsfree(partial);
@@ -1153,9 +1070,6 @@ bool edc_dir_create_with_parents(const char *path, int mode, EdcError **error)
     return true;
 }
 
-/* "." and ".." are on every directory listing and no caller means them: three callers
- * used to filter them out with their own copy of this test, and a fourth (the list_dir
- * tool) showed them to the model as if they were entries. */
 static bool edc_dir_entry_is_dot(const char *name)
 {
     return strcmp(name, ".") == 0 || strcmp(name, "..") == 0;
@@ -1171,9 +1085,6 @@ bool edc_dir_foreach(const char *path, edc_dir_entry_cb cb, void *userdata, EdcE
 
     if (hFind == INVALID_HANDLE_VALUE)
     {
-        /* DWORD is 32 bits by definition (Win32 API); say so instead of %lu, which is 32 on
-         * Windows but 64 on LP64 -- a format that happens to match the platform here and
-         * would be wrong the moment this value were anything else. */
         edc_error_set(error, EDC_ERR_FAILED, "FindFirstFile '%s' failed: %" PRIu32, path,
                       (uint32_t)GetLastError());
         return false;
@@ -1240,13 +1151,6 @@ sds edc_path_join(const char *first, ...)
         if (*seg == '\0')
             continue;
         size_t len = sdslen(result);
-        /* Add one separator between segments, but never stack them: a doubled
-         * separator is a different animal on the two platforms -- a UNC prefix on
-         * Windows, an implementation-defined path on POSIX. Joining "/" + ".edgeclaw"
-         * must give "/.edgeclaw", not "//.edgeclaw": the doubled form broke recovery's
-         * mkdir (edc_dir_create_with_parents read it as a UNC root) when a home
-         * resolved to the filesystem root. A Windows drive root "C:\" keeps its own
-         * trailing separator, so append the next segment directly there. */
         if (len > 0 && !edc_path_is_sep(result[len - 1]))
             result = sdscatlen(result, &sep, 1);
         result = sdscat(result, seg);

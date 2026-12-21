@@ -27,8 +27,6 @@ int edc_version_banner(char *buf, size_t cap)
 
 const char *edc_platform(void)
 {
-    /* Spelled the way the release tarballs are (edgeclaw_aarch64_linux.tar.gz), so a
-     * version report and a download page use the same words. */
 #if defined(_WIN32)
 #if defined(_M_ARM64) || defined(__aarch64__)
     return "windows/arm64";
@@ -74,11 +72,6 @@ void edc_version_print(int schema_version, FILE *out)
     fprintf(out, "platform %s\n", edc_platform());
 }
 
-/* Every line here earns its place by being something a first-time user would otherwise
- * have to read the manual to learn, or by being the answer to a question the program
- * currently answers with silence. Deliberately not a flag dump: the full list is /help. */
-/* Everything below `--help` shares two closing lines: where the manual is, and where the
- * log is. Those two are true for every frontend and are exactly what a stuck user needs. */
 static void usage_tail(FILE *out)
 {
     fprintf(out,
@@ -87,9 +80,6 @@ static void usage_tail(FILE *out)
             "If it will not start, the reason is in ~/.edgeclaw/log/edgeclaw-<date>.log.\n");
 }
 
-/* argv[0] is whatever the user typed to get here -- "./edgeclaw", a full path, or the
- * basename. A usage block that echoes the path is noise; the last component is the name
- * of the program. */
 static const char *program_name(const char *program)
 {
     const char *name = program;

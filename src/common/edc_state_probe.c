@@ -2,51 +2,32 @@
 
 #include "log.h"
 
-#include <inttypes.h> /* PRId64 / PRIu64 */
+#include <inttypes.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <uv.h>
 
-/* ── Why this file exists ────────────────────────────────────────────────────
- * Baseline numbers for the SQLite migration. The design doc asks for
- * "log_debug: duration, bytes, call site" — but edc_log_init() registers the file
- * callback at LOG_INFO outside debug builds, so log_debug() is compiled away
- * precisely in the build we must time. Rather than ship the numbers from a slow
- * debug build, this probe is gated by EDGECLAW_STATE_PROBE (env) and always
- * compiled, mirroring the existing EDGECLAW_SNAPSHOT_TRACE pattern.
- *
- * Cost when disabled: one uv_once + one bool test per call.
- *
- * Two numbers here were WRONG in the first cut and are worth remembering:
- *  - dur_ms included the probe's own second serialization, because the caller
- *    stopped its clock after producing doc_bytes. 268 bytes read as 0.32 ms.
- *  - written_bytes was set to doc_bytes by the caller whenever the flush returned
- *    ok, so "write amplification" was a restatement of the document size. It is
- *    now what the store actually appended to the WAL.
- * The probe cannot enforce either rule; the caller must (see edc_session.c).
- */
-
 #define PROBE_MAX_BUCKETS 32
 #define PROBE_MAX_SAMPLES 200000
 
 struct probe_bucket
 {
-    const char *kind; /* "save" | "load": static literals, compared by pointer */
+    const char *kind;
     char tag[48];
     uint64_t count;
     uint64_t total_ns;
     uint64_t max_ns;
-    uint64_t total_doc;    /* save: snapshot bytes; load: rows produced */
-    uint64_t total_io;     /* save: bytes the pager wrote (negatives dropped) */
-    uint64_t total_rows;   /* save: rows inserted/deleted (negatives dropped) */
-    uint64_t total_tasks;  /* tree size: loaded (load) / flushed (save) */
+    uint64_t total_doc;
+    uint64_t total_io;
+    uint64_t total_rows;
+    uint64_t total_tasks;
     uint64_t total_msgs;
-    uint64_t *samples; /* durations in ns, for percentiles */
+    uint64_t *samples;
     size_t n_samples;
     size_t cap_samples;
-    uint64_t dropped; /* samples beyond PROBE_MAX_SAMPLES (count still exact) */
+    uint64_t dropped;
 };
 
 static uv_once_t g_once = UV_ONCE_INIT;
@@ -104,7 +85,6 @@ uint64_t edc_state_probe_now_ns(void)
     return uv_hrtime();
 }
 
-/* Caller holds g_mutex. */
 static struct probe_bucket *probe_bucket(const char *kind, const char *tag)
 {
     const char *t = tag ? tag : "?";
@@ -114,7 +94,7 @@ static struct probe_bucket *probe_bucket(const char *kind, const char *tag)
             return &g_buckets[i];
     }
     if (g_n_buckets >= PROBE_MAX_BUCKETS)
-        return NULL; /* bucket table full: the CSV still has the row */
+        return NULL;
 
     struct probe_bucket *b = &g_buckets[g_n_buckets++];
     memset(b, 0, sizeof(*b));
@@ -123,7 +103,6 @@ static struct probe_bucket *probe_bucket(const char *kind, const char *tag)
     return b;
 }
 
-/* Caller holds g_mutex. */
 static void probe_keep_sample(struct probe_bucket *b, uint64_t dur_ns)
 {
     if (b->n_samples >= PROBE_MAX_SAMPLES)
@@ -148,8 +127,6 @@ static void probe_keep_sample(struct probe_bucket *b, uint64_t dur_ns)
     b->samples[b->n_samples++] = dur_ns;
 }
 
-/* Caller holds g_mutex. A "not measurable" -1 is kept out of the sums but stays in
- * the CSV row, so one unmeasurable sample cannot poison the aggregate. */
 static void probe_tally(const char *kind, const char *tag, uint64_t dur_ns, uint64_t doc_bytes,
                         int64_t io_bytes, int64_t rows, int64_t n_tasks, int64_t n_msgs)
 {
@@ -224,11 +201,10 @@ static int probe_cmp_u64(const void *a, const void *b)
     return (x < y) ? -1 : (x > y) ? 1 : 0;
 }
 
-/* Nearest-rank percentile over an ascending array. */
 static double probe_pct(const uint64_t *sorted, size_t n, double p)
 {
     if (!sorted || n == 0)
-        return -1.0; /* not computable */
+        return -1.0;
     size_t rank = (size_t)(p * (double)n + 0.999);
     if (rank < 1)
         rank = 1;
@@ -251,7 +227,7 @@ static void probe_print_row(FILE *out, struct probe_bucket *b)
     }
     else
     {
-        sorted = b->samples; /* 0 or 1 element: no copy needed */
+        sorted = b->samples;
     }
 
     const double mean = b->count ? (double)b->total_ns / (double)b->count / 1e6 : 0.0;

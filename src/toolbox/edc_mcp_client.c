@@ -8,14 +8,11 @@
 #include <string.h>
 #include "uv.h"
 
-/* Without a server-push notification channel (independent GET SSE is not implemented), poll
- * tools/list periodically so tool-set changes still reach the model. */
 #define EDC_MCP_REFRESH_INTERVAL_MS 60000
 
 struct edc_mcp_client;
 static void client_refresh_tick(uv_timer_t *timer);
 
-/* Heap-allocated so uv_close's async callback can free it after edc_mcp_client is gone. */
 struct refresh_holder
 {
     uv_timer_t timer;
@@ -27,8 +24,6 @@ static void refresh_holder_closed(uv_handle_t *h)
     free(holder);
 }
 
-/* One in-flight request's purpose. initialize/tools_list are serialized; tools/call may be
- * concurrent, so each id carries its own kind. */
 enum pending_kind
 {
     PENDING_INIT = 1,
@@ -40,10 +35,10 @@ struct pending
 {
     int64_t id;
     enum pending_kind kind;
-    int page;                    /* tools/list page number */
-    struct edc_mcp_tool_list acc; /* accumulated tools across pages */
-    cJSON *cursor;               /* next cursor string, owned, or NULL */
-    cJSON *all_tools;            /* accumulated raw tool objects across pages */
+    int page;
+    struct edc_mcp_tool_list acc;
+    cJSON *cursor;
+    cJSON *all_tools;
     struct pending *next;
 };
 
@@ -54,9 +49,9 @@ struct edc_mcp_client
     enum edc_mcp_client_state state;
     int64_t next_id;
     struct pending *pending;
-    struct edc_mcp_tool_list tools; /* last known good tool list (owned) */
+    struct edc_mcp_tool_list tools;
     bool have_tools;
-    struct refresh_holder *refresh; /* periodic tools/list fallback (no GET SSE) */
+    struct refresh_holder *refresh;
 
     edc_mcp_tools_fn tools_fn;
     edc_mcp_call_fn call_fn;
@@ -112,7 +107,6 @@ void edc_mcp_tool_list_free(struct edc_mcp_tool_list *list)
     list->count = 0;
 }
 
-/* Parse a raw tools/list result page into tool defs and append to a list. */
 static void append_tools(struct edc_mcp_tool_list *out, cJSON *result)
 {
     cJSON *tools = edc_mcp_jsonrpc_tools_from_list(result);
@@ -158,12 +152,11 @@ static void fail_pending(struct edc_mcp_client *c, struct pending *p, const char
     pending_remove_free(c, p);
 }
 
-/* The transport delivers replies here on the runner thread. */
 static void on_reply(void *ctx, struct edc_mcp_reply *reply)
 {
     struct edc_mcp_client *c = (struct edc_mcp_client *)ctx;
     struct pending *p = pending_find(c, reply->id);
-    if (!p) return; /* late/cancelled reply: ignore */
+    if (!p) return;
     if (reply->error)
     {
         fail_pending(c, p, reply->error);
@@ -172,7 +165,6 @@ static void on_reply(void *ctx, struct edc_mcp_reply *reply)
     if (p->kind == PENDING_INIT)
     {
         c->state = EDC_MCP_CLIENT_READY;
-        /* Send notifications/initialized (no id), then start tools/list. */
         sds note = edc_mcp_jsonrpc_initialized();
         edc_mcp_transport_send(c->transport, note);
         sdsfree(note);
@@ -196,17 +188,15 @@ static void on_reply(void *ctx, struct edc_mcp_reply *reply)
             p->cursor = cJSON_CreateString(next);
             if (p->page++ < 1000)
             {
-                send_list_page(c, p); /* follow nextCursor, with a cap */
+                send_list_page(c, p);
                 return;
             }
             log_warn("mcp: tools/list exceeded page cap");
         }
-        /* Done: publish the list. */
         struct edc_mcp_tool_list snapshot = p->acc;
         p->acc.tools = NULL;
         p->acc.count = 0;
         pending_remove_free(c, p);
-        /* Replace our cached list. */
         edc_mcp_tool_list_free(&c->tools);
         c->tools = snapshot;
         c->have_tools = true;
@@ -223,8 +213,6 @@ static void on_reply(void *ctx, struct edc_mcp_reply *reply)
     }
 }
 
-/* Drop every pending request. Used by on_disconnect and by the session-expired reset; pending
- * CALLs get their error callback so callers are not left waiting on a dead exchange. */
 static void drop_all_pending(struct edc_mcp_client *c, const char *reason)
 {
     struct pending *p = c->pending;
@@ -244,11 +232,6 @@ static void on_notify(void *ctx, const char *method, cJSON *params)
     struct edc_mcp_client *c = (struct edc_mcp_client *)ctx;
     if (!c || !method)
         return;
-    /* The HTTP transport reports a stale session (HTTP 404) on this channel. The transport has
-     * already dropped its copy of the session id; re-run the whole handshake to get a fresh one.
-     * Notifications are drained BEFORE replies, so the 404's own error reply arrives afterwards
-     * and is ignored (its pending was removed here). A list_changed arriving after expiry is
-     * harmless: the state is briefly INITIALIZING, so the refresh is skipped. */
     if (strcmp(method, EDC_MCP_SESSION_EXPIRED_METHOD) == 0)
     {
         drop_all_pending(c, "session expired");
@@ -265,7 +248,6 @@ static void on_disconnect(void *ctx, const char *reason)
     struct edc_mcp_client *c = (struct edc_mcp_client *)ctx;
     if (!c || c->state == EDC_MCP_CLIENT_DISCONNECTED)
         return;
-    /* Drop every pending request: they will never be answered by a dead server. */
     drop_all_pending(c, reason);
     c->state = EDC_MCP_CLIENT_FAILED;
     if (c->disconnect_cb)
@@ -284,8 +266,6 @@ struct edc_mcp_client *edc_mcp_client_new(struct edc_mcp_transport *transport, c
     c->call_fn = call_fn;
     c->ctx = ctx;
     c->state = EDC_MCP_CLIENT_DISCONNECTED;
-    /* Periodic tools/list refresh: the fallback when the server has no push channel. The timer
-     * is heap-allocated so its async close callback can outlive the client. */
     c->refresh = calloc(1, sizeof(*c->refresh));
     if (c->refresh)
     {
@@ -295,7 +275,6 @@ struct edc_mcp_client *edc_mcp_client_new(struct edc_mcp_transport *transport, c
         uv_timer_start(&c->refresh->timer, client_refresh_tick, EDC_MCP_REFRESH_INTERVAL_MS,
                        EDC_MCP_REFRESH_INTERVAL_MS);
     }
-    /* Bind the transport to this client: replies/notifications now drive our state machine. */
     edc_mcp_transport_set_callbacks(transport, on_reply, on_notify, on_disconnect, c);
     return c;
 }
@@ -313,11 +292,10 @@ void edc_mcp_client_free(struct edc_mcp_client *c)
     }
     if (c->refresh)
     {
-        c->refresh->client = NULL; /* tick after this point is a no-op */
+        c->refresh->client = NULL;
         uv_timer_stop(&c->refresh->timer);
         if (!uv_is_closing((uv_handle_t *)&c->refresh->timer))
             uv_close((uv_handle_t *)&c->refresh->timer, refresh_holder_closed);
-        /* holder is freed by refresh_holder_closed, not here. */
     }
     edc_mcp_tool_list_free(&c->tools);
     sdsfree(c->protocol_version);
@@ -362,9 +340,7 @@ void edc_mcp_client_cancel(struct edc_mcp_client *c, int64_t id)
     struct pending *p = pending_find(c, id);
     if (!p)
         return;
-    pending_remove_free(c, p); /* late reply is now ignored by on_reply */
-    /* Ask the transport to stop the in-flight work (stdio kills the process, HTTP sends a
-     * cancellation). Best effort: the local callback is already suppressed. */
+    pending_remove_free(c, p);
     edc_mcp_transport_cancel(c->transport, id);
 }
 
@@ -372,7 +348,6 @@ void edc_mcp_client_refresh_tools(struct edc_mcp_client *c)
 {
     if (!c || c->state != EDC_MCP_CLIENT_READY)
         return;
-    /* Avoid stacking duplicate list requests. */
     for (struct pending *p = c->pending; p; p = p->next)
         if (p->kind == PENDING_LIST)
             return;

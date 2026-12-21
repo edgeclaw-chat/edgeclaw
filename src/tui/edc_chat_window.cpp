@@ -28,21 +28,11 @@ uint8_t ClassifyKind(const std::string &kind)
     return static_cast<uint8_t>(ChatBubbleKind::kSys);
 }
 
-/* The transcript escapes newlines inside fields, so one line == one bubble and
- * the number of physical lines in a bubble is bounded by its preview chrome,
- * not by its content. A collapsed ToolMessage shows kPreviewLines + a "..." line
- * + a toggle; everything else is one (estimated) block of text. This is only a
- * scroll-geometry estimate -- the exact height is measured when the item enters
- * the window, and IScrollAnchor repairs the offset (see the proposal, §2.4). */
 uint16_t EstimateLines(uint8_t kind)
 {
-    /* ToolMessage::kPreviewLines == 14; +3 for the "...", toggle and border. */
     return kind == static_cast<uint8_t>(ChatBubbleKind::kTool) ? 17 : 4;
 }
 
-/* Split the first four raw tabs of one encoded line, recording field spans
- * WITHOUT decoding or copying the content. Mirrors DecodeLineView's splitting
- * rule (only the first four tabs are separators). */
 bool SplitUnescaped(std::string_view line, std::string_view parts[5])
 {
     if (!line.empty() && line.back() == '\n')
@@ -68,8 +58,6 @@ bool SplitUnescaped(std::string_view line, std::string_view parts[5])
     return !parts[0].empty();
 }
 
-/* Undo the four escapes the transcript format uses; only the task id needs it
- * at index time (filtering matches on it). Content is never decoded here. */
 std::string UnescapeSmall(std::string_view in)
 {
     std::string out;
@@ -108,7 +96,7 @@ ChatBubbleRef MakeMemoryRef(const ChatTranscriptEntry &entry, uint32_t mem_index
     return ref;
 }
 
-} // namespace
+}
 
 size_t BuildChatBubbleRefsFromPage(const int64_t *seqs, const char *const *lines, size_t n,
                                    std::vector<ChatBubbleRef> *out)
@@ -275,7 +263,7 @@ std::shared_ptr<Message> MessageWindow::Get(size_t index)
     if (!bubble)
         return nullptr;
     if (ref.expanded)
-        bubble->SetExpanded(true); /* P4: state lives on the descriptor */
+        bubble->SetExpanded(true);
     if (live_.size() >= kMaxLive)
     {
         size_t victim = index;
@@ -306,8 +294,6 @@ void MessageWindow::Clear()
     first_ = last_ = 0;
 }
 
-/* ── LazyBubble: the O(n) small proxy, not the O(n) message ───────────── */
-
 LazyBubble::LazyBubble(MessageWindow *window, size_t index, std::string task_id)
     : Message("", 0, task_id), window_(window), index_(index)
 {
@@ -321,17 +307,7 @@ LazyBubble::LazyBubble(MessageWindow *window, size_t index, std::string task_id)
     if (!real)
         return ::ftxui::text("");
 
-    /* Let the correctly-typed bubble (ToolMessage / ThoughtMessage / ...) build
-     * its tree, then CACHE it here. Caching on the proxy is what makes ftxui's
-     * measure pass and draw pass see the same Node even if the window evicts and
-     * rebuilds the real instance between frames. Delegating through
-     * ComponentBase::Render() (or returning a transient tree) left the frame
-     * blank after a scroll. */
     real->SetRenderWidth(render_width_);
-    /* reflect(HitBox()) captures a Box& into the element tree. Rebind it to a
-     * box owned by THIS proxy before building the tree: MessageWindow may evict
-     * the real bubble while the proxy keeps rendering the cached tree, and a
-     * reference into the evicted object is a heap-use-after-free. */
     real->UseHitBox(hit_box_);
     if (!body_)
         body_ = real->OnRender();
@@ -345,14 +321,10 @@ bool LazyBubble::OnEvent(::ftxui::Event event)
     std::shared_ptr<Message> real = window_->Get(index_);
     if (!real)
         return false;
-    /* The tree reflected the proxy's box, not the transient real bubble's. */
     real->UseHitBox(hit_box_);
     const bool handled = real->OnEvent(event);
     if (ChatBubbleRef *ref = window_->Ref(index_))
         ref->expanded = real->Expanded(); /* P4 */
-    /* The toggle changed the real bubble's shape; drop the proxy's cached tree
-     * so the next frame renders the new collapsed/expanded form. MessageList
-     * also invalidates the row height through InvalidateHeight(). */
     body_ = nullptr;
     return handled;
 }
@@ -362,7 +334,7 @@ void LazyBubble::SetRenderWidth(int cols)
     if (cols == render_width_)
         return;
     render_width_ = cols;
-    body_ = nullptr; /* the cached tree was wrapped for the old width */
+    body_ = nullptr;
 }
 
 int LazyBubble::CachedHeight(int width) const
@@ -382,4 +354,4 @@ void LazyBubble::CacheHeight(int height, int width)
     }
 }
 
-} // namespace edc
+}

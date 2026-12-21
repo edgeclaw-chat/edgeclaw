@@ -44,8 +44,6 @@ static sds app_tool_section(void *ctx)
     return edc_toolset_render_prompt((struct edc_toolbox *)ctx, EDC_TOOL_SCOPE_NORMAL, NULL);
 }
 
-/* A group's declaration set is resolved once and then frozen: one conversation must send
- * the same tools for its whole life. */
 static cJSON *app_group_tools(void *ctx, struct edc_task *task)
 {
     struct edc_toolbox *tb = (struct edc_toolbox *)ctx;
@@ -68,13 +66,11 @@ static cJSON *app_group_tools(void *ctx, struct edc_task *task)
     return group->tools_decl;
 }
 
-/* Defined only here, opaque: outside code goes through the accessors below. There is no
- * session-store field -- edc_scheduler_open creates it and the scheduler owns it. */
 struct edc_app
 {
     struct edc_config *config;
     struct edc_toolbox *toolbox;
-    struct edc_mcp_registry *mcp_registry; /* NULL when MCP is disabled */
+    struct edc_mcp_registry *mcp_registry;
     struct edc_scheduler *scheduler;
 
     edc_actor_t *channel_actor;
@@ -83,9 +79,9 @@ struct edc_app
 
     edc_actor_runner_t *runner;
 
-    struct edc_update_service *update_service; /* NULL = the check was not started */
+    struct edc_update_service *update_service;
 
-    struct edc_upgrade_run *upgrade; /* at most one at a time */
+    struct edc_upgrade_run *upgrade;
 
     edc_update_found_observer update_observer;
     void *update_observer_ud;
@@ -96,7 +92,7 @@ struct edc_app
     edc_upgrade_done_observer upgrade_done;
     void *upgrade_done_ud;
 
-    bool shutdown_done; /* idempotence gate: persistence runs only once */
+    bool shutdown_done;
 };
 
 static sds app_update_url(void)
@@ -114,7 +110,6 @@ static uint64_t app_update_delay_ms(void)
     return edc_update_check_delay_ms();
 }
 
-/* Runs on the loop thread, once per launch: must not block. */
 static void app_update_found(const char *tag, const char *asset, void *ud)
 {
     (void)asset;
@@ -152,7 +147,6 @@ bool edc_app_offer_project_config(struct edc_app *app, int64_t session_id, const
             edc_project_server_list_free(list);
         return false;
     }
-    /* findings = newline-separated "key|display-name"; the UI copies it on the loop thread. */
     sds findings = sdsempty();
     for (int i = 0; i < list->count; i++)
     {
@@ -166,8 +160,6 @@ bool edc_app_offer_project_config(struct edc_app *app, int64_t session_id, const
     return true;
 }
 
-/* Adapter for the command layer's offer hook: it holds the app as user data and calls the real
- * offer with the right argument order. */
 static bool app_project_config_offer(int64_t session_id, const char *workdir, void *ud)
 {
     return edc_app_offer_project_config((struct edc_app *)ud, session_id, workdir);
@@ -185,18 +177,6 @@ bool edc_app_update_can_self_upgrade(const struct edc_app *app)
     return ok;
 }
 
-/* ── Deferred upgrade operations ──────────────────────────────────────────
- * edc_upgrade_run_start/stop create and close libuv handles on app->runner->loop. Those
- * handles MUST be touched on the thread that owns the loop (the runner thread): the update
- * callback already runs there, but a user-initiated upgrade (and the tests) call from other
- * threads. Doing uv_async_init/uv_timer_init while the runner is inside uv_run corrupts the
- * loop's handle queue (ASan saw a heap-use-after-free between the caller's uv_async_init and
- * the runner's uv__finish_close). So every op is marshalled onto the runner thread.
- *
- * The op is self-contained and heap-owned; the scheduler app_op port consumes it, signals
- * the caller through its condvar, and frees it. A caller already on the runner thread runs
- * the op inline instead -- waiting there would self-deadlock (the runner cannot process the
- * message while it is blocked waiting for it). */
 enum edc_app_op_kind
 {
     EDC_APP_OP_START,
@@ -208,31 +188,26 @@ struct edc_app_op
 {
     enum edc_app_op_kind kind;
     struct edc_app *app;
-    /* START args (borrowed/duplicated by the runner before any wait returns): */
     sds tag;
     sds cacert;
     sds dir;
     sds script_url;
     edc_upgrade_done_observer on_done;
     void *ud;
-    /* STOP arg: the run to stop, handed over (no longer used by the caller). */
     struct edc_upgrade_run *run;
 
-    /* PROJECT_DECISION args. */
     int64_t session_id;
     sds workdir;
-    sds selected_keys; /* comma-separated "tool/name" keys, or "" for none */
+    sds selected_keys;
 
     uv_mutex_t mu;
     uv_cond_t done;
     bool finished;
-    bool result; /* START: whether the run was created */
+    bool result;
 };
 
 static void app_upgrade_done(bool ok, const char *detail, void *ud);
 
-/* Runs ONLY on the runner thread (called by the scheduler app_op port, or inline when the
- * caller already is the runner thread). The caller handles signalling/cleanup. */
 static void app_op_execute(struct edc_app *app, struct edc_app_op *op)
 {
     switch (op->kind)
@@ -271,10 +246,9 @@ static void app_op_execute(struct edc_app *app, struct edc_app_op *op)
                                     : NULL;
         if (s)
         {
-            /* Re-discover so the decision JSON covers the same key set that was offered. */
             struct edc_project_server_list *discovered = edc_mcp_project_discover(op->workdir);
             int count = 0;
-            sds *parts = sdssplitlen(op->selected_keys ? op->selected_keys : "", 
+            sds *parts = sdssplitlen(op->selected_keys ? op->selected_keys : "",
                                      sdslen(op->selected_keys ? op->selected_keys : ""), ",", 1, &count);
             const char **selected = count > 0 ? calloc((size_t)count + 1, sizeof(*selected)) : NULL;
             if (selected)
@@ -288,9 +262,7 @@ static void app_op_execute(struct edc_app *app, struct edc_app_op *op)
             char json[512];
             edc_project_decision_json(discovered, selected, json, sizeof json);
             edc_session_set_project_mcp_decision(s, json);
-            /* Persist the decision immediately: "only asked once" survives a restart. */
             edc_state_store_flush(s, app->scheduler);
-            /* Connect only the servers the user ticked, identified by their tool/name keys. */
             if (app->mcp_registry)
                 edc_mcp_registry_attach_project_keys(app->mcp_registry, op->workdir, selected);
             free(selected);
@@ -312,9 +284,6 @@ static void app_op_execute(struct edc_app *app, struct edc_app_op *op)
     op->run = NULL;
 }
 
-/* Ownership: the op (strings, mutex, cond, struct) is owned by app_defer_op's caller and
- * released by app_defer_op on both paths. The scheduler port only executes the business and
- * signals; it never frees the op. */
 static void app_op_free(struct edc_app_op *op)
 {
     sdsfree(op->tag);
@@ -328,8 +297,6 @@ static void app_op_free(struct edc_app_op *op)
     free(op);
 }
 
-/* Scheduler port: runs on the runner thread. Executes the op, then wakes the waiting caller
- * under op->mu; the caller frees the op after it observes `finished`. */
 static void app_scheduler_op(struct edc_scheduler *sched, void *data)
 {
     (void)sched;
@@ -343,8 +310,6 @@ static void app_scheduler_op(struct edc_scheduler *sched, void *data)
     uv_mutex_unlock(&op->mu);
 }
 
-/* Post |op| to the runner thread and wait for its result. On the runner thread, run inline
- * (posting + waiting would self-deadlock). Returns the START result; STOP ignores it. */
 static bool app_defer_op(struct edc_app *app, struct edc_app_op *op)
 {
     uv_mutex_init(&op->mu);
@@ -354,7 +319,7 @@ static bool app_defer_op(struct edc_app *app, struct edc_app_op *op)
 
     if (edc_actor_runner_is_on_thread(app->runner))
     {
-        app_op_execute(app, op); /* inline: no wait needed, port not involved */
+        app_op_execute(app, op);
     }
     else
     {
@@ -384,8 +349,6 @@ bool edc_app_apply_project_mcp_decision(struct edc_app *app, int64_t session_id,
     op->session_id = session_id;
     op->workdir = sdsnew(workdir);
     op->selected_keys = sdsnew(selected_keys ? selected_keys : "");
-    /* Marshalled onto the runner thread: writing the session and flushing the DB must not race
-     * the scheduler. The caller (UI thread) waits, as update_start does. */
     return app_defer_op(app, op);
 }
 
@@ -411,7 +374,6 @@ bool edc_app_test_session_project_mcp_decision(const struct edc_app *app, int64_
     return true;
 }
 
-/* Clears the slot BEFORE reporting: the observer may start another upgrade at once. */
 static void app_upgrade_done(bool ok, const char *detail, void *ud)
 {
     struct edc_app *app = ud;
@@ -449,8 +411,6 @@ bool edc_app_update_start(struct edc_app *app, const char *tag, edc_upgrade_done
     op->dir = exe ? edc_path_dirname(exe) : NULL;
     op->cacert =
         app->config && app->config->workspace ? edc_path_join(app->config->workspace, "ssl", "cacert.pem", NULL) : NULL;
-    /* Pinned to |tag|, never a moving branch: the installer and the archive it verifies
-     * then come from the same release. */
     op->tag = sdsnew(tag);
     op->script_url = sdscatprintf(sdsempty(),
                                   "https://raw.githubusercontent.com/edgeclaw-chat/edgeclaw/%s/tools/%s", tag,
@@ -458,13 +418,12 @@ bool edc_app_update_start(struct edc_app *app, const char *tag, edc_upgrade_done
     op->on_done = on_done;
     op->ud = ud;
 
-    const bool started = app_defer_op(app, op); /* takes ownership of |op| on both paths */
+    const bool started = app_defer_op(app, op);
     sdsfree(exe);
     sdsfree(home);
     return started;
 }
 
-/* The child process is killed if still running, so |on_done| may or may not fire. */
 void edc_app_update_cancel(struct edc_app *app)
 {
     if (!app || !app->runner || !app->upgrade)
@@ -474,8 +433,8 @@ void edc_app_update_cancel(struct edc_app *app)
         return;
     op->kind = EDC_APP_OP_STOP;
     op->app = app;
-    op->run = app->upgrade; /* handed to the runner thread; cleared there under the op */
-    app_defer_op(app, op);  /* takes ownership of |op| on both paths */
+    op->run = app->upgrade;
+    app_defer_op(app, op);
 }
 
 void edc_app_update_manual_hint(const struct edc_app *app, char *buf, size_t cap)
@@ -517,7 +476,6 @@ struct edc_app *edc_app_new(bool setup, int sandbox_override, int memo_extract_o
     }
 
     struct edc_app *app = g_new0(struct edc_app, 1);
-    /* NULL on a missing/corrupt config.json, or when the stored API key cannot be read. */
     app->config = edc_config_load(edc_home);
 
     if (!app->config)
@@ -531,15 +489,11 @@ struct edc_app *edc_app_new(bool setup, int sandbox_override, int memo_extract_o
     if (sandbox_override >= 0)
         app->config->enable_sandbox = (sandbox_override != 0);
 
-    /* Per-run override for the automatic session-memo extraction (--memo-extract /
-     * --no-memo-extract). -1 keeps whatever config.json said (default off); never persisted. */
     if (memo_extract_override >= 0)
         app->config->memo_extract = (memo_extract_override != 0);
-    /* Per-run MCP override (--no-mcp). -1 keeps config.json's mcp.enabled. */
     if (mcp_override >= 0)
         app->config->mcp_enabled = (mcp_override != 0);
 
-    /* "Forced on" cannot be honoured without a backend: say so, do not pretend. */
     if (app->config->enable_sandbox && !edc_platform_has_sandbox())
     {
         log_warn("sandbox: forced on, but this platform has no sandbox backend; running with it OFF");
@@ -565,8 +519,6 @@ struct edc_app *edc_app_new(bool setup, int sandbox_override, int memo_extract_o
     edc_channel_actor_bind_scheduler(app->channel_actor, app->scheduler);
     edc_commands_bind_scheduler(app->scheduler);
     edc_commands_set_project_config_offer(app_project_config_offer, app);
-    /* Deferred app ops (upgrade start/stop) must run on the runner thread so their libuv
-     * handles are created/closed on the loop's owning thread. Installed before start. */
     app->scheduler->app_op = app_scheduler_op;
 
     edc_channel_actor_set_observer(app->channel_actor, edc_scheduler_get_actor(app->scheduler));
@@ -574,7 +526,6 @@ struct edc_app *edc_app_new(bool setup, int sandbox_override, int memo_extract_o
     app->runner = edc_actor_runner_new();
     edc_file_utils_init(&app->runner->loop);
     edc_actor_runner_add(app->runner, edc_scheduler_get_actor(app->scheduler));
-    /* Wiring: each provider installs its own ports; the root only builds the objects. */
     edc_scheduler_services_start(app->scheduler);
     edc_actor_runner_add(app->runner, app->channel_actor);
     edc_actor_runner_add(app->runner, app->llm_actor);
@@ -590,9 +541,6 @@ struct edc_app *edc_app_new(bool setup, int sandbox_override, int memo_extract_o
     edc_context_set_tool_section_provider(app_tool_section, app->toolbox);
     edc_llm_request_bind_group_tools(app_group_tools, app->toolbox);
 
-    /* MCP registry: builds transports + clients from ~/.edgeclaw/mcp.json and registers their
-     * tools into the toolbox. Created before the runner starts; its async replies are delivered
-     * on the runner loop. A disabled/missing config yields NULL and no MCP tools. */
     {
         sds cacert = app->config->workspace
                          ? edc_path_join(app->config->workspace, "ssl", "cacert.pem", NULL)
@@ -627,9 +575,6 @@ struct edc_app *edc_app_new(bool setup, int sandbox_override, int memo_extract_o
         log_info("update check: disabled in config.json (update_check=false)");
     }
 
-    /* The release check is armed BEFORE this call: its uv_async_t/uv_timer_t handles must be
-     * created on the loop's owning thread, so starting the loop first races with it and
-     * corrupts handle state (ASan saw use-after-free in uv__run_closing_handles). */
     edc_actor_runner_start(app->runner);
 
     sdsfree(edc_home);
@@ -713,8 +658,6 @@ void edc_app_shutdown(struct edc_app *app)
     if (!app || app->shutdown_done)
         return;
 
-    /* Free MCP before the runner loop stops: transports close uv_async handles whose close
-     * callbacks need the loop alive, and tools must be unregistered before the toolbox dies. */
     if (app->mcp_registry)
     {
         edc_mcp_registry_free(app->mcp_registry);
@@ -725,8 +668,6 @@ void edc_app_shutdown(struct edc_app *app)
     edc_actor_runner_free(app->runner);
     app->runner = NULL;
 
-    /* No actor can call a provider any more. Drop every process-wide slot before the
-     * objects behind it are freed, so a second app cannot see a dangling binding. */
     edc_llm_request_unbind();
     edc_context_set_tool_section_provider(NULL, NULL);
     edc_commands_set_project_config_offer(NULL, NULL);
@@ -753,7 +694,6 @@ void edc_app_shutdown(struct edc_app *app)
     app->shutdown_done = true;
 }
 
-/* Destroy = persist: edc_app_shutdown() runs first. */
 void edc_app_free(struct edc_app *app)
 {
     if (!app)
@@ -773,13 +713,6 @@ void edc_app_free(struct edc_app *app)
     if (app->toolbox)
         edc_toolbox_free(app->toolbox);
 
-    /* The SQLite connection is a process-wide singleton owned by the state store, so nothing
-     * above closes it. Leaving it open at exit loses more than the memory: the four fds
-     * (db, -wal, -shm, lock) stay open, the WAL is never checkpointed back into the one file
-     * that `edgeclaw db` inspects, and `PRAGMA optimize` never runs. Close it last, once every
-     * consumer is gone; the call is idempotent and a no-op if the store was never opened. */
-    /* The SQLite connection is a process-wide singleton owned by the state store: close it
-     * last, once every consumer is gone. Idempotent; a no-op if never opened. */
     edc_state_store_close();
 
     edc_secret_cleanup();

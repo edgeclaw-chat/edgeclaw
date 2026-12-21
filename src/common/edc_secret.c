@@ -30,15 +30,6 @@
 #define MAX_PASSPHRASE 1024
 #define BC_KEY_VERIFY_FILE ".key_hash"
 
-/* Passphrase hardening. A passphrase is the one input here an attacker can guess, so the
- * derivation has to be expensive per guess; that is the whole reason this is PBKDF2 and
- * not a bare hash. 600k iterations is OWASP's 2023 PBKDF2-HMAC-SHA256 figure and costs
- * ~50 ms on a current CPU -- imperceptible at startup, ~600,000x the work per guess that
- * the previous single-HKDF-pass scheme cost.
- *
- * The iteration count is STORED alongside the ciphertext (see kdf_store), not baked in, so
- * raising it later is a one-line change that stays compatible with existing installs: the
- * stored value is what decrypts, the constant is only what new installs get. */
 #define BC_PBKDF2_ITERATIONS 600000u
 #define BC_SALT_SIZE 16
 #define BC_KDF_FILE_VERSION 1
@@ -48,26 +39,11 @@ static char g_master_key[BC_KEY_SIZE];
 static bool g_secret_ready = false;
 static bool g_key_mlocked = false;
 
-/* Third state, alongside "key loaded" (g_secret_ready) and "not initialized": the user
- * chose NOT to encrypt, so there is no key to derive and api_key is stored in plaintext.
- *
- * It is a real choice, not a failure mode. The passphrase protects against a copied disk;
- * an install that keeps no secrets in config.json (or accepts that risk) gains nothing from
- * a prompt on every launch. What it must not do is silently pretend to encrypt, which is
- * why encrypt/decrypt pass values straight through instead of returning NULL. */
 static bool g_encryption_disabled = false;
 
-/* The per-install salt and iteration count the current key was derived with. Loaded from
- * .key_hash before the key is derived -- the derivation cannot run without them, which is
- * why the file is read in edc_secret_init() and not alongside config.json (which is
- * decrypted with the key that comes out of this). */
 static unsigned char g_salt[BC_SALT_SIZE];
 static unsigned int g_iterations = BC_PBKDF2_ITERATIONS;
 
-/* PBKDF2-HMAC-SHA256: deliberately slow, salted. Replaces a single HKDF pass, which is a
- * key-derivation function -- fast by design, because its intended input is an
- * already-uniform key -- applied to a human passphrase, where speed is the vulnerability
- * and an empty salt let one precomputed table serve every install. */
 static bool derive_key(const char *passphrase, size_t len)
 {
     int ret = mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256, (const unsigned char *)passphrase, len, g_salt,
@@ -81,11 +57,6 @@ static bool derive_key(const char *passphrase, size_t len)
     return true;
 }
 
-/* Read a password with echo off. This used to be a separate edc_terminal.{c,h}, but of
- * its 7 functions only these 2 had callers (save / restore / raw_mode / raw_restore /
- * vt_enable had zero readers) and the only user is read_passphrase_tty below -- so they
- * were absorbed here and that module disappeared. The logic is verbatim from the old
- * implementation (both POSIX and Windows branches). */
 struct secret_tty_state
 {
 #ifdef _WIN32
@@ -148,9 +119,6 @@ static void secret_tty_echo_restore(int fd, struct secret_tty_state *saved)
     saved->valid = false;
 }
 
-/* |was_empty|, when not NULL, turns an empty answer into a SUCCESS with *was_empty set,
- * instead of an error. The first-run prompt uses that to offer "press Enter for no
- * encryption"; every other prompt passes NULL and keeps treating empty as a mistake. */
 static bool read_passphrase_tty(const char *prompt, char *buf, size_t buf_size, bool *was_empty)
 {
     if (was_empty)
@@ -195,7 +163,6 @@ static bool read_passphrase_tty(const char *prompt, char *buf, size_t buf_size, 
     return true;
 }
 
-/* Draw a fresh per-install salt from the platform CSPRNG. */
 static bool random_salt(void)
 {
     mbedtls_entropy_context entropy;
@@ -205,8 +172,6 @@ static bool random_salt(void)
     mbedtls_entropy_init(&entropy);
     mbedtls_ctr_drbg_init(&drbg);
 
-    /* Personalised differently from the cipher's DRBG in edc_secret_encrypt: the two
-     * draws must not share a stream. */
     int ret = mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy,
                                     (const unsigned char *)"edgeclaw_salt", 13);
     if (ret == 0)
@@ -223,9 +188,6 @@ static bool random_salt(void)
 
 static bool lock_master_key(void)
 {
-    /* Which of the three answers comes back is a platform fact (edc_platform.h): no mlock
-     * at all is normal, mlock refusing is worth a warning, and either way the key stays
-     * usable -- it is simply not pinned against being swapped out. */
     switch (edc_platform_lock_memory(g_master_key, BC_KEY_SIZE))
     {
     case EDC_LOCK_OK:
@@ -241,30 +203,6 @@ static bool lock_master_key(void)
     }
 }
 
-/* ── the on-disk key descriptor ───────────────────────────────────────────────
- * .key_hash used to hold one bare HMAC digest: 64 hex characters, no salt, no record of
- * how the key was produced. It now holds the record the derivation needs to be repeatable
- * and the parameters a future change can migrate from:
- *
- *   v 2
- *   kdf pbkdf2-sha256
- *   iter 600000
- *   salt <32 hex>
- *   verify <64 hex>
- *
- * Line-oriented, not JSON: this module is a dependency-free leaf and the shape is one flat
- * record (see kdf_store).
- *
- * The salt is not a secret (its job is to make one precomputed table useless for every
- * install), so it lives next to the verifier rather than in config.json -- it has to be
- * readable BEFORE the key exists, and config.json is encrypted WITH that key.
- *
- * The verifier stays an HMAC over the derived key rather than a hash of the passphrase:
- * it answers "is this passphrase right" without adding a second copy of the secret, and
- * because the key it is taken over is salted, it is no longer a table shared by everyone
- * who picked the same passphrase. */
-
-/* HMAC-SHA256 over the derived key, hex. The string verifier in .key_hash. */
 static bool compute_verify_hex(char out[65])
 {
     const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
@@ -297,9 +235,6 @@ static void hex_encode(const unsigned char *in, size_t n, char *out)
     out[n * 2] = '\0';
 }
 
-/* Parse hex into |out|, which must be exactly |n| bytes. Refuses on any other length or a
- * non-hex character: a silently truncated salt would derive a key that cannot decrypt and
- * report it as a bad passphrase. */
 static bool hex_decode(const char *in, unsigned char *out, size_t n)
 {
     if (!in || strlen(in) != n * 2)
@@ -331,9 +266,6 @@ static sds kdf_file_path(const char *edc_home)
     return edc_path_join(edc_home, BC_KEY_VERIFY_FILE, NULL);
 }
 
-/* Is there a record at all? Distinguishes "first run" (mint and store) from "a record
- * exists but kdf_load refused it" (report and stop, rather than overwriting a salt the
- * existing ciphertext may still need). */
 static bool kdf_file_exists(const char *edc_home)
 {
     sds path = kdf_file_path(edc_home);
@@ -342,21 +274,12 @@ static bool kdf_file_exists(const char *edc_home)
     return exists;
 }
 
-/* Is the api_key stored in <edc_home>/config.json non-empty and NOT encrypted?
- *
- * That is the whole persisted state of "this install chose no encryption" -- no marker
- * file to keep in sync, and no way for the two to disagree. Read without cJSON because this
- * module is a dependency-free leaf and the question is only about a prefix.
- *
- * Conservative: anything unreadable, absent or ambiguous answers NO, which sends the caller
- * down the prompt path. Prompting an install that chose no encryption is annoying; silently
- * skipping the prompt on an encrypted one means decrypt fails later with no explanation. */
 static bool stored_api_key_is_plaintext(const char *edc_home)
 {
     if (!edc_home || !edc_home[0])
         return false;
 
-    sds path = kdf_file_path(edc_home); /* "<edc_home>/.key_hash" */
+    sds path = kdf_file_path(edc_home);
     sds dir = edc_path_dirname(path);
     sds conf_path = edc_path_join(dir, "config.json", NULL);
     sdsfree(dir);
@@ -385,7 +308,6 @@ static bool stored_api_key_is_plaintext(const char *edc_home)
             if (*p == '"')
             {
                 p++;
-                /* Non-empty, and not one of our ciphertexts. */
                 if (*p && *p != '"' && strncmp(p, BC_SECRET_PREFIX_FAMILY, strlen(BC_SECRET_PREFIX_FAMILY)) != 0)
                     plaintext = true;
             }
@@ -396,7 +318,6 @@ static bool stored_api_key_is_plaintext(const char *edc_home)
     return plaintext;
 }
 
-/* Switch this process to "no encryption" and say why, once. */
 static bool secret_disable_encryption(const char *edc_home)
 {
     g_encryption_disabled = true;
@@ -407,19 +328,11 @@ static bool secret_disable_encryption(const char *edc_home)
 
     if (edc_home && kdf_file_exists(edc_home))
     {
-        /* Not deleted: the file is the user's, and this may be a deliberate re-run. It is
-         * simply ignored from now on, because the plaintext api_key decides the mode. */
         log_warn("%s still exists and is now unused; remove it if that was not intended", BC_KEY_VERIFY_FILE);
     }
     return true;
 }
 
-/* Write the record for the CURRENT salt/iterations/key. Overwrites, so switching between
- * env-var and interactive use keeps one authoritative record.
- *
- * Line-oriented rather than JSON on purpose: this module is a deliberately dependency-free
- * leaf (no cJSON), the shape is one flat record, and a fixed "key value" line needs no
- * escaping. */
 static bool kdf_store(const char *edc_home)
 {
     if (!edc_home)
@@ -449,8 +362,6 @@ static bool kdf_store(const char *edc_home)
     }
 
 #ifndef _WIN32
-    /* The verifier is an offline guessing oracle by nature: keep it out of other users'
-     * reach (edc_file_write creates 0644). The salt alone would not need this. */
     if (chmod(path, 0600) != 0)
         log_warn("cannot restrict permissions on %s: %s", path, strerror(errno));
 #endif
@@ -458,8 +369,6 @@ static bool kdf_store(const char *edc_home)
     return true;
 }
 
-/* Load salt/iterations (and optionally the verifier) from |edc_home|. Returns false when
- * the record is missing or unusable; |*have_verify| says whether a verifier was present. */
 static bool kdf_load(const char *edc_home, char verify_hex[65], bool *have_verify)
 {
     if (have_verify)
@@ -485,7 +394,6 @@ static bool kdf_load(const char *edc_home, char verify_hex[65], bool *have_verif
     bool ver_ok = false;
     char ver[65] = {0};
 
-    /* Walk the lines by hand: strtok_r is POSIX-only, and this module builds on Windows. */
     char *cur = contents;
     while (cur && *cur)
     {
@@ -546,9 +454,6 @@ static bool kdf_load(const char *edc_home, char verify_hex[65], bool *have_verif
     return ok;
 }
 
-
-/* Compare the current key's verifier against the stored one. The caller has already loaded
- * the salt and derived the key, so a mismatch means the passphrase was wrong. */
 static bool verify_master_key(const char stored_hex[65])
 {
     char actual[65];
@@ -563,17 +468,6 @@ static bool verify_master_key(const char stored_hex[65])
     return match;
 }
 
-/* Switch an install that chose NO encryption back to encrypting, at runtime.
- *
- * The counterpart of pressing Enter at the first prompt. Without it that choice is one-way:
- * the only other route back is re-running setup. The api_key itself is re-encrypted by the
- * caller (edc_config_update_llm), because the value it needs is the one in the running
- * config, which this module does not know about.
- *
- * Refuses when a key is already loaded -- changing the passphrase of an encrypted install is
- * a different operation (the old one has to be verified first), and doing it silently here
- * would look like it worked either way.
- * Returns false with *msg set to an explanation the caller can show. */
 bool edc_secret_enable_encryption(const char *edc_home, sds *msg)
 {
     if (msg)
@@ -644,27 +538,20 @@ bool edc_secret_init(bool confirm_password, const char *edc_home)
 {
     if (g_secret_ready)
         return true;
-    /* Already decided this run: no prompt, no work. */
     if (g_encryption_disabled)
         return true;
 
-    /* Priority 1: env var (scripts / Docker) */
     const char *env_val = getenv(BC_MASTER_KEY_ENV);
     if (env_val && strlen(env_val) > 0)
     {
         char stored_verify[65];
         bool have_verify = false;
 
-        /* The salt has to be the one the stored ciphertext was made with, so an existing
-         * record wins. Drawing a fresh salt here would change the key on every launch and
-         * nothing encrypted earlier would ever decrypt again. */
         if (edc_home && kdf_load(edc_home, stored_verify, &have_verify))
         {
             if (!derive_key(env_val, strlen(env_val)))
                 return false;
 
-            /* Not fatal: env mode is also how CI feeds a throwaway key. But say so, because
-             * the symptom otherwise is a decryption failure much further along. */
             if (have_verify && !verify_master_key(stored_verify))
             {
                 log_warn("%s does not match the passphrase this install was set up with -- "
@@ -678,9 +565,6 @@ bool edc_secret_init(bool confirm_password, const char *edc_home)
         {
             if (edc_home && kdf_file_exists(edc_home))
             {
-                /* A record is there but unusable -- kdf_load has already said why (unknown
-                 * version, no salt). Overwriting it would throw away the salt the stored
-                 * ciphertext was made with, so stop instead. */
                 log_error("refusing to continue with an unusable key record; fix or remove %s",
                           BC_KEY_VERIFY_FILE);
                 memset(g_master_key, 0, BC_KEY_SIZE);
@@ -688,8 +572,6 @@ bool edc_secret_init(bool confirm_password, const char *edc_home)
             }
             if (edc_home)
             {
-                /* First run in env mode: mint the install's salt and keep it, so the next
-                 * launch derives the same key. */
                 if (!random_salt() || !derive_key(env_val, strlen(env_val)) || !kdf_store(edc_home))
                 {
                     memset(g_master_key, 0, BC_KEY_SIZE);
@@ -698,8 +580,6 @@ bool edc_secret_init(bool confirm_password, const char *edc_home)
             }
             else
             {
-                /* No home to store it in: the salt can only be ephemeral, so whatever gets
-                 * encrypted now is unreadable next time. */
                 log_warn("no edc_home given: the salt is ephemeral, so encrypted values will not "
                          "survive a restart");
                 if (!random_salt() || !derive_key(env_val, strlen(env_val)))
@@ -718,12 +598,9 @@ bool edc_secret_init(bool confirm_password, const char *edc_home)
         return true;
     }
 
-    /* A plaintext api_key already in config.json means this install chose no encryption.
-     * Checked before the terminal test so a no-encryption install also starts headless. */
     if (stored_api_key_is_plaintext(edc_home))
         return secret_disable_encryption(edc_home);
 
-    /* Priority 2: stdin (interactive) */
     if (!isatty(STDIN_FILENO))
     {
         log_error("No terminal for passphrase input"
@@ -736,19 +613,6 @@ bool edc_secret_init(bool confirm_password, const char *edc_home)
 
     if (confirm_password)
     {
-        /* First-time setup: the user is choosing a policy here, not just a password, and
-         * this is the only moment they see the trade-off. Three routes, all reachable from
-         * where they are standing:
-         *
-         *  - a passphrase (encrypts, nothing on disk, typed once per launch);
-         *  - Enter (no encryption: plaintext, nothing to type, the disk is the boundary);
-         *  - EDGECLAW_MASTER_KEY, which is answered before this prompt exists and is the
-         *    route for CI -- mentioned here because the alternative is that people discover
-         *    it afterwards and paste the passphrase into a shell rc file, which quietly
-         *    downgrades (1) to a disk copy.
-         *
-         * Losing the passphrase costs the API key, not the settings, and that is worth
-         * saying before they invent one. */
         fprintf(stderr,
                 "EdgeClaw stores an API key in %s/config.json. Choose how it is protected:\n"
                 "\n"
@@ -802,10 +666,6 @@ bool edc_secret_init(bool confirm_password, const char *edc_home)
 
     if (confirm_password)
     {
-        /* New passphrase: this install's salt is minted FIRST, because the key depends on
-         * it. Storing the record is not optional once a home exists -- without it the next
-         * launch would draw a different salt and derive a key that cannot decrypt what this
-         * run encrypts. */
         ok = random_salt() && derive_key(buf, len);
         memset(buf, 0, sizeof(buf));
         if (ok && edc_home && !kdf_store(edc_home))
@@ -819,8 +679,6 @@ bool edc_secret_init(bool confirm_password, const char *edc_home)
     }
     else
     {
-        /* Existing passphrase: the salt and iteration count come from the stored record,
-         * and the verifier is what says the passphrase was right. */
         char stored_verify[65];
         bool have_verify = false;
         if (!edc_home || !kdf_load(edc_home, stored_verify, &have_verify))
@@ -848,8 +706,6 @@ bool edc_secret_init(bool confirm_password, const char *edc_home)
     return true;
 }
 
-/* Wipes the key. The only such path: the key is deliberately resident for the whole
- * process because /connect re-encrypts at runtime (see the note in edc_secret.h). */
 void edc_secret_cleanup(void)
 {
     if (g_key_mlocked)
@@ -866,8 +722,6 @@ sds edc_secret_encrypt(sds plaintext)
 {
     if (!plaintext)
         return NULL;
-    /* No encryption chosen: hand the value back unchanged so the caller stores plaintext.
-     * Returning NULL here would make /connect refuse to save at all. */
     if (g_encryption_disabled)
         return sdsdup(plaintext);
     if (!g_secret_ready)
@@ -986,9 +840,6 @@ sds edc_secret_decrypt(const char *input)
         return NULL;
     if (g_encryption_disabled)
     {
-        /* Values pass through -- but a ciphertext cannot, and saying so beats handing the
-         * provider a config value that is not an API key. This is the path an install takes
-         * after switching from encrypted to no-encryption without re-entering the key. */
         if (strncmp(input, BC_SECRET_PREFIX_FAMILY, strlen(BC_SECRET_PREFIX_FAMILY)) == 0)
         {
             log_error("config.json holds an encrypted api_key but encryption is off; re-enter the API key "
@@ -1004,9 +855,6 @@ sds edc_secret_decrypt(const char *input)
     size_t prefix_len = strlen(BC_SECRET_PREFIX);
     if (strncmp(input, BC_SECRET_PREFIX, prefix_len) != 0)
     {
-        /* Carries the family tag but not a version this build implements: refuse it. The
-         * alternative -- passing it through as a plaintext key -- would hand a ciphertext
-         * to the provider as the API key and, via /connect, re-encrypt over the real one. */
         if (strncmp(input, BC_SECRET_PREFIX_FAMILY, strlen(BC_SECRET_PREFIX_FAMILY)) == 0)
         {
             log_error("encrypted value uses an unsupported format (this build reads '%s')",

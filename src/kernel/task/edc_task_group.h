@@ -10,9 +10,6 @@
 
 struct edc_session;
 
-/* USER groups hold user tasks (default); SYSTEM groups hold system tasks (fold) and render as a
- * separate sidebar block. The kind is readable by the display layer only: system tasks still show
- * up in `/task list` and in snapshots, so no consumer may skip a group on this basis. */
 typedef enum
 {
     EDC_GROUP_KIND_USER,
@@ -25,29 +22,21 @@ extern bool edc_task_group_is_system(const struct edc_task_group *group);
 
 struct edc_task_group
 {
-    int64_t group_id;      /* PGID = the leader's task_id */
+    int64_t group_id;
     struct edc_task *leader;
-    struct edc_task *members; /* all tasks in the group, including the leader */
+    struct edc_task *members;
     int member_count;
-    struct edc_session *session; /* owner, bound by edc_session_add_group */
+    struct edc_session *session;
 
-    edc_group_kind kind; /* display layer only */
+    edc_group_kind kind;
 
-    bool is_orphaned; /* set once the leader exits */
+    bool is_orphaned;
 
-    /* A short LLM-generated display name, derived once from the group's first user turn and
-     * persisted (groups.title). '' means "no title yet" (the sidebar falls back to the id). Only
-     * user groups get one; system/fold groups are never titled. */
     sds title;
-    /* Epoch seconds of the last accepted title change; drives the rename cooldown. 0 = never.
-     * In-memory only -- a restart simply allows one fresh rename. */
     uint64_t title_updated_at;
 
-    /* Retirement (a user decision, independent of is_orphaned and of the system kind). An archived
-     * group STAYS in session->groups with all its tasks and edges -- only display and placement
-     * treat it differently. Both fields are set together by edc_task_group_set_archived. */
     bool is_archived;
-    uint64_t archived_at; /* epoch seconds, 0 while active; persisted (groups.archived_at) */
+    uint64_t archived_at;
 
     struct edc_history_slot *history;
     int history_count;
@@ -99,8 +88,6 @@ static inline bool edc_task_group_is_archived(const struct edc_task_group *group
     return group && group->is_archived;
 }
 
-/* The group's display title (never NULL: "" until one is generated). set_title copies, and
- * ignores an empty/whitespace-only value so a failed title round cannot erase a good one. */
 extern const char *edc_task_group_get_title(const struct edc_task_group *group);
 extern bool edc_task_group_set_title(struct edc_task_group *group, const char *title);
 
@@ -123,8 +110,6 @@ extern void edc_task_group_history_add_turn(struct edc_task_group *group, struct
 
 extern void edc_task_group_history_reset(struct edc_task_group *group);
 
-/* History entries may be OWNED (a message the group allocated) or borrowed from the store; the
- * _owned_at accessor returns the owned object only, for callers that must not free a borrowed one. */
 extern cJSON *edc_task_group_history_owned_at(struct edc_task_group *group, int i);
 
 extern int edc_task_group_history_count(struct edc_task_group *group);
@@ -134,7 +119,6 @@ extern int64_t edc_task_group_history_tokens(struct edc_task_group *group, int f
 
 extern const char *edc_task_group_history_role(struct edc_task_group *group, int i);
 
-/* Rebuilds history[0] (the system prompt) after a load: that slot is not persisted. */
 extern void edc_task_group_rebuild_history(struct edc_task_group *group);
 
 extern struct edc_task **edc_task_group_content_order(struct edc_task_group *group, size_t *n);

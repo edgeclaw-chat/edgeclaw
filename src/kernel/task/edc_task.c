@@ -300,9 +300,6 @@ const char *edc_task_state_str(const struct edc_task *task)
 static bool edc_task_is_valid_transition(edc_task_step from_step, edc_task_life from_life, edc_task_step to_step,
                                          edc_task_life to_life);
 
-/* A transition states both "which step" and "alive?", and the matrix validates the pair -- so
- * the phase is never lost. Reads "can still advance" BEFORE writing, so the group's idle clock is
- * only touched when that answer actually changed. */
 bool edc_task_move(struct edc_task *task, edc_task_step step, edc_task_life life)
 {
     if (!task)
@@ -356,9 +353,6 @@ bool edc_task_mark_completed(struct edc_task *task)
 static void task_notify_dependents_failed(struct edc_task *task);
 static void task_notify_dependents_cancelled(struct edc_task *task);
 
-/* Failure = ERROR plus a broadcast to every dependent, so "a task failed" propagates no matter
- * who initiated it -- symmetric with send_signal: neither does host bookkeeping. A rejected
- * transition means it was not failing, so nothing is broadcast (idempotent). */
 bool edc_task_mark_failed(struct edc_task *task)
 {
     if (!task)
@@ -401,8 +395,6 @@ bool edc_task_mark_blocked(struct edc_task *task, edc_task_life life, const stru
     {
         char idbuf[32];
         snprintf(idbuf, sizeof(idbuf), "%" PRId64, source->task_id);
-        /* strdup, not sdscatprintf: this field is freed with free() everywhere, and an sds header
-         * would turn that into an invalid free. */
         task->blocked_by = strdup(idbuf);
     }
     if (life == EDC_LIFE_CANCELLED)
@@ -412,9 +404,6 @@ bool edc_task_mark_blocked(struct edc_task *task, edc_task_life life, const stru
     return true;
 }
 
-/* Speaks about life only (keeps the step) and is broadcast like a failure: the process is gone,
- * so its dependents are in the same situation as if it had errored -- a JOIN dependent is
- * cancelled, a SEQUENCE edge is voided so the task behind can run. */
 bool edc_task_mark_interrupted(struct edc_task *task)
 {
     if (!task)
@@ -482,8 +471,6 @@ static bool edc_task_is_valid_transition(edc_task_step from_step, edc_task_life 
     return false;
 }
 
-/* Bypasses the state machine: for the initial state, fixtures and repair. Same group bookkeeping
- * as edc_task_move, so a resumed member makes its group busy again. */
 void edc_task_force_move(struct edc_task *task, edc_task_step step, edc_task_life life)
 {
     if (!task)
@@ -495,8 +482,6 @@ void edc_task_force_move(struct edc_task *task, edc_task_step step, edc_task_lif
         edc_task_group_refresh_busy(task->group, time(NULL));
 }
 
-/* A new task is "parked with input, waiting to be dispatched": there is no "waiting for user
- * input" phase, so it starts at (READY, ALIVE). */
 struct edc_task *edc_task_new(int64_t task_id, int64_t session_id, int64_t group_id, const char *desc,
                               edc_channel_type channel_type)
 {
@@ -550,8 +535,6 @@ static cJSON *turn_user_message(struct edc_turn *turn)
     return turn_user_message_at(turn, NULL);
 }
 
-/* The row is the truth: a decoration not written back disappears on the next read (and after a
- * restart). Re-write at the same position, then drop the local copy. */
 void edc_task_set_user_origin(struct edc_task *task, const char *mid, const struct edc_payload *payload)
 {
     if (!task || !task->active_turn)
@@ -650,8 +633,6 @@ cJSON *edc_task_find_user_payload(struct edc_task *task, const char *mid)
     return NULL;
 }
 
-/* task_id 0 = "the store assigns one": the caller persists the child and reads the id back. The
- * child lands at READY, like edc_task_new. */
 struct edc_task *edc_task_fork(struct edc_task *parent, int64_t task_id, const char *desc,
                                uint32_t fork_point_completion_seq, edc_channel_type channel_type)
 {
@@ -685,9 +666,6 @@ struct edc_turn *edc_task_snapshot_turns(struct edc_task *task, int64_t dst_sess
         while (cJSON_GetArraySize(arr) > 0)
         {
             cJSON *copy = cJSON_DetachItemFromArray(arr, 0);
-            /* A copied message MUST NOT keep the source's identity: messages.id is the primary key,
-             * so re-inserting the same id would REPLACE the original row and the parent would lose
-             * that message. Dropping the field makes edc_turn_add_message mint a fresh one. */
             cJSON_DeleteItemFromObject(copy, "id");
             edc_turn_add_message(snap, copy);
         }
@@ -800,16 +778,12 @@ void edc_task_free(struct edc_task *task)
     free(task);
 }
 
-/* Position IS the storage key. Only a turn with a PLACEHOLDER owner is re-keyed: one that already
- * names this task was created with the ordinal its caller wanted (a fork snapshot parked at 1
- * beside the in-flight turn at 0), and the queue length would move it onto another turn's rows. */
 void edc_task_add_turn(struct edc_task *task, struct edc_turn *turn)
 {
     if (!task || !turn)
         return;
     if (turn->task_id == 0 || turn->task_id != task->task_id)
     {
-        /* Its message rows move with it -- rebinding without moving would orphan the conversation. */
         const int ord = (int)edc_queue_length(&task->turns);
         edc_msg_turn_move(turn->task_id, turn->turn_ord, task->session_id, task->group_id,
                           task->task_id, ord);
@@ -818,8 +792,6 @@ void edc_task_add_turn(struct edc_task *task, struct edc_turn *turn)
     edc_queue_push(&task->turns, turn);
 }
 
-/* Committing a turn means every tool of that round is done (records are removed on response), so
- * the ledger is cleared here. */
 void edc_task_commit_active_turn(struct edc_task *task)
 {
     if (!task || !task->active_turn)
@@ -891,8 +863,6 @@ void edc_task_note_todo_sync(struct edc_task *task)
     task->todo_sync_gap = 0;
 }
 
-/* At the threshold this request appends the reminder once and resets the count, so it is not
- * repeated every request until the model calls todowrite or the gap grows again. */
 bool edc_task_llm_request_poke(struct edc_task *task)
 {
     if (!task)
@@ -906,8 +876,6 @@ bool edc_task_llm_request_poke(struct edc_task *task)
     return false;
 }
 
-/* All-zero = the provider gave no usage (or the response was an error): write nothing, so a
- * provider that reports nothing cannot erase the current context width. */
 void edc_task_add_usage(struct edc_task *task, int64_t prompt_tokens, int64_t completion_tokens,
                         int64_t total_tokens, int64_t cached_tokens)
 {
@@ -989,9 +957,6 @@ static void task_recount_deps(struct edc_task *task)
     task->deps_completed = completed;
 }
 
-/* DFS cycle detection: if `source` can reach `target`, adding target->source would deadlock. A
- * VOIDED edge imposes no order, so it is not counted -- re-queueing the stopped task behind the
- * one that took its place must stay possible. */
 bool edc_task_add_dependency(struct edc_task *target, struct edc_task *source, edc_task_dep_type type)
 {
     if (!target || !source || target == source)
@@ -1214,10 +1179,6 @@ static void task_void_dep(struct edc_task_dep *dep, struct edc_task *target, str
     }
 }
 
-/* Re-decide the dependent NOW. Dropping an edge is the one way a task can lose its last
- * unsatisfied dependency without anything producing, and nothing would ever look at it again: it
- * would sit in dep-wait forever, holding the group's front. Only a still-waiting task is released
- * -- one that already ENDED keeps its state and its reason (it is resumable). */
 bool edc_task_drop_dep(struct edc_task *target, struct edc_task *source)
 {
     if (!target || !source)
@@ -1515,8 +1476,6 @@ void edc_task_send_signal(struct edc_task *task, edc_task_signal sig)
 
     task->cancelled_request = 1;
 
-    /* State first, then tell dependents: a cascade records what became of its source.
-     * SIGKILL is a host-level force stop -- same local cancellation, no cascade by design. */
     if (sig == TASK_SIGTERM)
     {
         edc_task_mark_cancelled(task);
@@ -1528,8 +1487,6 @@ void edc_task_send_signal(struct edc_task *task, edc_task_signal sig)
         edc_task_tool_calls_clear(task);
         edc_task_mark_cancelled(task);
     }
-    /* Our own deps stay: cancel is stop, not reclaim. Detaching them would let resume
-     * run as if the input it was owed never existed. */
 }
 
 static void edc_task_tool_call_record_free(struct edc_tool_call_record *rec)

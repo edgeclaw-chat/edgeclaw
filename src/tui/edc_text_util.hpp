@@ -8,10 +8,6 @@
 namespace edc
 {
 
-/* UTF-8 / terminal-width helpers shared by the sidebar widgets. */
-
-// Truncate by UTF-8 code points so a multi-byte character is never cut in
-// half (which would otherwise render as a replacement/garbage glyph).
 inline std::string TruncateUtf8(const std::string &s, size_t max_codepoints)
 {
     if (s.empty())
@@ -30,8 +26,6 @@ inline std::string TruncateUtf8(const std::string &s, size_t max_codepoints)
         else if (c >= 0xC0)
             len = 2;
 
-        // A truncated or overlong sequence ends the scan at the last whole
-        // code point.
         if (byte_pos + len > s.size())
             break;
 
@@ -45,16 +39,11 @@ inline std::string TruncateUtf8(const std::string &s, size_t max_codepoints)
     return s.substr(0, byte_pos) + "…";
 }
 
-// Number of terminal cells |s| occupies when printed (wide chars count as two);
-// the same unit ftxui uses to lay out and render text.
 inline int StringWidth(const std::string &s)
 {
     return ::ftxui::string_width(s);
 }
 
-// Truncate |s| to at most |max_cells| terminal cells, appending "…" when cut.
-// Truncation is on UTF-8 code-point boundaries and accounts for wide chars, so
-// the result really fits (no reliance on flex-shrink hard-clipping the text).
 inline std::string TruncateToWidth(const std::string &s, int max_cells)
 {
     if (max_cells <= 0)
@@ -77,12 +66,9 @@ inline std::string TruncateToWidth(const std::string &s, int max_cells)
         else if (c >= 0xC0)
             len = 2;
 
-        // A truncated or overlong sequence ends the scan at the last whole
-        // code point.
         if (i + len > s.size())
             break;
 
-        // Reserve the last cell for the ellipsis.
         const int w = StringWidth(s.substr(i, len));
         if (used + w > max_cells - 1)
             break;
@@ -95,7 +81,6 @@ inline std::string TruncateToWidth(const std::string &s, int max_cells)
     return out;
 }
 
-// Byte length of the UTF-8 sequence starting at the first byte |c|.
 inline size_t Utf8SeqLen(unsigned char c)
 {
     if (c >= 0xF0)
@@ -107,18 +92,12 @@ inline size_t Utf8SeqLen(unsigned char c)
     return 1;
 }
 
-// Greedy word-wrap that is safe for CJK text: words split on ASCII whitespace, but a
-// word longer than a line (an unbroken CJK run, a long path or URL) is hard-broken
-// between code points, so every returned line occupies at most |max_cells| cells.
-// Whitespace runs collapse to one space, leading/trailing whitespace is dropped, and
-// empty input or a non-positive budget yields no lines.
 inline std::vector<std::string> WrapToWidth(const std::string &s, int max_cells)
 {
     std::vector<std::string> lines;
     if (max_cells <= 0 || s.empty())
         return lines;
 
-    // 1. Split the text on whitespace into words (whole UTF-8 sequences).
     std::vector<std::string> words;
     std::string word;
     size_t i = 0;
@@ -137,7 +116,7 @@ inline std::vector<std::string> WrapToWidth(const std::string &s, int max_cells)
         }
         size_t len = Utf8SeqLen(c);
         if (i + len > s.size())
-            len = s.size() - i; // truncated tail: take what remains
+            len = s.size() - i;
         word.append(s, i, len);
         i += len;
     }
@@ -146,7 +125,6 @@ inline std::vector<std::string> WrapToWidth(const std::string &s, int max_cells)
     if (words.empty())
         return lines;
 
-    // 2. Pre-split words wider than a line into segments that each fit.
     std::vector<std::string> segs;
     segs.reserve(words.size());
     for (const std::string &w : words)
@@ -169,8 +147,6 @@ inline std::vector<std::string> WrapToWidth(const std::string &s, int max_cells)
             const int cw = StringWidth(piece);
             if (cw > max_cells)
             {
-                // A single glyph wider than the whole line (degenerate very
-                // narrow budgets): emit it alone rather than loop forever.
                 if (!chunk.empty())
                 {
                     segs.push_back(std::move(chunk));
@@ -195,7 +171,6 @@ inline std::vector<std::string> WrapToWidth(const std::string &s, int max_cells)
             segs.push_back(std::move(chunk));
     }
 
-    // 3. Greedy fill: join segments with single spaces, flush when full.
     std::string line;
     int lw = 0;
     for (const std::string &seg : segs)
@@ -225,13 +200,6 @@ inline std::vector<std::string> WrapToWidth(const std::string &s, int max_cells)
     return lines;
 }
 
-// Soft (visual) wrap for an editable line: the byte ranges [begin, end) |s| splits into
-// at most |max_cells| wide. Unlike WrapToWidth this is a *lossless partition* for an
-// editor -- nothing is collapsed or trimmed and the ranges concatenate back to exactly
-// |s|, except that the single space on a wrap boundary is dropped from both rows.
-// CJK/wide-char safe: a run without spaces is hard-broken between code points. A trailing
-// space at a word boundary stays on the previous row (invisible, but contiguous so a
-// caret on it maps back). Empty input yields no rows.
 inline std::vector<std::pair<int, int>> VisualWrapRows(const std::string &s, int max_cells)
 {
     std::vector<std::pair<int, int>> rows;
@@ -247,21 +215,19 @@ inline std::vector<std::pair<int, int>> VisualWrapRows(const std::string &s, int
     while (seg < n)
     {
         int width = 0;
-        int last_space = -1; // byte index of the last ' ' that fits this row
+        int last_space = -1;
         int j = seg;
         int row_end = n;
-        bool skip_space = false; // drop the overflowing boundary space
+        bool skip_space = false;
         while (j < n)
         {
             const unsigned char c = static_cast<unsigned char>(s[j]);
             size_t len = Utf8SeqLen(c);
             if (j + static_cast<int>(len) > n)
-                len = static_cast<size_t>(n - j); // truncated tail
+                len = static_cast<size_t>(n - j);
             const int w = StringWidth(s.substr(j, len));
             if (w > max_cells)
             {
-                // A single glyph wider than a whole row (degenerate narrow
-                // budget): emit it alone rather than looping forever.
                 if (width == 0)
                 {
                     row_end = j + static_cast<int>(len);
@@ -276,20 +242,15 @@ inline std::vector<std::pair<int, int>> VisualWrapRows(const std::string &s, int
             {
                 if (c == ' ' && width == max_cells)
                 {
-                    // Row exactly full, next char is the word separator:
-                    // end here and skip the boundary space.
                     row_end = j;
                     skip_space = true;
                 }
                 else if (last_space != -1)
                 {
-                    // Word wrap: end after the last space that fit, so the
-                    // next row starts at the following word.
                     row_end = last_space + 1;
                 }
                 else
                 {
-                    // No interior space (CJK run / long word): hard break.
                     row_end = j;
                 }
                 break;
@@ -306,7 +267,6 @@ inline std::vector<std::pair<int, int>> VisualWrapRows(const std::string &s, int
         }
         else
         {
-            // Safety net: always make progress.
             rows.push_back({seg, j});
             seg = j > seg ? j : seg + 1;
         }
@@ -314,11 +274,6 @@ inline std::vector<std::pair<int, int>> VisualWrapRows(const std::string &s, int
     return rows;
 }
 
-// Display rows of a possibly multi-line string at |max_cells| wide: an explicit '\n' is a
-// hard break and each source line is soft-wrapped with VisualWrapRows. An empty source line
-// yields one empty row, a single trailing '\n' is a terminator rather than an extra row, and
-// a non-positive budget keeps each source line as one row. This is what chat messages wrap
-// with, so a body wraps exactly as the input editor showed it.
 inline std::vector<std::string> VisualWrapLines(const std::string &s, int max_cells)
 {
     std::vector<std::string> rows;
@@ -340,10 +295,10 @@ inline std::vector<std::string> VisualWrapLines(const std::string &s, int max_ce
     }
 
     if (rows.size() > 1 && rows.back().empty())
-        rows.pop_back(); // trailing '\n' terminates, it does not add a row
+        rows.pop_back();
     if (rows.empty())
         rows.emplace_back();
     return rows;
 }
 
-} // namespace edc
+}

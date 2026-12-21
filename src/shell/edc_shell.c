@@ -19,7 +19,7 @@
 #include "edc_task.h"
 #include "edc_task_group.h"
 #include "utlist_fix.h"
-#include <inttypes.h> /* PRId64 / PRIu64 */
+#include <inttypes.h>
 #include <errno.h>
 #include <log.h>
 #include <stdio.h>
@@ -27,7 +27,6 @@
 #include <string.h>
 #include <sys/stat.h>
 
-/* Append the sandbox allow/deny path lists as one markdown sub-list per section. */
 static sds edc_shell_sandbox_paths_md(sds out, struct edc_config *conf)
 {
     struct
@@ -55,8 +54,6 @@ static sds edc_shell_sandbox_paths_md(sds out, struct edc_config *conf)
     return out;
 }
 
-/* The provider whose model list contains |model_id|, or NULL (the catalog may not know
- * the configured model). */
 static const char *edc_shell_provider_of_model(const char *model_id)
 {
     if (!model_id)
@@ -76,7 +73,6 @@ static const char *edc_shell_provider_of_model(const char *model_id)
     return NULL;
 }
 
-/* Append one provider's chat models as list rows, marking |current|. */
 static sds edc_shell_append_provider_models(sds out, const char *pid, const char *current)
 {
     size_t nm = edc_models_model_count(pid);
@@ -87,9 +83,6 @@ static sds edc_shell_append_provider_models(sds out, const char *pid, const char
             continue;
         struct edc_model_info f;
         edc_models_model_info(mid, &f);
-        /* Show the catalog name next to the id: a provider may serve a new model under an
-         * older wire id (DeepSeek answers `deepseek-flash` with V4.1-Flash), and the id
-         * alone makes such a model impossible to recognize in the list. */
         const char *mark = (current && strcmp(mid, current) == 0) ? " **(current)**" : "";
         if (f.name && f.name[0] && strcmp(f.name, mid) != 0)
             out = sdscatprintf(out, "- `%s` — %s%s · %" PRId64 " ctx\n", mid, f.name, mark, f.context);
@@ -99,14 +92,6 @@ static sds edc_shell_append_provider_models(sds out, const char *pid, const char
     return out;
 }
 
-/* ── Builtin bodies, as pure text ───────────────────────────────────────────
- * Each of these used to be built inline and handed straight to edc_commands_reply(),
- * which means the only way to see the text was a live channel actor -- so none of the
- * four was ever asserted. They are extracted here, with the reply moved to the caller,
- * for the same reason edc_commands_help_text() is a function: the body IS the feature.
- * Exposed for tests; keep them pure (no replies, no config writes). */
-
-/* `/whoami`: who the current session/task pairing actually is. */
 sds edc_shell_whoami_text(struct edc_config *cfg, struct edc_session_manager *sm)
 {
     struct edc_session *sess = edc_session_manager_get_active(sm);
@@ -137,8 +122,6 @@ sds edc_shell_whoami_text(struct edc_config *cfg, struct edc_session_manager *sm
     return out;
 }
 
-/* `/model` with no argument: the current model and, when the catalog knows it, that
- * provider's chat models. */
 sds edc_shell_model_text(struct edc_config *cfg)
 {
     const char *cur = cfg->llm_api_conf.model;
@@ -157,8 +140,6 @@ sds edc_shell_model_text(struct edc_config *cfg)
     return out;
 }
 
-/* `/model search <q>`: chat models across every provider, capped so a broad query cannot
- * dump the whole catalog into one reply. */
 sds edc_shell_model_search_text(const char *query)
 {
     const char *q = query ? query : "";
@@ -176,7 +157,6 @@ sds edc_shell_model_search_text(const char *query)
                 continue;
             struct edc_model_info f;
             edc_models_model_info(mid, &f);
-            /* Name first, then the id in parentheses -- see append_provider_models. */
             if (f.name && f.name[0] && strcmp(f.name, mid) != 0)
                 out = sdscatprintf(out, "- `%s` — %s (%s) · %" PRId64 " ctx\n", mid, f.name, pid, f.context);
             else
@@ -191,9 +171,6 @@ sds edc_shell_model_search_text(const char *query)
     return out;
 }
 
-/* `/sandbox` with no argument: the switch state and the three path lists. A platform
- * without a backend is NOT "off" -- the switch cannot be turned on at all, and that is
- * what the state line says. */
 sds edc_shell_sandbox_text(struct edc_config *conf)
 {
     const char *state = conf->enable_sandbox ? "on"
@@ -209,8 +186,6 @@ sds edc_shell_sandbox_text(struct edc_config *conf)
 bool edc_shell_handle_builtin(struct edc_config *cfg, struct edc_session_manager *sm, struct edc_reply_to to,
                               const struct edc_ast_cmd *cmd)
 {
-    /* The line was parsed once (edc_ast_cmd): name and every argument are already
-     * unquoted here, so these builtins match on the NAME and never on raw text. */
     if (!cmd || !cmd->name)
         return false;
 
@@ -223,8 +198,6 @@ bool edc_shell_handle_builtin(struct edc_config *cfg, struct edc_session_manager
     }
     if (strcmp(cmd->name, "model") == 0)
     {
-        /* The words joined back with single spaces: `/model <id>` and
-         * `/model search <q>` keep reading exactly as they always did. */
         sds argtext = sdsempty();
         for (int i = 0; i < cmd->argc; i++)
         {
@@ -254,8 +227,6 @@ bool edc_shell_handle_builtin(struct edc_config *cfg, struct edc_session_manager
             if (cfg->llm_api_conf.model)
                 sdsfree(cfg->llm_api_conf.model);
             cfg->llm_api_conf.model = sdsdup(arg);
-            /* If the catalog knows it, carry its context window too (as the wizard does),
-             * and persist both so the switch survives a restart (best-effort writes). */
             struct edc_model_info f;
             if (edc_models_model_info(arg, &f) && f.context > 0)
             {
@@ -272,8 +243,6 @@ bool edc_shell_handle_builtin(struct edc_config *cfg, struct edc_session_manager
     }
     if (strcmp(cmd->name, "encrypt") == 0)
     {
-        /* The way back out of "no encryption" (Enter at the first prompt). Without it that
-         * choice is one-way short of re-running setup. */
         if (!cfg)
         {
             edc_commands_reply(to, "**Encrypt** — config not ready");
@@ -294,9 +263,6 @@ bool edc_shell_handle_builtin(struct edc_config *cfg, struct edc_session_manager
         if (msg)
             sdsfree(msg);
 
-        /* Re-encrypt the key that is currently stored in the clear. It has to happen after
-         * the key is derivable, and it reuses the same writer /connect uses so the rest of
-         * config.json is preserved. */
         const char *key = cfg->llm_api_conf.api_key;
         bool rewrote = false;
         if (key && key[0])
@@ -316,9 +282,6 @@ bool edc_shell_handle_builtin(struct edc_config *cfg, struct edc_session_manager
     }
     if (strcmp(cmd->name, "sandbox") == 0)
     {
-        /* argv[0] is the verb, argv[1] the path -- the parser already unquoted both, so
-         * `/sandbox add-rw 'D:\my repo'` arrives as ONE path word (the raw-text version
-         * stored the quotes in config.json verbatim). */
         const char *verb = (cmd->argc > 0) ? cmd->argv[0] : "";
         const char *rest = (cmd->argc > 1) ? cmd->argv[1] : "";
         const int nargs = cmd->argc;
@@ -334,9 +297,6 @@ bool edc_shell_handle_builtin(struct edc_config *cfg, struct edc_session_manager
         else if (strcmp(verb, "on") == 0 || strcmp(verb, "off") == 0)
         {
             bool enable = strcmp(verb, "on") == 0;
-            /* The refusal itself lives in edc_config_set_sandbox_enabled (one place); the
-             * reply only has to say WHICH refusal it was, so "on" on a platform with no
-             * backend does not read as a failed write to config.json. */
             const bool supported = edc_platform_has_sandbox();
             bool saved = edc_config_set_sandbox_enabled(cfg, enable);
             const char *why = "";
@@ -395,10 +355,6 @@ bool edc_shell_handle_builtin(struct edc_config *cfg, struct edc_session_manager
     }
     if (strcmp(cmd->name, "shell") == 0)
     {
-        /* The ONLY way to flip the shell-like syntax switch (there is deliberately no CLI
-         * flag): one statement, and it persists. ON by default -- the operators below are
-         * the product's own idiom; `/shell off` is the escape hatch for a workflow that
-         * wants every line to be one verbatim task description. */
         const char *arg = (cmd->argc > 0) ? cmd->argv[0] : "";
         sds reply;
         if (*arg == '\0')
@@ -442,16 +398,10 @@ struct edc_task_group *edc_shell_resolve_named_group(struct edc_session_manager 
     if (id <= 0)
         return NULL;
 
-    /* A group id IS its leader's task id, so try the direct lookup first: an existing
-     * group wins even if some other task happens to reuse the number (it cannot, ids
-     * are globally unique, but the direct path is also the cheap one). */
     struct edc_task_group *group = edc_session_find_group(session, id);
     if (group)
         return group;
 
-    /* Otherwise the number may be a task id -- any member, not just the leader.
-     * Task ids are globally unique, so cross-session resolution is safe; the owning
-     * session is authoritative for which group that task lives in. */
     struct edc_session *owner = NULL;
     struct edc_task *task = edc_session_store_resolve_task(sm, sched, id, &owner);
     if (!task || !owner || !task->group)
@@ -470,9 +420,6 @@ struct edc_task *edc_shell_spawn_task(struct edc_session_manager *sm, struct edc
     if (out_error)
         *out_error = NULL;
 
-    /* A task must carry its input (same rule as /task new: desc is the input).
-     * A flags-only command has nothing to run, so it is rejected rather than
-     * creating an empty task. */
     if (!opts->input || sdslen(opts->input) == 0)
     {
         if (out_error)
@@ -481,8 +428,6 @@ struct edc_task *edc_shell_spawn_task(struct edc_session_manager *sm, struct edc
         return NULL;
     }
 
-    /* Resolve -d dependencies up front (ids are globally unique, so a dep may live
-     * in another session); an unresolvable id fails the whole command. */
     struct edc_task **deps = NULL;
     if (opts->dep_count > 0)
     {
@@ -500,11 +445,6 @@ struct edc_task *edc_shell_spawn_task(struct edc_session_manager *sm, struct edc
         }
     }
 
-    /* Placement has exactly ONE input: |target_group|. The caller resolved
-     * `-g/--group <id>` (if any) to this pointer before getting here; there is no
-     * group-shaped field in opts on purpose -- a second, text-shaped channel is what
-     * made the option parse-but-do-nothing after ce5224b7. Everything else --
-     * object, edges, turn -- is the scheduler's edc_scheduler_task_create. */
     struct edc_task_spec spec;
     memset(&spec, 0, sizeof(spec));
     spec.desc = (opts->desc && sdslen(opts->desc) > 0) ? opts->desc : "New task";
@@ -519,9 +459,6 @@ struct edc_task *edc_shell_spawn_task(struct edc_session_manager *sm, struct edc
         spec.prev = prev->task;
         spec.prev_type = prev->type;
     }
-    /* `&` (opts.bg) means "run alongside, take no front". An explicitly named group
-     * sets opts.leave_foreground, which is a FOREGROUND policy, not a group: the task
-     * still queues in its target group (background=false). */
     spec.take_foreground = !opts->bg && !opts->leave_foreground;
     spec.background = opts->bg;
     if (target_group)
@@ -540,9 +477,6 @@ struct edc_task *edc_shell_spawn_task(struct edc_session_manager *sm, struct edc
     if (!task)
         return NULL;
 
-    /* Borrowed, not adopted: the AST walk owns |r_out| / |r_err| and frees them after
-     * every stage, so copy here. Taking ownership used to leak them on any early
-     * return above (a bad dependency, and now a bad `-g` id too). */
     if (redirect_stdout)
     {
         task->redirect_stdout = sdsdup(redirect_stdout);
@@ -553,16 +487,11 @@ struct edc_task *edc_shell_spawn_task(struct edc_session_manager *sm, struct edc
 
     struct edc_task_group *group = task->group;
 
-    /* The receipt is emitted by the caller (edc_shell_ast.c announces the task it just
-     * spawned). It cannot live here: `!cmd` and `/task new` create tasks too and must say
-     * the same line. What is logged here stays for the trace. */
     log_info("%s created task=%s group=%s%s%s%s%s", reply_prefix, edc_id_str(task->task_id),
              group ? edc_id_str(group->group_id) : "-", opts->bg ? " [bg]" : "", opts->dep_count > 0 ? " [chained]" : "",
              prev ? (prev->type == TASK_DEP_JOIN ? " [pipe]" : " [ordered]") : "",
              redirect_stdout ? (redirect_append ? " (>> redirect)" : " (> redirect)") : "");
 
-    /* The turn is already attached (input is mandatory in this path); running it is
-     * the message-end scan's job. */
     log_info("%s spawn: task=%s state=%s deps_total=%zu input='%s'", reply_prefix, edc_id_str(task->task_id),
              edc_task_state_str(task), task->deps_total, opts->input);
 
@@ -572,10 +501,6 @@ struct edc_task *edc_shell_spawn_task(struct edc_session_manager *sm, struct edc
     return task;
 }
 
-/* Same recognition as the expand phase (edc_shell_vars.c): only our exact forms count,
- * and -- like it -- this scanner does NOT track quotes: the text is already unquoted, so
- * a quote in it is content the user typed. A numeric id becomes a dependency; nothing is
- * resolved here (there is no form left whose value is known this early). */
 static bool edc_shell_all_digits(const char *s, size_t n)
 {
     if (n == 0)
@@ -609,22 +534,13 @@ sds edc_shell_collect_var_refs(struct edc_session_manager *sm, struct edc_schedu
         const char *close = strstr(p + 2, "}}");
         if (!close)
         {
-            result = sdscatlen(result, "{{", 2); /* unterminated: literal bytes */
+            result = sdscatlen(result, "{{", 2);
             p += 2;
             continue;
         }
         const char *after = close + 2;
         sds body = sdsnewlen(p + 2, (size_t)(close - (p + 2)));
 
-        /* THE ONLY FORM: an explicit task id. Nothing is inferred -- no `{{LAST}}` (which
-         * completed task?), no `{{SELF}}` (which task is "me"?). Both were removed on
-         * purpose: `{{SELF}}` could only name the task created BEFORE this one, because
-         * collection runs before the spawn, and `{{LAST}}` made a task's input depend on
-         * completion order. Naming the id is unambiguous and is the whole vocabulary.
-         *
-         * Anything else -- `{{LAST}}`, `{{SELF}}`, `{{ var }}`, a stray brace -- falls
-         * through to the verbatim branch below: no dependency, no error, the bytes are
-         * preserved. That is the paste-safety rule (see edc_shell_vars.c). */
         if (edc_shell_all_digits(body, sdslen(body)))
         {
             struct edc_task *t = edc_session_store_resolve_task(sm, sched, (int64_t)strtoll(body, NULL, 10), NULL);
@@ -642,8 +558,6 @@ sds edc_shell_collect_var_refs(struct edc_session_manager *sm, struct edc_schedu
         }
         else
         {
-            /* Not one of our forms: verbatim, no dep, no error (see the header of
-             * edc_shell_vars.c -- nothing is a reference unless spelled exactly). */
             result = sdscatprintf(result, "{{%s}}", body);
         }
         sdsfree(body);
@@ -653,31 +567,6 @@ sds edc_shell_collect_var_refs(struct edc_session_manager *sm, struct edc_schedu
     return result;
 }
 
-/* Shell-like syntax OFF: the whole line becomes ONE task description, verbatim -- no
- * tokenizing, so no `| ; & > >> 2> <` operators and no `+ ! @` sigil. `/shell off`
- * selects this path (the DEFAULT is ON); the switch exists because those operators spell
- * out a Unix shell vocabulary, and a user who does not expect them would otherwise get a
- * silently half-parsed task instead of their text.
- *
- * It goes through edc_shell_spawn_task (the single creation entry point) rather than
- * building a spec here, so "how an input line becomes a task" keeps one owner. The
- * placement is the scheduler's plain-input one: the group in front, when it is still a
- * place to put new work. */
-/**
- * Shell-like syntax OFF: the whole line becomes ONE task description, verbatim -- no
- * tokenizing, so no `| ; & > >> 2> <` operators and no `+ !` sigil. `/shell off` selects
- * this path (the DEFAULT is ON); the switch exists because those operators spell out a
- * Unix shell vocabulary, and a user who does not expect them would otherwise get a
- * silently half-parsed task instead of their text.
- *
- * It goes through edc_shell_spawn_task (the single creation entry point) rather than
- * building a spec here, so "how an input line becomes a task" keeps one owner. The
- * placement is the scheduler's plain-input one: the group in front, when it is still a
- * place to put new work.
- *
- * |text| is the line as it should become the task's input -- the caller passes the
- * de-escaped form (see edc_shell_execute), so `\@`/`\+` mean a literal character here too.
- */
 bool edc_shell_spawn_plain_task(struct edc_session_manager *sm, struct edc_scheduler *sched,
                                 struct edc_reply_to to, struct edc_channel_message *message,
                                 const struct edc_msg_payload *payload)
@@ -688,14 +577,6 @@ bool edc_shell_spawn_plain_task(struct edc_session_manager *sm, struct edc_sched
     if (!edc_task_group_accepts_work(group))
         group = NULL;
 
-    /* A fired scheduled job carries the group it was CREATED in (place_group_id > 0),
-     * resolved in the session named by message->session_id. Land back in that group
-     * instead of whichever group happens to be in front now. This must happen here,
-     * in the shell path: a plain [Scheduled Task] message goes through handle_command
-     * -> edc_shell_execute and never reaches sched_handle_input's placement block,
-     * which only sees input that no command handler consumed. If the creation-time
-     * group is gone or no longer takes work, fall back to the active session's
-     * foreground group -- the same rule sched_handle_input applies. */
     if (message && message->place_group_id > 0 && session)
     {
         struct edc_task_group *pinned = edc_session_find_group(session, message->place_group_id);
@@ -716,25 +597,17 @@ bool edc_shell_spawn_plain_task(struct edc_session_manager *sm, struct edc_sched
         }
     }
 
-    /* The payload is what the passes produced: |text| is the final user text, |synthetic|
-     * is the extra content the model also sees (an @file's contents). They stay two
-     * separate messages -- see struct edc_msg_payload. */
     const char *text = (payload && payload->text) ? payload->text : "";
 
     struct edc_cmd_task_opts opts;
     memset(&opts, 0, sizeof(opts));
-    /* A fired scheduler job is background work: it must not pull the screen over to
-     * its group or replace the active task. opts.bg drives both spec.take_foreground
-     * (false) and spec.background (true) in edc_shell_spawn_task. */
     opts.bg = (message && message->scheduled_job);
     opts.input = sdsnew(text);
     if (payload)
     {
-        opts.parts = payload->parts; /* borrowed: the AST outlives interpolation */
+        opts.parts = payload->parts;
         opts.nparts = payload->nparts;
     }
-    /* The sender may have declared a better label (a `/prompt` expansion names the line
-     * the user typed, not the body it became); otherwise the text is the label. */
     opts.desc = edc_str_utf8_truncate(message->task_desc ? message->task_desc : text, EDC_TASK_DESC_MAX, true);
 
     struct edc_task_group *out_group = NULL;
@@ -753,14 +626,10 @@ bool edc_shell_spawn_plain_task(struct edc_session_manager *sm, struct edc_sched
         edc_commands_announce_task(to, task);
     }
 
-    edc_cmd_task_opts_free(&opts); /* frees input + desc */
+    edc_cmd_task_opts_free(&opts);
     return true;
 }
 
-/* ── 流水线的最后两步：passes → 解释执行 ────────────────────────
- *
- * 这两步永远成对出现（每个入口都一样），所以收在一个函数里：跑 pass 链，再让解释器消费
- * pass 定稿后的 IR。|ast| 的所有权在这里结束。 */
 static bool edc_run_passes_and_interp(struct edc_session_manager *sm, struct edc_scheduler *sched,
                                      struct edc_reply_to to, struct edc_channel_message *message, edc_ast *ast)
 {
@@ -796,8 +665,6 @@ bool edc_shell_execute(struct edc_session_manager *sm, struct edc_scheduler *sch
 
     const bool shell_on = sched && sched->config && sched->config->shell_syntax;
 
-    /* 先词法，再分类（分类是**纯 token 函数**），然后才 parse。开关是词法器模式：关闭时它
-     * 不产出 sigil/算符，也不给任何 word 打 fully_quoted —— 所以分类不需要再看开关。 */
     edc_lex_out toks;
     if (!edc_lex(message->content, shell_on ? EDC_LEX_SHELL_ON : EDC_LEX_SHELL_OFF, &toks))
         return false;
@@ -812,7 +679,6 @@ bool edc_shell_execute(struct edc_session_manager *sm, struct edc_scheduler *sch
         return true;
     }
 
-    /* shell 行：从这里起任何问题（含词法）都是语法错误，绝不降级成消息。 */
     if (kind == EDC_IN_SHELL)
     {
         edc_ast ast;
@@ -829,14 +695,11 @@ bool edc_shell_execute(struct edc_session_manager *sm, struct edc_scheduler *sch
         return edc_run_passes_and_interp(sm, sched, to, message, &ast);
     }
 
-    /* 消息：开关关着却用了 shell 语法，说一声（Ⓔ）。 */
     if (toks.saw_disabled)
         edc_commands_reply(to, "Shell-like syntax is off (`/shell on`) — this line went to the model "
                                "as a message, not to the shell layer.");
     edc_lex_out_free(&toks);
 
-    /* 消息也有节点：展开是 AST 上的 pass，解释器只消费结果（edc_ast.h 说明为什么
-     * MESSAGE 不进文法，但必须进 IR）。 */
     edc_ast ast;
     memset(&ast, 0, sizeof(ast));
     ast.kind = EDC_AST_MESSAGE;
