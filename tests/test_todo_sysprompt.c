@@ -698,6 +698,61 @@ static void test_append_system_part(void)
     free(conf);
 }
 
+/* A titled group's current topic is carried in the Group Memory prefix, NOT repeated in every
+ * request's group-title hint. This keeps a rename from churning the cacheable prefix: the title
+ * lives alongside the (fold-time, stable) summary, and only changes when a fold re-bakes it.
+ * The hint itself stays a generic "rename on topic shift" instruction. */
+static void test_group_title_in_memory_prefix(void)
+{
+    T("group title lives in the Group Memory prefix with a rich rename instruction");
+
+    struct edc_task *t = edc_task_new(edc_test_id("gtp-1"), edc_test_session_id("s"), edc_test_id("g"),
+                                      "titled group", edc_channel_adapter);
+    struct edc_task_group *g = edc_task_group_new(t);
+    cJSON *sys0 = cJSON_CreateObject();
+    cJSON_AddStringToObject(sys0, "role", "system");
+    cJSON_AddStringToObject(sys0, "content", "SYS0_BASE");
+    edc_task_group_history_add_owned(g, sys0);
+    cJSON *usr = cJSON_CreateObject();
+    cJSON_AddStringToObject(usr, "role", "user");
+    cJSON_AddStringToObject(usr, "content", "hi");
+    edc_task_group_history_add_owned(g, usr);
+
+    struct edc_config *cfg = g_new0(struct edc_config, 1);
+    cfg->workspace = sdsnew(edc_test_workspace());
+    struct edc_session *sess = edc_session_new(cfg, edc_test_session_id("s"), "S");
+    g->session = sess;
+    edc_state_store_group_memory_save(sess->session_id, g->group_id, "MEM-SUMMARY", 0, 0, 0);
+    g->memory_tokens = 11;
+    C(edc_task_group_set_title(g, "Debug camera preview rotation"), "a title lands on the group");
+
+    cJSON *msgs = cJSON_CreateArray();
+    sds pristine = NULL;
+    int n = edc_context_append_system_part(msgs, NULL, g, NULL, &pristine);
+    C(n == 2, "base + group memory -> 2 head appends");
+    cJSON *mem = cJSON_GetArrayItem(msgs, 1);
+    const char *content = mem ? cJSON_GetStringValue(cJSON_GetObjectItem(mem, "content")) : NULL;
+    C(content != NULL, "group memory message has content");
+    if (content)
+    {
+        C(strstr(content, "## Group Memory") != NULL, "memory header still present");
+        C(strstr(content, "Debug camera preview rotation") != NULL, "current title is in the Group Memory prefix");
+        C(strstr(content, "MEM-SUMMARY") != NULL, "summary body still present");
+        C(strstr(content, "group_title_update") != NULL, "prefix explains how to rename on a topic shift");
+        C(strstr(content, "substantially different") != NULL, "prefix gates renames on a substantial shift");
+        C(strstr(content, "topic") != NULL, "prefix names the title as the group's discussion topic");
+        /* The title section comes BEFORE the mutable summary body. */
+        C(strstr(content, "Debug camera preview rotation") < strstr(content, "MEM-SUMMARY"),
+          "title section precedes the summary body");
+    }
+
+    cJSON_Delete(msgs);
+    sdsfree(pristine);
+    edc_task_group_free(g); /* frees t as its leader; does NOT touch g->session */
+    edc_session_free(sess); /* session does not own this group (attached directly), nor its cfg */
+    edc_config_free(cfg);
+}
+
 int main(void)
 {
     edc_test_workspace(); /* open the disposable store before anything writes */
@@ -709,6 +764,7 @@ int main(void)
     test_todo_sync_gap_throttle();
     test_tools_todo_resets_gap();
     test_append_system_part();
+    test_group_title_in_memory_prefix();
 
     printf("\n%d passed, %d failed\n", passed, failed);
     return failed == 0 ? 0 : 1;

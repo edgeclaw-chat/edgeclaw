@@ -16,12 +16,15 @@ static const char *kGroupTitleHintUntitled =
     "to follow.\n"
     "</group-title>";
 
+/* The current title is deliberately NOT repeated here: it lives in the Group Memory prefix
+ * (see edc_context.c), which is stable until a fold. Repeating it in this per-request hint would
+ * change the cacheable prefix every time the title is renamed. Keep this message free of the
+ * title value so a rename does not churn the cache. */
 static const char *kGroupTitleHintTitled =
     "<group-title>\n"
-    "Current group title: \"%s\"\n"
-    "If the conversation has shifted to a substantially different topic, call "
-    "`group_title_update` with a new short title (at most 8 words). Otherwise keep it as is — "
-    "do not rename on every reply.\n"
+    "This group already has a title (shown in the Group Memory section). If the conversation has "
+    "shifted to a substantially different topic, call `group_title_update` with a new short title "
+    "(at most 8 words). Otherwise keep it as is — do not rename on every reply.\n"
     "</group-title>";
 
 sds edc_group_title_sanitize(const char *raw)
@@ -106,7 +109,7 @@ void edc_group_title_inject(struct edc_task_group *group, struct cJSON *msgs)
 
     sds content;
     if (sdslen(group->title) > 0)
-        content = sdscatprintf(sdsempty(), kGroupTitleHintTitled, group->title);
+        content = sdsnew(kGroupTitleHintTitled); /* static text: no title value, cache-stable */
     else
         content = sdsnew(kGroupTitleHintUntitled);
 
