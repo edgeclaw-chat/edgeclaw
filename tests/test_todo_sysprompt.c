@@ -34,6 +34,7 @@
 #include "edc_config.h"
 #include "edc_context.h"
 #include "edc_error.h"
+#include "edc_group_title.h"
 #include "edc_session.h"
 #include "edc_state_store.h"
 #include "edc_task.h"
@@ -724,7 +725,8 @@ static void test_group_title_in_memory_prefix(void)
     g->session = sess;
     edc_state_store_group_memory_save(sess->session_id, g->group_id, "MEM-SUMMARY", 0, 0, 0);
     g->memory_tokens = 11;
-    C(edc_task_group_set_title(g, "Debug camera preview rotation"), "a title lands on the group");
+    /* Go through set() (not the raw setter): it bakes the topic section into the memory body. */
+    C(edc_group_title_set(g, "Debug camera preview rotation"), "a title lands and is baked");
 
     cJSON *msgs = cJSON_CreateArray();
     sds pristine = NULL;

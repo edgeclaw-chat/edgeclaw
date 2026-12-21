@@ -5,6 +5,7 @@
 #include "edc_context.h"
 #include "edc_datetime_utils.h"
 #include "edc_fold_files.h"
+#include "edc_group_title.h"
 #include "edc_init_env.h"
 #include "edc_scheduler.h"
 #include "edc_session.h"
@@ -765,6 +766,23 @@ bool edc_group_fold_deliver_memory(struct edc_task *task, const char *content)
         task->fold_files = NULL;
     }
     sds body = edc_fold_files_body(content);
+    /* Refresh the baked topic section from the current title. Strip first (idempotent) so a
+     * stale title from a previous fold/rename can never survive. Keep it prefix-stable: it only
+     * changes at fold time, never on a plain rename. */
+    if (sdslen(group->title) > 0)
+    {
+        sds stripped = edc_group_title_strip_section(body);
+        sds section = edc_group_title_section(group->title);
+        sds merged = section;
+        if (sdslen(stripped) > 0)
+        {
+            merged = sdscat(merged, "\n");
+            merged = sdscatsds(merged, stripped);
+        }
+        sdsfree(stripped);
+        sdsfree(body);
+        body = merged;
+    }
     uint64_t now = (uint64_t)edc_datetime_now();
     if (group->memory_created_at == 0)
         group->memory_created_at = now;

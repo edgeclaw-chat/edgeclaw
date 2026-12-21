@@ -29,6 +29,7 @@
 #include "edc_actor.h"
 #include "edc_config.h"
 #include "edc_exec_io.h"
+#include "edc_log.h"
 #include "edc_llm_actor.h"
 #include "edc_llm_error_kind.h"
 #include "sds.h"
@@ -173,6 +174,10 @@ static bool ask(const char *raw, struct observed *o)
 {
     memset(o, 0, sizeof(*o));
     uv_sem_init(&o->done, 0);
+    /* Exercise the --debug body-dump paths on a real request/response round trip. No
+     * edc_log_init() here, so nothing is written to disk -- we only need the log_debug calls
+     * (both the request-body and response-body ones) to actually execute. */
+    edc_log_set_debug(true);
 
     struct tls_stub stub;
     if (tls_stub_start(&stub, g_cert, g_key, raw) != 0)
@@ -225,6 +230,7 @@ static bool ask(const char *raw, struct observed *o)
     sdsfree(cfg.llm_api_conf.api_key);
     sdsfree(cfg.llm_api_conf.model);
     uv_sem_destroy(&o->done);
+    edc_log_set_debug(false);
     return o->fired;
 }
 

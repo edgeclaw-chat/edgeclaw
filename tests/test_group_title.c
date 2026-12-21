@@ -7,8 +7,10 @@
  */
 
 #include "edc_group_title.h"
+#include "edc_config.h"
 #include "edc_session.h"
 #include "edc_session_manager.h"
+#include "edc_state_store.h"
 #include "edc_task.h"
 #include "edc_task_group.h"
 #include "test_ws.h"
@@ -166,11 +168,76 @@ static void test_inject(void)
     edc_task_group_free(g);
 }
 
+static void test_section_and_bake(void)
+{
+    printf("\n── section bake: topic lives in the fold-stable memory body ──\n");
+
+    /* section() renders the title + rename guidance inside stable markers. */
+    sds section = edc_group_title_section("Debug camera rotation");
+    CHECK(section && strstr(section, "<group-title-section>") != NULL, "section has open marker");
+    CHECK(section && strstr(section, "Debug camera rotation") != NULL, "section carries the title value");
+    CHECK(section && strstr(section, "group_title_update") != NULL, "section explains how to rename");
+    sdsfree(section);
+
+    /* strip_section() is idempotent and leaves the summary body intact. */
+    sds body = sdsnew("# Summary\nkept detail");
+    sds stripped = edc_group_title_strip_section(body);
+    CHECK(strcmp(stripped, "# Summary\nkept detail") == 0, "strip is a no-op when no section present");
+    sdsfree(stripped);
+    sdsfree(body);
+
+    section = edc_group_title_section("Old title");
+    body = sdscatprintf(sdsempty(), "%s\n# Summary\nkept detail", section);
+    sdsfree(section);
+    stripped = edc_group_title_strip_section(body);
+    CHECK(strstr(stripped, "Old title") == NULL, "strip removes the section and its title");
+    CHECK(strcmp(stripped, "# Summary\nkept detail") == 0, "strip keeps the summary body verbatim");
+    sdsfree(stripped);
+    sdsfree(body);
+
+    /* Malformed body with an open marker but no close marker: strip stops rather than
+     * reading past the end, and returns the input unchanged. */
+    body = sdsnew("<group-title-section>\nunclosed topic");
+    stripped = edc_group_title_strip_section(body);
+    CHECK(strstr(stripped, "unclosed topic") != NULL, "strip leaves an unclosed section intact (no crash)");
+    sdsfree(stripped);
+    sdsfree(body);
+
+    /* First title bakes into the persisted memory body; a rename does NOT re-bake (history carries it). */
+    struct edc_config *cfg = g_new0(struct edc_config, 1);
+    cfg->workspace = sdsnew(edc_test_workspace());
+    struct edc_session *sess = edc_session_new(cfg, edc_test_session_id("s-bake"), "S");
+    struct edc_task *leader = edc_task_new(edc_test_id("bake-1"), sess->session_id, edc_test_id("bake-1"),
+                                           "leader", edc_channel_adapter);
+    struct edc_task_group *g = edc_task_group_new(leader);
+    edc_session_add_group(sess, g);
+
+    CHECK(edc_group_title_set(g, "First topic"), "first title lands");
+    sds stored = edc_state_store_group_memory_load(sess->session_id, g->group_id, NULL, NULL, NULL);
+    CHECK(stored && strstr(stored, "First topic") != NULL, "first title is baked into the memory body");
+    if (stored)
+        sdsfree(stored);
+
+    /* Rename: set() needs the cooldown to pass, so force it to zero. The baked body must stay put. */
+    g->title_updated_at = 0;
+    CHECK(edc_group_title_set(g, "Renamed topic"), "rename lands");
+    stored = edc_state_store_group_memory_load(sess->session_id, g->group_id, NULL, NULL, NULL);
+    CHECK(stored && strstr(stored, "Renamed topic") == NULL, "rename is NOT re-baked into memory (zero churn)");
+    CHECK(stored && strstr(stored, "First topic") != NULL, "baked section stays until the next fold");
+    if (stored)
+        sdsfree(stored);
+
+    edc_session_free(sess); /* owns g via edc_session_add_group -- frees it */
+    edc_config_free(cfg);
+}
+
 int main(void)
 {
+    edc_test_workspace();
     test_sanitize();
     test_set();
     test_inject();
+    test_section_and_bake();
     printf("\ngroup title: %s\n", g_failed == 0 ? "PASS" : "FAIL");
     return g_failed == 0 ? 0 : 1;
 }

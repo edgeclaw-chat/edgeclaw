@@ -503,21 +503,12 @@ int edc_context_append_system_part(cJSON *msgs, struct edc_config *conf, struct 
     {
         cJSON *mem = cJSON_CreateObject();
         cJSON_AddStringToObject(mem, "role", "system");
+        /* The baked topic section is already part of the stored body (written on first title and
+         * refreshed on fold). Present the body verbatim -- do NOT splice group->title here: the
+         * prefix must stay stable across a rename (the rename's own tool result carries the new
+         * title in history). */
         sds rendered = edc_fold_files_render(group_memory_text, group->fold_files);
-        sds mc = sdscatprintf(sdsempty(), "## Group Memory\n");
-        /* The current discussion topic (group title) lives here, in the fold-stable prefix --
-         * NOT in the per-request title hint. A rename only re-bakes this section on the next
-         * fold, so the cacheable prefix stays stable until then. The summary below is the
-         * detail behind this topic. */
-        if (group && sdslen(group->title) > 0)
-            mc = sdscatprintf(mc,
-                              "## Current Discussion Topic: \"%s\"\n"
-                              "This is the current topic of this chat group -- a short label for what has been "
-                              "discussed so far (the summary below holds the detail). If the conversation shifts "
-                              "to a substantially different topic, call the `group_title_update` tool with a new "
-                              "short title (at most 8 words); otherwise keep it as is.\n",
-                              group->title);
-        mc = sdscatsds(mc, rendered);
+        sds mc = sdscatprintf(sdsempty(), "## Group Memory\n%s", rendered);
         cJSON_AddStringToObject(mem, "content", mc);
         cJSON_AddItemToArray(msgs, mem);
         sdsfree(mc);

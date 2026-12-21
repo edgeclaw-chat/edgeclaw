@@ -10,6 +10,7 @@
 #include "edc_context.h"
 #include "edc_executor.h"
 #include "edc_group_fold.h"
+#include "edc_group_title.h"
 #include "edc_fold_files.h"
 #include "edc_llm_actor.h"
 #include "edc_scheduler.h"
@@ -2408,6 +2409,53 @@ static void test_non_volume_failure_keeps_corpus(void)
     edc_config_free(cfg);
 }
 
+/* A fold refreshes the baked topic section from the current title. The section must appear
+ * exactly once, must carry the latest title, and repeated folds must not duplicate it. */
+static void test_fold_refreshes_title_section(void)
+{
+    TEST("折叠落地: group memory 里的 topic section 用当前 title 刷新且幂等");
+
+    struct edc_config *cfg = make_config();
+    cfg_win(cfg, 1000000);
+    struct edc_session *session = edc_session_new(cfg, edc_test_session_id("sess-title-fold"), "TitleFold");
+    struct edc_scheduler *sched = edc_scheduler_new(cfg);
+    install_resolver(sched, session);
+    sched->send_llm = stub_send_llm;
+    g_send_llm_calls = 0;
+
+    struct edc_task_group *group = make_foldable_group(session, edc_test_session_id("sess-title-fold"), "leader work");
+    struct edc_turn *t = (struct edc_turn *)group->leader->turns.data[group->leader->turns.head];
+    push_msg(t, "user", "FILL", 200, NULL);
+    CHECK(edc_group_title_set(group, "Original topic"), "a title is set (bakes the first section)");
+
+    struct edc_task *fold = edc_group_fold_start(sched, session, group, NULL);
+    CHECK(fold != NULL, "fold task started");
+    if (fold)
+        edc_group_fold_deliver_memory(fold, "# Summary\nkept detail");
+
+    sds mem = fold_test_get_memory(session, group);
+    CHECK(mem && strstr(mem, "<group-title-section>") != NULL, "fold leaves a topic section in the body");
+    CHECK(mem && strstr(mem, "Original topic") != NULL, "section carries the current title");
+    CHECK(mem && strstr(mem, "# Summary\nkept detail") != NULL, "summary body is preserved");
+    if (mem) sdsfree(mem);
+
+    /* Rename (no re-bake by design), then fold again: the section must refresh to the new title,
+     * with no duplicate marker left behind. */
+    group->title_updated_at = 0; /* bypass the cooldown for the test */
+    CHECK(edc_group_title_set(group, "Shifted topic"), "title renamed");
+    if (fold)
+        edc_group_fold_deliver_memory(fold, "# Summary\nkept detail");
+    mem = fold_test_get_memory(session, group);
+    CHECK(mem && strstr(mem, "Shifted topic") != NULL, "section refreshed to the renamed title");
+    CHECK(mem && strstr(mem, "Original topic") == NULL, "stale title is gone");
+    CHECK(mem && count_occurrences(mem, "<group-title-section>") == 1, "exactly one section after re-fold");
+    if (mem) sdsfree(mem);
+
+    edc_session_free(session);
+    edc_scheduler_free(sched);
+    edc_config_free(cfg);
+}
+
 /* ══════════════════════════════════════════════════════════════ */
 
 int main(void)
@@ -2443,6 +2491,7 @@ int main(void)
     test_failed_fold_keeps_barrier();
     test_new_task_restarts_fold_and_rebinds();
     test_non_volume_failure_keeps_corpus();
+    test_fold_refreshes_title_section();
 
     log_info("=== %d passed, %d failed ===", test_passed, test_failed);
     printf("%d passed, %d failed\n", test_passed, test_failed);

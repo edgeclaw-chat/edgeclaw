@@ -79,6 +79,14 @@ int ParseMcpFlag(int argc, char **argv)
     return override;
 }
 
+bool ParseDebugFlag(int argc, char **argv)
+{
+    for (int i = 1; i < argc; i++)
+        if (std::strcmp(argv[i], "--debug") == 0)
+            return true;
+    return false;
+}
+
 static bool MaybeEnterDbRecovery()
 {
     char *home = edc_recovery_app_home();
@@ -260,6 +268,10 @@ int main(int argc, char **argv)
     const int mcp_override = ParseMcpFlag(argc, argv);
 
     (void)MaybeEnterDbRecovery();
+
+    /* Must precede edc_log_init(): it decides the file callback's log level. */
+    if (ParseDebugFlag(argc, argv))
+        edc_log_set_debug(true);
 
     edc_log_init();
 

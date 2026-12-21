@@ -116,6 +116,8 @@ void edc_usage_print(const char *program, FILE *out)
             "  --no-memo-extract  force automatic session-memo extraction off for this run\n"
             "  --mcp            enable MCP servers for this run\n"
             "  --no-mcp         disable MCP servers for this run (config.json mcp.enabled otherwise)\n"
+            "  --debug          log full LLM request/response bodies to the log file (verbose; may\n"
+            "                   contain conversation text -- off by default)\n"
             "  --help, -h       this text\n"
             "\n"
             "--update-check reports what it found, and names the reason when it found\n"
