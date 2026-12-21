@@ -195,6 +195,14 @@ static void test_section_and_bake(void)
     sdsfree(stripped);
     sdsfree(body);
 
+    /* Malformed body with an open marker but no close marker: strip stops rather than
+     * reading past the end, and returns the input unchanged. */
+    body = sdsnew("<group-title-section>\nunclosed topic");
+    stripped = edc_group_title_strip_section(body);
+    CHECK(strstr(stripped, "unclosed topic") != NULL, "strip leaves an unclosed section intact (no crash)");
+    sdsfree(stripped);
+    sdsfree(body);
+
     /* First title bakes into the persisted memory body; a rename does NOT re-bake (history carries it). */
     struct edc_config *cfg = g_new0(struct edc_config, 1);
     cfg->workspace = sdsnew(edc_test_workspace());
