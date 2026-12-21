@@ -1492,6 +1492,17 @@ cc_test(
 )
 
 cc_test(
+    name = "test_log_debug",
+    srcs = ["test_log_debug.c"],
+    deps = [
+        "//src/common:common",
+        "@log.c//:log.c",
+    ],
+    linkopts = LINK_OPTS,
+    target_compatible_with = POSIX_ONLY,
+)
+
+cc_test(
     name = "test_session_eviction",
     srcs = ["test_session_eviction.c", "test_ws.h"],
     deps = [

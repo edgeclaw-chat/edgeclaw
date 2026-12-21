@@ -4,6 +4,7 @@
 #include "edc_error.h"
 #include "edc_file_utils.h"
 #include "edc_https_client.h"
+#include "edc_log.h"
 #include "edc_string_utils.h"
 #include "log.h"
 #include "sds.h"
@@ -115,6 +116,11 @@ static void edc_llm_actor_on_http_fn(struct edc_https_request *req, int ev, void
     else if (ev == EDC_HTTPS_EVENT_CLOSE)
     {
         httpreq->status = edc_https_request_get_status(req);
+        /* --debug only: dump the raw response (including provider error bodies) alongside the
+         * request above, so a 400 "invalid params" can be traced to the exact offending message. */
+        if (edc_log_debug_enabled())
+            log_debug("LLM response body (HTTP %d): %s", httpreq->status,
+                      httpreq->response ? httpreq->response : "(none)");
         if (httpreq->response)
         {
             edc_actor_send(httpreq->actor,
@@ -346,6 +352,11 @@ static void edc_llm_actor_send_req(edc_actor_t *actor, edc_actor_t *from, struct
 
     const char *body_s = cJSON_PrintUnformatted(body);
     cJSON_Delete(body);
+
+    /* --debug only: dump the exact JSON sent to the provider. No api_key is in the body (it
+     * travels in the HTTP header), but conversation text is -- hence the explicit opt-in. */
+    if (edc_log_debug_enabled())
+        log_debug("LLM request body: %s", body_s ? body_s : "(null)");
 
     struct edc_llm_actor_http_req *httpreq =
         edc_llm_actor_http_req_new(actor, body_s, &state->api_conf, from, request_id);

@@ -15,6 +15,7 @@ static FILE *g_log_file = NULL;
 static char g_current_date[32] = {0};
 static char g_log_path[1024] = {0};
 static uv_mutex_t g_log_mutex;
+static bool g_debug_enabled = false;
 
 static void edc_log_file_callback(log_Event *ev)
 {
@@ -70,15 +71,29 @@ static void edc_log_rotate(void)
     sdsfree(log_dir);
 }
 
+void edc_log_set_debug(bool enable)
+{
+    g_debug_enabled = enable;
+}
+
+bool edc_log_debug_enabled(void)
+{
+    return g_debug_enabled;
+}
+
 void edc_log_init(void)
 {
     uv_mutex_init(&g_log_mutex);
     log_set_quiet(true);
 #ifdef EDGECLAW_DEBUG
-    const int level = LOG_TRACE;
+    int level = LOG_TRACE;
 #else
-    const int level = LOG_INFO;
+    int level = LOG_INFO;
 #endif
+    /* --debug raises the file callback to DEBUG so verbose dumps reach the log. The callback
+     * filters on the level it was registered with, so this must be decided at init time. */
+    if (g_debug_enabled && level > LOG_DEBUG)
+        level = LOG_DEBUG;
     log_set_level(level);
     edc_log_rotate();
     log_add_callback(edc_log_file_callback, NULL, level);
