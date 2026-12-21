@@ -208,6 +208,42 @@ static void test_archive_guards(void)
     free(cfg);
 }
 
+static void test_archive_resolves_by_group_id(void)
+{
+    TEST("archive resolves a group id, not a member task id (no wrong-group archive)");
+    struct edc_config *cfg = g_new0(struct edc_config, 1);
+    cfg->workspace = sdsnew(edc_test_workspace());
+    cfg->context_window = 1024 * 1024;
+    struct edc_scheduler *sched = edc_scheduler_new(cfg);
+    struct edc_session *sess = edc_session_new(cfg, edc_test_session_id("s-resolve"), "Resolve");
+    install_resolver(sched, sess);
+    struct edc_session_manager *sm = sched->sessions;
+
+    /* Target group + another group, each with a finished member. Every id is distinct. */
+    struct edc_task_group *target = make_group(sess, "resolve-target", true);
+    struct edc_task_group *other = make_group(sess, "resolve-other", true);
+    struct edc_task *other_member = make_member(other, sess, "resolve-other-member", true);
+    CHECK(other_member->task_id != other->group_id, "member id differs from its group id");
+
+    /* The id shown by /group list is the GROUP id. Archiving it must hit that exact group. */
+    char cmd[256];
+    snprintf(cmd, sizeof cmd, "/group archive %s", idstr(target->group_id));
+    drive_command(cfg, sm, sched, cmd);
+    CHECK(edc_task_group_is_archived(target), "archive by group id archives the target group");
+    CHECK(!edc_task_group_is_archived(other), "archive by group id leaves the other group alone");
+
+    /* Passing a plain MEMBER task id must NOT archive that member's group: a task id is not
+     * a group id. Every group command except archive resolves by group id; archive did not,
+     * so a member id wrongly retired its whole group. */
+    snprintf(cmd, sizeof cmd, "/group archive %s", idstr(other_member->task_id));
+    drive_command(cfg, sm, sched, cmd);
+    CHECK(!edc_task_group_is_archived(other), "archive by member task id does not archive its group");
+
+    edc_scheduler_free(sched);
+    edc_session_free(sess);
+    free(cfg);
+}
+
 static void test_archive_force(void)
 {
     TEST("--force cancels alive members then archives");
@@ -398,6 +434,7 @@ int main(void)
     edc_test_workspace();
     test_archive_restore();
     test_archive_guards();
+    test_archive_resolves_by_group_id();
     test_archive_force();
     test_rm();
     test_batch_idle_dry_run();
