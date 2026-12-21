@@ -4503,9 +4503,11 @@ static bool edc_commands_handle_mcp(struct edc_config *cfg, struct edc_session_m
     if (*sub == '\0' || strcmp(sub, "list") == 0)
     {
         sds status = edc_mcp_registry_status(r);
-        sds reply = sdscatprintf(sdsempty(), "## MCP servers\n\n%s%s",
-                                 sdslen(status) > 0 ? status : "  (no servers configured)\n",
-                                 "Commands: /mcp reconnect <name> | /mcp disable <name> | /mcp enable <name>\n");
+        /* The panel renders through md4c: one bullet per server (see edc_mcp_registry_status),
+         * a blank line before the Commands paragraph so it is not swallowed as a lazy
+         * continuation of the last bullet. */
+        sds reply = sdscatprintf(sdsempty(), "## MCP servers\n\n%s\nCommands: /mcp reconnect <name> | /mcp disable <name> | /mcp enable <name>\n",
+                                 sdslen(status) > 0 ? status : "- (no servers configured)\n");
         edc_commands_reply(to, reply);
         sdsfree(reply);
         sdsfree(status);

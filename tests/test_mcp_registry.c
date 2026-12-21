@@ -414,6 +414,9 @@ int main(void)
             CHECK(edc_toolbox_find(tb, "mcp__fake__hello") != NULL, "manual reconnect re-registers the tool");
             sds status = edc_mcp_registry_status(r);
             CHECK(status && strstr(status, "fake") != NULL, "status lists the server");
+            /* Each server is a markdown bullet on its own line: the /mcp panel renders through
+             * md4c, which folds bare newlines, so a plain "  name ...\n" would run together. */
+            CHECK(status && strstr(status, "- `fake`") != NULL, "status uses a markdown bullet per server");
             sdsfree(status);
 
             printf("\n-- NULL guards on the test hooks\n");

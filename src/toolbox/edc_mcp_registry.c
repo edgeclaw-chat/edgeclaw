@@ -828,7 +828,9 @@ sds edc_mcp_registry_status(struct edc_mcp_registry *r)
         const char *label = st == EDC_MCP_CLIENT_READY ? "READY"
                             : st == EDC_MCP_CLIENT_FAILED ? "FAILED"
                             : st == EDC_MCP_CLIENT_INITIALIZING ? "INIT" : "OFF";
-        out = sdscatprintf(out, "  %-20s %-10s %s  (%d tools)\n", s->cfg->name,
+        /* Markdown bullet per server: the /mcp panel renders through md4c, which folds bare
+         * newlines into one paragraph -- "- " is what actually yields one server per line. */
+        out = sdscatprintf(out, "- `%s`  %s  **%s**  (%d tools)\n", s->cfg->name,
                            s->cfg->transport == EDC_MCP_TRANSPORT_HTTP ? "http" : "stdio", label,
                            s->n_registered);
     }
