@@ -289,7 +289,7 @@ std::string SnapJsonTask(const char *session_id, const char *task_id, const char
     json += active ? "true" : "false";
     json += R"(,"desc":")";
     json += desc;
-    json += R"(","tokens_prompt":1,"tokens_completion":2,"tokens_total":3,"tokens_cached":0}]}]})";
+    json += R"(","has_output":true,"tokens_prompt":1,"tokens_completion":2,"tokens_total":3,"tokens_cached":0}]}]})";
     return json;
 }
 

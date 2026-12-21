@@ -5,7 +5,9 @@
 // the one it saw last time. These tests pin what counts as a finish worth announcing
 // and what does not:
 //
-//   - only the transition from a live state into COMPLETED / CANCELLED / ERROR;
+//   - only the transition from a live state into COMPLETED / CANCELLED / ERROR, and only when
+//     the task actually produced output (a task cancelled while waiting on a dep never ran,
+//     has no output, and must not be announced);
 //   - never the first sighting of a task (opening a session must not replay history);
 //   - never INTERRUPTED (that lands on every unfinished task at shutdown);
 //   - never a system group's task (fold / curation are internal);
@@ -36,12 +38,13 @@ void Check(bool ok, const std::string &what)
     }
 }
 
-edc::TaskInfo Task(const std::string &id, const std::string &state, bool active = false)
+edc::TaskInfo Task(const std::string &id, const std::string &state, bool active = false, bool has_output = true)
 {
     edc::TaskInfo t;
     t.task_id = id;
     t.state = state;
     t.is_active = active;
+    t.has_output = has_output;
     return t;
 }
 
@@ -145,6 +148,29 @@ int main()
         Check(SameList(m.TakeFinished(), {"a", "b"}), "the stopped and the failed task, in tree order");
         Check(m.IsUnread("a") && m.IsUnread("b"), "both marked unread");
         Check(!m.IsUnread("c"), "the interrupted one is left for the startup notice");
+    }
+
+    {
+        std::cout << "a task cancelled while waiting on a dep has no output, so no unread\n";
+        /* This is the real bug: a task still in WAITING_DEPS whose dependency was stopped gets
+         * cascaded to CANCELLED. It never ran and produced no output -- there is nothing to
+         * read, so the sidebar must not flash an unread marker for it. */
+        TaskTreeModel m;
+        edc::TaskSnapshot waiting = Snap(GroupKind::User, {Task("d", "WAITING_DEPS", false, false)});
+        m.Apply(&waiting);
+        edc::TaskSnapshot cancelled = Snap(GroupKind::User, {Task("d", "CANCELLED", false, false)});
+        m.Apply(&cancelled);
+        Check(m.TakeFinished().empty(), "a never-run cancelled task is not a finish");
+        Check(!m.IsUnread("d"), "and carries no unread marker");
+
+        /* The same state flip WITH output (e.g. the tool result that explained the block) is a
+         * real finish -- unread is about output, not about the state name. */
+        TaskTreeModel m2;
+        m2.Apply(&waiting);
+        edc::TaskSnapshot with_output = Snap(GroupKind::User, {Task("d", "CANCELLED", false, true)});
+        m2.Apply(&with_output);
+        Check(SameList(m2.TakeFinished(), {"d"}), "a cancelled task that did output is a finish");
+        Check(m2.IsUnread("d"), "and is marked unread");
     }
 
     {

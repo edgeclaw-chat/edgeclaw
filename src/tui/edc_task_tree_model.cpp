@@ -119,6 +119,7 @@ void TaskTreeModel::Apply(const TaskSnapshot *snap)
             task.task_id = t.task_id;
             task.state = t.state;
             task.end = t.end;
+            task.has_output = t.has_output;
             task.is_leader = t.is_leader;
             task.is_active = t.is_active;
             task.description = TruncateUtf8(t.description, kMaxDescCodepoints);
@@ -131,7 +132,10 @@ void TaskTreeModel::Apply(const TaskSnapshot *snap)
             {
                 task.prev_state = prev->second.state;
                 task.unread = prev->second.unread;
-                if (!IsTerminalState(prev->second.state) && AnnouncesFinish(task.state) &&
+                /* Unread means "this task produced output the user has not seen yet". A task
+                 * cancelled while still waiting on a dependency never ran and has no output --
+                 * so has_output gates it out, even though its state flips into CANCELLED. */
+                if (!IsTerminalState(prev->second.state) && AnnouncesFinish(task.state) && task.has_output &&
                     group.kind != GroupKind::System && !task.is_active)
                 {
                     task.unread = true;

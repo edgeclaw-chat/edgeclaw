@@ -24,6 +24,7 @@ struct TaskInfo
     std::string task_id;
     std::string state;
     std::string end;
+    bool has_output = false;
     bool is_leader = false;
     bool is_active = false;
     std::string description;

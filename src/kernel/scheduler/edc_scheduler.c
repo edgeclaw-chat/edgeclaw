@@ -1686,6 +1686,13 @@ static void sched_handle_task_snapshot(struct edc_scheduler *sched, struct edc_s
             cJSON_AddStringToObject(tj, "id", edc_id_str(t->task_id));
             cJSON_AddStringToObject(tj, "state", edc_task_state_str(t));
             cJSON_AddStringToObject(tj, "end", edc_task_end_name(t->end));
+            /* Whether this task produced anything worth reading. The sidebar uses it (together
+             * with "not yet presented in chat") to decide unread -- a task cancelled while
+             * still waiting on a dependency has no output and must not show an unread marker. */
+            {
+                const sds out = edc_task_get_output(t);
+                cJSON_AddBoolToObject(tj, "has_output", out && sdslen(out) > 0);
+            }
             cJSON_AddBoolToObject(tj, "leader", t->is_group_leader);
             cJSON_AddBoolToObject(tj, "active", sess->active_task == t);
             cJSON_AddStringToObject(tj, "desc", t->description ? t->description : "");
