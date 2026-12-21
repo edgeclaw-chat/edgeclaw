@@ -74,6 +74,17 @@ static void test_mentions(void)
     CHECK(TokensOf("@\"my file.txt") == "", "an unterminated quote is not a reference");
     CHECK(TokensOf("@ 空空") == "", "a bare '@' is not one");
     CHECK(TokensOf("@a.c 和 @b.c") == "M:@a.c|M:@b.c", "two on one line: '%s'", TokensOf("@a.c 和 @b.c").c_str());
+
+    /* A shell description is a quoted string; an `@` that starts it sits right after the
+     * opening quote (after the `+` new-group sigil too). The lexer strips that quote before
+     * the mention pass, so the reference DOES expand -- the highlighter must agree with the
+     * completion popup and paint it. Same shared boundary predicate drives both. */
+    CHECK(TokensOf("\"@a.c") == "M:@a.c", "shell description starting with @: '%s'",
+          TokensOf("\"@a.c").c_str());
+    CHECK(TokensOf("+\"@a.c") == "M:@a.c", "after the +new-group sigil: '%s'",
+          TokensOf("+\"@a.c").c_str());
+    CHECK(TokensOf("'@a.c") == "M:@a.c", "single-quoted description: '%s'", TokensOf("'@a.c").c_str());
+    CHECK(TokensOf("look \"@a.c") == "", "a mid-line quote is not a description opener");
 }
 
 static void test_paste_labels(void)

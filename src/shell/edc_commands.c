@@ -2087,6 +2087,11 @@ static void edc_commands_handle_group_list(struct edc_session_manager *sm, struc
                            g->is_orphaned ? "[orphan] " : "",
                            g->is_archived ? "[archived] " : "", edc_id_str(g->group_id), g->member_count,
                            edc_task_group_status_label(g));
+        /* Show the group title when one has been set (LLM-assigned or tool-driven). The title
+         * is sanitized to single-line printable text when stored, so it is safe to inline. */
+        const char *title = edc_task_group_get_title(g);
+        if (title && *title)
+            out = sdscatprintf(out, "  — %s", title);
         if (g->is_archived)
             out = sdscatprintf(out, " — archived %s", when ? when : "at an unknown time");
         out = sdscat(out, "\n");

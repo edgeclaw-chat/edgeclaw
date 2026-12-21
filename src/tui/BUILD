@@ -92,6 +92,7 @@ cc_library(
         "edc_icons.hpp",
         "edc_input.hpp",
         "edc_keymap.hpp",
+        "edc_mention_boundary.hpp",
         "edc_message.hpp",
         "edc_modal.hpp",
         "edc_project_config_dialog.hpp",

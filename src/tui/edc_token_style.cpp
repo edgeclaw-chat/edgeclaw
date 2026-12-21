@@ -1,6 +1,7 @@
 #include "edc_token_style.hpp"
 
 #include "edc_mention.h"
+#include "edc_mention_boundary.hpp"
 
 #include "edc_payload.h"
 #include "edc_style.hpp"
@@ -98,7 +99,7 @@ std::vector<TokenSpan> ScanTokens(const std::string &text, bool end_closes)
                 continue;
             }
         }
-        if (text[i] == '@' && (i == 0 || IsSpace(text[i - 1])))
+        if (mention_is_start(text, i))
         {
             bool self_closed = false;
             if (const size_t len = MentionAt(text, i, &self_closed))

@@ -1,5 +1,6 @@
 #include "edc_command_palette.hpp"
 
+#include "edc_mention_boundary.hpp"
 #include "edc_style.hpp"
 
 #include <algorithm>
@@ -154,6 +155,7 @@ bool MentionNeedsQuotes(const std::string &path)
             return true;
     return false;
 }
+
 }
 
 CommandPalette::MentionHit CommandPalette::ParseMention(const std::string &content, int cursor)
@@ -167,7 +169,7 @@ CommandPalette::MentionHit CommandPalette::ParseMention(const std::string &conte
     const size_t at = content.rfind('@', static_cast<size_t>(cursor) - 1);
     if (at == std::string::npos || static_cast<int>(at) >= cursor)
         return hit;
-    if (at > 0 && !IsMentionSpace(content[at - 1]))
+    if (!edc::mention_is_start(content, at))
         return hit;
 
     const size_t caret = static_cast<size_t>(cursor);
