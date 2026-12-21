@@ -59,6 +59,16 @@ edc_recovery_kind edc_recovery_detect(const char *app_home, char **out_reason);
  * EDC_RECOVERY_NONE when config.json is fine, meaning the failure had another cause. */
 edc_recovery_kind edc_recovery_classify_config(const char *app_home, char **out_reason);
 
+/* Classify a FAILED startup the way the launcher actually needs to: unlike
+ * edc_recovery_classify_config (which only reads config.json bytes and cannot tell why startup
+ * failed), this also probes the session DB. A locked DB (a second running instance) or a
+ * damaged DB is NOT a config/key problem, so it returns EDC_RECOVERY_NONE with a reason that
+ * names the real cause -- otherwise a perfectly good encrypted config would be misreported as
+ * "the stored API key could not be decrypted" and the user sent into a needless recovery
+ * wizard. Use this from the launcher after a construction failure; keep classify_config for
+ * byte-level config/key tests. */
+edc_recovery_kind edc_recovery_classify_startup_failure(const char *app_home, char **out_reason);
+
 /* Build the scratch tree for a detected failure and fill plan. Copies the damaged DB and any
  * siblings (-wal/-shm and versioned backups) into plan.evidence_dir as READ-ONLY evidence; the
  * real files are never modified. Creates a fresh scratch home; for CONFIG/KEY failures the

@@ -184,9 +184,18 @@ static bool MaybeEnterConfigRecovery()
     }
 
     char *reason = NULL;
-    edc_recovery_kind kind = edc_recovery_classify_config(home, &reason);
+    /* Classify the FAILED startup, not just the config bytes. A second instance holding the
+     * workspace DB lock is the common case here; treating its ciphertext api_key as a key
+     * failure would send the user into a needless, destructive recovery wizard. */
+    edc_recovery_kind kind = edc_recovery_classify_startup_failure(home, &reason);
     if (kind != EDC_RECOVERY_CONFIG && kind != EDC_RECOVERY_KEY)
     {
+        /* Not a config/key failure. Surface the reason (e.g. "the session database is locked
+         * by another edgeclaw instance") so the user is not sent digging through the log for
+         * what actually went wrong -- the old code dropped it and only the false "damaged
+         * stored key" prompt was ever shown. */
+        if (reason && reason[0])
+            fprintf(stderr, "edgeclaw: %s\n", reason);
         free(reason);
         free(home);
         return false;

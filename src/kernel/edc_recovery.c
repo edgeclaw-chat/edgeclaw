@@ -171,6 +171,43 @@ edc_recovery_kind edc_recovery_classify_config(const char *app_home, char **out_
     return result;
 }
 
+edc_recovery_kind edc_recovery_classify_startup_failure(const char *app_home, char **out_reason)
+{
+    if (out_reason)
+        *out_reason = NULL;
+
+    /* The DB is checked first. A second edgeclaw instance holding the workspace lock (or a
+     * damaged DB) is the common reason a construction attempt fails while config.json and the
+     * key are perfectly fine. classify_config() only sees bytes and would blame a ciphertext
+     * api_key for a failure it did not cause. DB damage itself is handled by the
+     * pre-construction DB recovery path, so here we only need to AVOID a false config/key
+     * diagnosis. MISSING (first run) and OK/ERROR do not rule out a config/key problem, so
+     * those fall through to the byte-level classifier. */
+    edc_store_health db_health = EDC_STORE_ERROR;
+    char db_err[256] = {0};
+    char *workspace = app_home ? join2(app_home, "workspace") : NULL;
+    if (workspace)
+    {
+        char *db = join2(workspace, "edgeclaw.db");
+        if (db)
+        {
+            db_health = edc_state_store_probe(db, db_err, sizeof(db_err));
+            free(db);
+        }
+        free(workspace);
+    }
+    if (db_health == EDC_STORE_LOCKED || db_health == EDC_STORE_NOT_DB ||
+        db_health == EDC_STORE_CORRUPT)
+    {
+        set_reason(out_reason, "the session database is %s: %s",
+                   db_health == EDC_STORE_LOCKED ? "locked by another edgeclaw instance" : "damaged",
+                   db_err);
+        return EDC_RECOVERY_NONE;
+    }
+
+    return edc_recovery_classify_config(app_home, out_reason);
+}
+
 /* Copy a regular file byte-for-byte. Source is opened read-only; destination is created fresh.
  * Returns false if the source does not exist or the copy cannot be completed. */
 static bool copy_file(const char *src, const char *dst)
