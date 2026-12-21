@@ -749,6 +749,7 @@ and a missing value is a usage error.
 | `/group list [--all]` | List groups of the session (`--all` includes archived ones) |
 | `/group info [id]` | A group's context / fold numbers (window, the fold line, how far it is, epoch, failures, fold in flight); no id = the foreground group |
 | `/group files [id]` | The files the group's **folded** work read / modified. A snapshot written when a fold lands, not a live view: later edits are not reflected and `exec_shell` calls (`sed -i`, `cat`, `git checkout`) are never tracked |
+| `/group memo [id]` | Show a group's folded memory (the L1 summary a fold left behind), read from the database. No id = the foreground group; an archived group's memory is still readable by id. Read-only |
 | `/group history <id>` | The whole group's history, one block per member |
 | `/group fold [id] [focus]` | Fold the group now, ignoring the trigger; no id = the foreground group |
 | `/group archive <id> [--force] [--no-harvest] [--curate]` | Retire a group out of the sidebar; keeps its knowledge (see below) |

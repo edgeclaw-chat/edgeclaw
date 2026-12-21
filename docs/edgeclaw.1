@@ -612,6 +612,9 @@ COMMAND REFERENCE
                               view: later edits are not reflected, and
                               exec_shell calls (sed -i, cat, git checkout) are
                               never tracked.
+     /group memo [id]         Show a group's folded memory (the L1 summary a
+                              fold left behind), read from the database
+                              (default: the foreground group).  Read-only.
      /group history <id>      The whole group's history, one block per member.
      /group fold [id] [focus] Fold the group now, ignoring the trigger
                               (default: the foreground group).

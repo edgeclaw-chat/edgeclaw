@@ -414,6 +414,10 @@ static const struct edc_cmd_doc k_cmd_docs[] = {
     {"Group", "/group list [--all]", "list groups (--all includes archived)", NULL},
     {"Group", "/group info [id]", "a group's context / fold numbers (default: the foreground group)", NULL},
     {"Group", "/group files [id]", "the files the group's folded work read / modified", NULL},
+    {"Group", "/group memo [id]", "show a group's folded memory (default: the foreground group)",
+     "Group memory is the L1 summary a fold left behind; it is stored in the database and read on demand. "
+     "A bare `/group memo` shows the foreground group, `/group memo <id>` any group by its header id. "
+     "An archived group keeps its memory, so you can still read it by id."},
     {"Group", "/group history <id>", "the whole group's history, one block per member", NULL},
     {"Group", "/group fold [id] [focus]", "fold the group now, ignoring the trigger", NULL},
     {"Group", "/group archive <id> [--force] [--no-harvest] [--curate]",
@@ -2596,6 +2600,73 @@ sds edc_commands_group_info_text(struct edc_session *session, struct edc_task_gr
     return out;
 }
 
+/* `/group memo [id]`: a group's folded memory (the L1 summary a fold left behind).
+ *
+ * Group memory is DB-only now (b861632): the in-memory group holds only a token count, so
+ * the text has to be read back through edc_state_store_group_memory_load(). This command is
+ * the read-only counterpart of the fold write -- it never changes the memory, and shows the
+ * updated/covered timestamps so a reader can tell how stale the summary is. */
+sds edc_commands_group_memo_text(struct edc_session *session, struct edc_task_group *group)
+{
+    if (!group)
+        return sdsnew("**Group** — no such group (the id is the one on its header).");
+
+    sds out = sdscatprintf(sdsempty(), "## Group memory `%s`\n\n", edc_id_str(group->group_id));
+
+    if (group->memory_tokens <= 0)
+    {
+        out = sdscatprintf(out, "This group has never been folded, so it has no memory yet. "
+                                "`/group fold %s` folds it now.\n",
+                           edc_id_str(group->group_id));
+        return out;
+    }
+
+    uint64_t created = 0, updated = 0, covers = 0;
+    sds body = edc_state_store_group_memory_load(session ? session->session_id : 0, group->group_id,
+                                                 &created, &updated, &covers);
+    if (!body || sdslen(body) == 0)
+    {
+        sdsfree(body);
+        out = sdscat(out, "No memory text is stored for this group (its token count says folded, "
+                          "but the stored summary is empty).\n");
+        return out;
+    }
+
+    sds when = edc_datetime_format_min((time_t)updated);
+    out = sdscatprintf(out, "_last updated %s", when);
+    sdsfree(when);
+    if (covers > 0)
+    {
+        sds covers_when = edc_datetime_format_min((time_t)covers);
+        out = sdscatprintf(out, " · covers history up to %s", covers_when);
+        sdsfree(covers_when);
+    }
+    out = sdscat(out, " — read-only; the memory is written when the group folds._\n\n");
+    out = sdscatsds(out, body);
+    if (sdslen(out) > 0 && out[sdslen(out) - 1] != '\n')
+        out = sdscat(out, "\n");
+    sdsfree(body);
+    return out;
+}
+
+static void edc_commands_handle_group_memo(struct edc_session_manager *sm, struct edc_reply_to to, const char *id)
+{
+    struct edc_session *sess = edc_session_manager_get_active(sm);
+    bool named = (id && *id);
+    struct edc_task_group *g =
+        named ? (sess ? edc_session_find_group(sess, (int64_t)strtoll(id, NULL, 10)) : NULL)
+              : (sess ? edc_scheduler_get_foreground(sess) : NULL);
+    if (!g)
+    {
+        edc_commands_reply(to, named ? "**Group** — not found (the id is the one on its header)."
+                                     : "**Group** — no foreground group; pass an id: `/group memo <id>`.");
+        return;
+    }
+    sds out = edc_commands_group_memo_text(sess, g);
+    edc_commands_reply(to, out);
+    sdsfree(out);
+}
+
 static void edc_commands_handle_group_info(struct edc_session_manager *sm, struct edc_scheduler *sched,
                                            struct edc_reply_to to, const char *id)
 {
@@ -3099,6 +3170,16 @@ static void sub_group_info(struct edc_session_manager *sm, struct edc_scheduler 
         return;
     edc_commands_handle_group_info(sm, sched, to, args->argc > 0 ? args->argv[0] : NULL); /* NULL = foreground */
 }
+/* `/group memo [id]`: the group's folded memory, via the same lookup as `/group info`. */
+static void sub_group_memo(struct edc_session_manager *sm, struct edc_scheduler *sched, struct edc_reply_to to,
+                           struct edc_channel_message *message, const struct edc_sub_argv *args)
+{
+    (void)sched;
+    (void)message;
+    if (!sub_argv_exactly_or_none(to, args, 1, "Usage: `/group memo [id]`"))
+        return;
+    edc_commands_handle_group_memo(sm, to, args->argc > 0 ? args->argv[0] : NULL); /* NULL = foreground */
+}
 /* `/group files [id]`: the tracked-file lists, via the same lookup as `/group info`. */
 static void sub_group_files(struct edc_session_manager *sm, struct edc_scheduler *sched, struct edc_reply_to to,
                             struct edc_channel_message *message, const struct edc_sub_argv *args)
@@ -3138,6 +3219,7 @@ static void sub_group_history(struct edc_session_manager *sm, struct edc_schedul
 static const struct edc_sub_argv_entry k_group_subs[] = {
     {"list", sub_group_list},
     {"info", sub_group_info},
+    {"memo", sub_group_memo},
     {"files", sub_group_files},
     {"history", sub_group_history},
     {"fold", sub_group_fold},
@@ -3164,9 +3246,9 @@ static bool edc_commands_handle_group(struct edc_config *cfg, struct edc_session
             return true;
         }
         sds reply = sdscatprintf(sdsempty(),
-                                 "**Unknown subcommand** — `/group` knows `list [--all]`, `info [id]`, `files [id]`, "
-                                 "`history <id>`, `fold [id] [focus]`, `archive <id>`, `restore <id>` and "
-                                 "`rm <id> --yes`, not `%s`.",
+                                 "**Unknown subcommand** — `/group` knows `list [--all]`, `info [id]`, `memo [id]`, "
+                                 "`files [id]`, `history <id>`, `fold [id] [focus]`, `archive <id>`, `restore <id>` "
+                                 "and `rm <id> --yes`, not `%s`.",
                                  cmd->argv[0]);
         edc_commands_reply(to, reply);
         sdsfree(reply);

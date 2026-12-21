@@ -808,6 +808,20 @@ cc_test(
     linkopts = LINK_OPTS,
 )
 
+cc_test(
+    name = "test_commands_group_memo",
+    srcs = ["test_commands_group_memo.c", "test_ws.h"],
+    deps = [
+        "//src/actor:actors",
+        "//src/common:common",
+        "//src/common:utlist_fix",
+        "//src/kernel:kernel",
+        "//src/shell:shell",
+        "@log.c//:log.c",
+    ],
+    linkopts = LINK_OPTS,
+)
+
 # End-to-end cost through the public door (edc_session_save_state/load_state). Manual:
 #   EDGECLAW_STATE_PROBE=/tmp/probe/shell.csv \
 #     bazel run //tests:bench_shell -- <workspace> 40000 3

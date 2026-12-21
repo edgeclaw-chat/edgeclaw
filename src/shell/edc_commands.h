@@ -35,6 +35,8 @@ extern sds edc_commands_session_info_text(struct edc_session *session);
 
 extern sds edc_commands_group_files_text(struct edc_task_group *group);
 
+extern sds edc_commands_group_memo_text(struct edc_session *session, struct edc_task_group *group);
+
 extern sds edc_commands_help_text(const char *arg);
 
 extern sds edc_commands_resume_text(const struct edc_task *t, edc_task_end was, edc_task_fail was_fail);
