@@ -19,6 +19,142 @@ cJSON *edc_channel_to_json(void)
     return data;
 }
 
+static int cjson_array_index_of(cJSON *arr, const char *s)
+{
+    if (!arr || !cJSON_IsArray(arr))
+        return -1;
+    int n = cJSON_GetArraySize(arr);
+    for (int i = 0; i < n; i++)
+    {
+        cJSON *e = cJSON_GetArrayItem(arr, i);
+        if (e && cJSON_IsString(e) && strcmp(e->valuestring, s) == 0)
+            return i;
+    }
+    return -1;
+}
+
+static cJSON *cjson_ensure_array(cJSON *sandbox, const char *key)
+{
+    cJSON *arr = cJSON_GetObjectItem(sandbox, key);
+    if (arr && cJSON_IsArray(arr))
+        return arr;
+    cJSON_DeleteItemFromObject(sandbox, key);
+    arr = cJSON_CreateArray();
+    cJSON_AddItemToObject(sandbox, key, arr);
+    return arr;
+}
+
+static bool env_name_is_valid(const char *name)
+{
+    if (!name || !*name || strchr(name, '='))
+        return false;
+    for (const unsigned char *p = (const unsigned char *)name; *p; p++)
+        if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_'))
+            return false;
+    return true;
+}
+
+bool edc_config_update_sandbox_env_passthrough(const char *edc_home, const char *name, bool add)
+{
+    if (!edc_home || !env_name_is_valid(name))
+        return false;
+
+    sds conf_path = edc_path_join(edc_home, "config.json", NULL);
+    EdcError *error = NULL;
+    sds contents = edc_file_read(conf_path, &error);
+    if (!contents)
+    {
+        log_error("edc_config: cannot read %s: %s", conf_path, error ? error->message : "unknown");
+        if (error) edc_error_free(error);
+        sdsfree(conf_path);
+        return false;
+    }
+    cJSON *conf = cJSON_Parse(contents);
+    sdsfree(contents);
+    if (!conf || !cJSON_IsObject(conf))
+    {
+        if (conf) cJSON_Delete(conf);
+        sdsfree(conf_path);
+        return false;
+    }
+    cJSON *sandbox = cJSON_GetObjectItem(conf, "sandbox");
+    if (!sandbox || !cJSON_IsObject(sandbox))
+    {
+        cJSON_DeleteItemFromObject(conf, "sandbox");
+        sandbox = cJSON_AddObjectToObject(conf, "sandbox");
+    }
+    cJSON *arr = cjson_ensure_array(sandbox, "env_passthrough");
+    int at = cjson_array_index_of(arr, name);
+    if (add && at < 0)
+        cJSON_AddItemToArray(arr, cJSON_CreateString(name));
+    else if (!add && at >= 0)
+        cJSON_DeleteItemFromArray(arr, at);
+
+    char *out = cJSON_Print(conf);
+    cJSON_Delete(conf);
+    if (!out)
+    {
+        sdsfree(conf_path);
+        return false;
+    }
+    bool ok = edc_file_write(conf_path, out, -1, &error);
+    if (!ok)
+    {
+        log_error("edc_config: cannot write %s: %s", conf_path, error ? error->message : "unknown");
+        if (error) edc_error_free(error);
+    }
+    cJSON_free(out);
+    sdsfree(conf_path);
+    return ok;
+}
+
+bool edc_config_set_sandbox_env_passthrough(struct edc_config *cfg, const char *name, bool add, sds *msg)
+{
+    if (msg) *msg = NULL;
+    if (!cfg)
+    {
+        if (msg) *msg = sdsnew("config not ready");
+        return false;
+    }
+    if (!env_name_is_valid(name))
+    {
+        if (msg) *msg = sdsnew("environment variable name must be [A-Za-z0-9_]+");
+        return false;
+    }
+    if (!edc_config_update_sandbox_env_passthrough(cfg->edc_home, name, add))
+    {
+        if (msg) *msg = sdsnew("failed to write config.json");
+        return false;
+    }
+    sds **env = &cfg->sandbox_env_passthrough;
+    if (add)
+    {
+        bool present = false;
+        for (int i = 0; (*env) && (*env)[i]; i++)
+            if (strcmp((*env)[i], name) == 0) { present = true; break; }
+        if (!present)
+        {
+            int n = 0;
+            while ((*env) && (*env)[n]) n++;
+            *env = realloc(*env ? *env : (sds *)g_new0(sds, 1), sizeof(sds) * (size_t)(n + 2));
+            (*env)[n] = sdsnew(name);
+            (*env)[n + 1] = NULL;
+        }
+    }
+    else
+    {
+        for (int i = 0; (*env) && (*env)[i]; i++)
+            if (strcmp((*env)[i], name) == 0)
+            {
+                sdsfree((*env)[i]);
+                for (int j = i; (*env)[j]; j++)
+                    (*env)[j] = (*env)[j + 1];
+                break;
+            }
+    }
+    return true;
+}
+
 static sds *edc_config_split_paths(const char *csv)
 {
     if (!csv || !csv[0])
@@ -590,6 +726,25 @@ struct edc_config *edc_config_load(const char *edc_home)
             for (int i = 0; i < size; i++)
                 config->sandbox_deny_paths[i] = sdsnew(cJSON_GetStringValue(cJSON_GetArrayItem(deny, i)));
         }
+
+        cJSON *env = cJSON_GetObjectItem(sandbox, "env_passthrough");
+        if (env && cJSON_IsArray(env))
+        {
+            int size = cJSON_GetArraySize(env);
+            if (size > 0)
+            {
+                config->sandbox_env_passthrough = g_new0(sds, size + 1);
+                int n = 0;
+                for (int i = 0; i < size; i++)
+                {
+                    const char *name = cJSON_GetStringValue(cJSON_GetArrayItem(env, i));
+                    if (!name || !*name || strchr(name, '='))
+                        continue;
+                    config->sandbox_env_passthrough[n++] = sdsnew(name);
+                }
+                config->sandbox_env_passthrough[n] = NULL;
+            }
+        }
     }
     else
     {
@@ -846,6 +1001,9 @@ void edc_config_free(struct edc_config *config)
     for (int _i = 0; config->sandbox_deny_paths && config->sandbox_deny_paths[_i]; _i++)
         sdsfree(config->sandbox_deny_paths[_i]);
     free(config->sandbox_deny_paths);
+    for (int _i = 0; config->sandbox_env_passthrough && config->sandbox_env_passthrough[_i]; _i++)
+        sdsfree(config->sandbox_env_passthrough[_i]);
+    free(config->sandbox_env_passthrough);
     free(config);
 }
 
@@ -979,31 +1137,6 @@ bool edc_config_update_sandbox_enabled(const char *edc_home, bool enable)
     cJSON_free(out);
     sdsfree(path);
     return ok;
-}
-
-static int cjson_array_index_of(cJSON *arr, const char *s)
-{
-    if (!arr || !cJSON_IsArray(arr))
-        return -1;
-    int n = cJSON_GetArraySize(arr);
-    for (int i = 0; i < n; i++)
-    {
-        cJSON *e = cJSON_GetArrayItem(arr, i);
-        if (e && cJSON_IsString(e) && strcmp(e->valuestring, s) == 0)
-            return i;
-    }
-    return -1;
-}
-
-static cJSON *cjson_ensure_array(cJSON *sandbox, const char *key)
-{
-    cJSON *arr = cJSON_GetObjectItem(sandbox, key);
-    if (arr && cJSON_IsArray(arr))
-        return arr;
-    cJSON_DeleteItemFromObject(sandbox, key);
-    arr = cJSON_CreateArray();
-    cJSON_AddItemToObject(sandbox, key, arr);
-    return arr;
 }
 
 static bool config_edit(const char *edc_home, void (*edit)(cJSON *conf, void *ctx), void *ctx)

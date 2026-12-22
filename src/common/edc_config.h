@@ -93,6 +93,7 @@ struct edc_config
     sds *sandbox_ro_paths;
     sds *sandbox_rw_paths;
     sds *sandbox_deny_paths;
+    sds *sandbox_env_passthrough;
     int max_iter;
     int context_window;
     int tool_max_output_size;
@@ -135,6 +136,9 @@ extern bool edc_config_update_sandbox_path(const char *edc_home, const char *pat
 extern bool edc_config_set_sandbox_enabled(struct edc_config *cfg, bool enable);
 extern bool edc_config_set_sandbox_path(struct edc_config *cfg, const char *path, edc_sandbox_path_kind kind, bool add,
                                         sds *msg);
+
+extern bool edc_config_update_sandbox_env_passthrough(const char *edc_home, const char *name, bool add);
+extern bool edc_config_set_sandbox_env_passthrough(struct edc_config *cfg, const char *name, bool add, sds *msg);
 
 extern cJSON *edc_channel_to_json(void);
 

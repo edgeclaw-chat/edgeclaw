@@ -15,6 +15,7 @@
 #include "edc_llm_actor.h"
 #include "edc_llm_request.h"
 #include "edc_sandbox.h"
+#include "edc_shell_env.h"
 #include "edc_secret.h"
 #include "edc_state_store.h"
 #include "edc_session.h"
@@ -503,6 +504,9 @@ struct edc_app *edc_app_new(bool setup, int sandbox_override, int memo_extract_o
     {
         edc_sandbox_init(app->config);
     }
+    /* Install the configured extra environment names for sandboxed subprocesses
+     * (exec_shell and stdio MCP servers), regardless of the current on/off state. */
+    edc_shell_env_set_extra((char **)app->config->sandbox_env_passthrough);
 
     app->channel_actor = edc_channel_actor_new();
     app->llm_actor = edc_llm_actor_new(app->config);

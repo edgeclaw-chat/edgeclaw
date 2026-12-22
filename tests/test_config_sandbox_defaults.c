@@ -473,6 +473,58 @@ int main(void)
         }
     }
 
+    /* ── 5. an explicit deny_paths is authoritative across reloads ────────── */
+    /* A user who removes a default (e.g. ~/.config/gh so gh can authenticate)
+     * must not have it silently re-added by the next startup's top-up. */
+    {
+        char marker[1024];
+        snprintf(marker, sizeof(marker), "%s/config.json", home); /* own secret, always denied */
+        struct edc_config *pre = edc_config_load(home);
+        T_CHECK(pre && has_path(pre->sandbox_deny_paths, marker),
+                "the marker default is present before removal (test is not vacuous)");
+        if (pre) edc_config_free(pre);
+        T_CHECK(edc_config_update_sandbox_path(home, marker, EDC_SANDBOX_PATH_DENY, false),
+                "remove a default deny entry explicitly");
+        T_CHECK(edc_init_env(home, false), "edc_init_env reloads the edited config");
+        struct edc_config *e = edc_config_load(home);
+        T_CHECK(e != NULL, "config reads back after the explicit removal");
+        if (e)
+        {
+            T_CHECK(!has_path(e->sandbox_deny_paths, marker),
+                    "the explicitly removed default is NOT re-added on reload");
+            edc_config_free(e);
+        }
+    }
+
+    /* ── 6. env_passthrough persists and rejects malformed names ─────────── */
+    {
+        T_CHECK(edc_config_update_sandbox_env_passthrough(home, "GH_CONFIG_DIR", true),
+                "persist an env passthrough name");
+        T_CHECK(!edc_config_update_sandbox_env_passthrough(home, "BAD=NAME", true),
+                "a name with '=' is rejected");
+        struct edc_config *e = edc_config_load(home);
+        T_CHECK(e != NULL, "config reads back with env_passthrough");
+        if (e)
+        {
+            bool found = false;
+            for (int i = 0; e->sandbox_env_passthrough && e->sandbox_env_passthrough[i]; i++)
+                if (strcmp(e->sandbox_env_passthrough[i], "GH_CONFIG_DIR") == 0) found = true;
+            T_CHECK(found, "GH_CONFIG_DIR is in sandbox_env_passthrough");
+            edc_config_free(e);
+        }
+        T_CHECK(edc_config_update_sandbox_env_passthrough(home, "GH_CONFIG_DIR", false),
+                "remove the env passthrough name");
+        e = edc_config_load(home);
+        if (e)
+        {
+            bool found = false;
+            for (int i = 0; e->sandbox_env_passthrough && e->sandbox_env_passthrough[i]; i++)
+                if (strcmp(e->sandbox_env_passthrough[i], "GH_CONFIG_DIR") == 0) found = true;
+            T_CHECK(!found, "the removed name is gone");
+            edc_config_free(e);
+        }
+    }
+
     /* Best-effort cleanup (the other config tests leave their home behind too). */
     char conf_path[sizeof(home) + 16];
     snprintf(conf_path, sizeof(conf_path), "%s/config.json", home);

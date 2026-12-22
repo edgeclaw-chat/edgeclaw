@@ -353,6 +353,8 @@ static const struct edc_cmd_doc k_cmd_docs[] = {
     {"General", "/sandbox rm-rw <dir>", "drop a read-write path", NULL},
     {"General", "/sandbox add-deny <path>", "mask a dir or file (wins over ro/rw; e.g. ~/.ssh, ~/.zshrc)", NULL},
     {"General", "/sandbox rm-deny <dir>", "unmask a dir", NULL},
+    {"General", "/sandbox add-env <NAME>", "forward an extra environment variable to sandboxed subprocesses", NULL},
+    {"General", "/sandbox rm-env <NAME>", "stop forwarding an extra environment variable", NULL},
 
     {"Scheduling", "/jobs", "list the scheduled jobs (cron / every / one-shot) with when they run next", NULL},
     {"Scheduling", "/jobs run <id>", "fire a scheduled job now; its schedule is left alone",

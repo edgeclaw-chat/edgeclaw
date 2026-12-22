@@ -15,6 +15,7 @@
 #include "edc_parse.h"
 #include "edc_passes.h"
 #include "edc_secret.h"
+#include "edc_shell_env.h"
 #include "edc_string_utils.h"
 #include "edc_task.h"
 #include "edc_task_group.h"
@@ -51,6 +52,15 @@ static sds edc_shell_sandbox_paths_md(sds out, struct edc_config *conf)
         if (!any)
             out = sdscat(out, "  - _(none)_\n");
     }
+    out = sdscat(out, "- **extra environment forwarded to subprocesses**\n");
+    bool any_env = false;
+    for (int j = 0; conf->sandbox_env_passthrough && conf->sandbox_env_passthrough[j]; j++)
+    {
+        out = sdscatprintf(out, "  - `%s`\n", conf->sandbox_env_passthrough[j]);
+        any_env = true;
+    }
+    if (!any_env)
+        out = sdscat(out, "  - _(none)_\n");
     return out;
 }
 
@@ -179,7 +189,7 @@ sds edc_shell_sandbox_text(struct edc_config *conf)
     sds reply = sdscatprintf(sdsempty(), "## Sandbox `%s`\n\n", state);
     reply = edc_shell_sandbox_paths_md(reply, conf);
     reply = sdscat(reply, "\nManage: `/sandbox add-rw|add-ro <dir>` · `/sandbox add-deny <dir|file>` · "
-                          "`/sandbox rm-rw|rm-ro|rm-deny <path>`\n");
+                          "`/sandbox rm-rw|rm-ro|rm-deny <path>` · `/sandbox add-env|rm-env <NAME>`\n");
     return reply;
 }
 
@@ -314,6 +324,30 @@ bool edc_shell_handle_builtin(struct edc_config *cfg, struct edc_session_manager
             edc_commands_reply(to, reply);
             sdsfree(reply);
         }
+        else if (strcmp(verb, "add-env") == 0 || strcmp(verb, "rm-env") == 0)
+        {
+            bool add = strcmp(verb, "add-env") == 0;
+            if (nargs != 2)
+            {
+                edc_commands_reply(to, "Usage: /sandbox add-env|rm-env <ENV_NAME>");
+            }
+            else
+            {
+                sds msg = NULL;
+                bool ok = edc_config_set_sandbox_env_passthrough(cfg, rest, add, &msg);
+                if (ok)
+                    edc_shell_env_set_extra((char **)cfg->sandbox_env_passthrough);
+                sds reply = ok
+                    ? sdscatprintf(sdsempty(), "**Sandbox** — %s env passthrough: `%s`",
+                                   add ? "added" : "removed", rest)
+                    : sdscatprintf(sdsempty(), "**Sandbox** — cannot %s env `%s`: %s", add ? "add" : "remove", rest,
+                                   msg ? msg : "unknown error");
+                edc_commands_reply(to, reply);
+                sdsfree(reply);
+                if (msg)
+                    sdsfree(msg);
+            }
+        }
         else if (strcmp(verb, "add-rw") == 0 || strcmp(verb, "rm-rw") == 0 || strcmp(verb, "add-ro") == 0 ||
                  strcmp(verb, "rm-ro") == 0 || strcmp(verb, "add-deny") == 0 || strcmp(verb, "rm-deny") == 0)
         {
@@ -348,7 +382,8 @@ bool edc_shell_handle_builtin(struct edc_config *cfg, struct edc_session_manager
         else
         {
             edc_commands_reply(to,
-                               "Usage: /sandbox [on|off|list] | add-rw|add-ro|add-deny|rm-rw|rm-ro|rm-deny <dir>");
+                               "Usage: /sandbox [on|off|list] | add-rw|add-ro|add-deny|rm-rw|rm-ro|rm-deny <dir> | "
+                               "add-env|rm-env <NAME>");
         }
 
         return true;
