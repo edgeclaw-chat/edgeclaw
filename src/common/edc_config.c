@@ -21,13 +21,13 @@ cJSON *edc_channel_to_json(void)
 
 static int cjson_array_index_of(cJSON *arr, const char *s)
 {
-    if (!arr || !cJSON_IsArray(arr))
+    if (!arr)
         return -1;
-    int n = cJSON_GetArraySize(arr);
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < cJSON_GetArraySize(arr); i++)
     {
         cJSON *e = cJSON_GetArrayItem(arr, i);
-        if (e && cJSON_IsString(e) && strcmp(e->valuestring, s) == 0)
+        const char *v = cJSON_GetStringValue(e);
+        if (v && strcmp(v, s) == 0)
             return i;
     }
     return -1;
@@ -36,9 +36,8 @@ static int cjson_array_index_of(cJSON *arr, const char *s)
 static cJSON *cjson_ensure_array(cJSON *sandbox, const char *key)
 {
     cJSON *arr = cJSON_GetObjectItem(sandbox, key);
-    if (arr && cJSON_IsArray(arr))
+    if (arr)
         return arr;
-    cJSON_DeleteItemFromObject(sandbox, key);
     arr = cJSON_CreateArray();
     cJSON_AddItemToObject(sandbox, key, arr);
     return arr;
@@ -71,16 +70,14 @@ bool edc_config_update_sandbox_env_passthrough(const char *edc_home, const char 
     }
     cJSON *conf = cJSON_Parse(contents);
     sdsfree(contents);
-    if (!conf || !cJSON_IsObject(conf))
+    if (!conf)
     {
-        if (conf) cJSON_Delete(conf);
         sdsfree(conf_path);
         return false;
     }
     cJSON *sandbox = cJSON_GetObjectItem(conf, "sandbox");
-    if (!sandbox || !cJSON_IsObject(sandbox))
+    if (!sandbox)
     {
-        cJSON_DeleteItemFromObject(conf, "sandbox");
         sandbox = cJSON_AddObjectToObject(conf, "sandbox");
     }
     cJSON *arr = cjson_ensure_array(sandbox, "env_passthrough");
@@ -92,12 +89,7 @@ bool edc_config_update_sandbox_env_passthrough(const char *edc_home, const char 
 
     char *out = cJSON_Print(conf);
     cJSON_Delete(conf);
-    if (!out)
-    {
-        sdsfree(conf_path);
-        return false;
-    }
-    bool ok = edc_file_write(conf_path, out, -1, &error);
+    bool ok = out && edc_file_write(conf_path, out, -1, &error);
     if (!ok)
     {
         log_error("edc_config: cannot write %s: %s", conf_path, error ? error->message : "unknown");
