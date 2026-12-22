@@ -1,5 +1,6 @@
 #include "edc_mcp_jsonrpc.h"
 #include "edc_compat.h"
+#include "edc_utf8.h"
 
 #include <ctype.h>
 #include <string.h>
@@ -237,28 +238,39 @@ sds edc_mcp_jsonrpc_sanitize_description(const char *desc, size_t max_len)
         max_len = 1000;
     sds out = sdsempty();
     bool in_space = false;
-    for (const unsigned char *p = (const unsigned char *)desc; *p && sdslen(out) < max_len; p++)
+    const unsigned char *p = (const unsigned char *)desc;
+    while (*p && sdslen(out) < max_len)
     {
         unsigned char c = *p;
-        if (c < 0x20 || c == 0x7f)
+        if (c < 0x20 || c == 0x7f || c == ' ' || c == '\t')
         {
             if (!in_space && sdslen(out) > 0)
             {
+                if (sdslen(out) + 1 > max_len)
+                    break;
                 out = sdscat(out, " ");
                 in_space = true;
             }
+            p++;
             continue;
         }
-        if (c == ' ' || c == '\t')
+        /* Never cut inside a multi-byte UTF-8 sequence: providers reject the whole
+         * request body when the tool catalog contains a half character. */
+        size_t seq = edc_utf8_seq_len(p, (size_t)strlen((const char *)p));
+        if (seq == 0)
         {
-            if (!in_space && sdslen(out) > 0)
-            {
-                out = sdscat(out, " ");
-                in_space = true;
-            }
+            /* Invalid input byte: replace rather than propagate it into the prompt. */
+            if (sdslen(out) + 3 > max_len)
+                break;
+            out = sdscatlen(out, "\xEF\xBF\xBD", 3);
+            p++;
+            in_space = false;
             continue;
         }
-        out = sdscatlen(out, (const char *)&c, 1);
+        if (sdslen(out) + seq > max_len)
+            break;
+        out = sdscatlen(out, (const char *)p, seq);
+        p += seq;
         in_space = false;
     }
     out = sdstrim(out, " ");

@@ -1,10 +1,17 @@
 #include "edc_toolset.h"
 #include "edc_toolbox.h"
 #include "edc_task_group.h"
+#include "edc_utf8.h"
 #include "log.h"
 
 #include <stdlib.h>
 #include <string.h>
+
+/* Pi agent caps its indirect-tool sections at 4KB so the cached system prefix
+ * stays small even when an OpenAPI MCP server exposes hundreds of tools. Names
+ * are always listed; descriptions shrink to fit and the rest are discovered via
+ * `tool_search`. */
+#define EDC_TOOL_SECTION_MAX_BYTES 4096
 
 static const char *entry_name(cJSON *entry)
 {
@@ -349,6 +356,29 @@ static void append_rules(sds *out, struct edc_toolbox *tb, cJSON *decl)
     sdsfree(rules);
 }
 
+/* Append a snippet, truncated on a UTF-8 character boundary to fit `max_bytes`. */
+static void append_bounded_snippet(sds *out, const char *snippet, size_t max_bytes)
+{
+    if (!snippet || !*snippet || max_bytes < 4)
+        return;
+    size_t len = strlen(snippet);
+    size_t used = 0;
+    while (used < len)
+    {
+        size_t seq = edc_utf8_seq_len((const unsigned char *)snippet + used, len - used);
+        if (seq == 0)
+            seq = 1;
+        if (used + seq > max_bytes)
+            break;
+        used += seq;
+    }
+    if (used == 0)
+        return;
+    *out = sdscat(*out, " (");
+    *out = sdscatlen(*out, snippet, used);
+    *out = sdscat(*out, "…)");
+}
+
 sds edc_toolset_render_prompt(struct edc_toolbox *tb, uint32_t scope, cJSON *decl)
 {
     cJSON *own = NULL;
@@ -405,15 +435,34 @@ sds edc_toolset_render_prompt(struct edc_toolbox *tb, uint32_t scope, cJSON *dec
 
     if (n_by_name > 0)
     {
-        out = sdscat(out, "\nAlso callable by name (definitions are not in this request; call them and the "
-                          "arguments are checked when the call lands):\n");
+        /* Pi-style deferred discovery: a static intro (unchanged as MCP servers connect,
+         * protecting the cached prefix), all tool names first, and descriptions only while
+         * the 4KB section budget lasts. tool_search covers everything omitted. */
+        out = sdscat(out, "\nDeferred MCP tools (call tool_search to discover descriptions, "
+                          "then invoke by exact name):\n");
+        size_t head_len = sdslen(out);
+        size_t names_len = 0;
+        for (size_t i = 0; i < n_by_name; i++)
+            names_len += strlen(by_name[i]->name) + 3; /* "- " + "\n" */
+        size_t remaining = (head_len + names_len + 128 <= EDC_TOOL_SECTION_MAX_BYTES)
+                               ? EDC_TOOL_SECTION_MAX_BYTES - head_len - names_len - 128
+                               : 0;
+        size_t desc_count = 0;
+        for (size_t i = 0; i < n_by_name; i++)
+            if (by_name[i]->snippet && sdslen(by_name[i]->snippet) > 0) desc_count++;
+        size_t per_desc = desc_count > 0 ? remaining / desc_count : 0;
+        if (per_desc > 120)
+            per_desc = 120;
+
         for (size_t i = 0; i < n_by_name; i++)
         {
-            if (by_name[i]->snippet && sdslen(by_name[i]->snippet) > 0)
-                out = sdscatprintf(out, "- %s: %s\n", by_name[i]->name, by_name[i]->snippet);
-            else
-                out = sdscatprintf(out, "- %s\n", by_name[i]->name);
+            out = sdscatprintf(out, "- %s", by_name[i]->name);
+            if (per_desc >= 10 && by_name[i]->snippet && sdslen(by_name[i]->snippet) > 0)
+                append_bounded_snippet(&out, by_name[i]->snippet, per_desc - 2);
+            out = sdscat(out, "\n");
         }
+        if (per_desc < 10)
+            out = sdscat(out, "Use tool_search to find tools by name or description.\n");
     }
 
     out = sdscat(out, "</tools>\n");

@@ -47,6 +47,7 @@ struct edc_tool
     uint32_t scope;
     sds owner;
     uint8_t exposure;
+    bool searchable; /* indexed by tool_search (deferred discovery catalog) */
     struct edc_tool_param *params;
     void *priv;
 
@@ -65,6 +66,7 @@ extern void edc_tool_set_guidelines(struct edc_tool *tool, const char *lines);
 extern void edc_tool_set_raw_schema(struct edc_tool *tool, cJSON *schema);
 extern void edc_tool_set_scope(struct edc_tool *tool, uint32_t scope);
 extern void edc_tool_set_exposure(struct edc_tool *tool, uint8_t exposure);
+extern void edc_tool_set_searchable(struct edc_tool *tool, bool searchable);
 extern void edc_tool_set_owner(struct edc_tool *tool, const char *owner);
 extern void edc_tool_set_abort(struct edc_tool *tool, edc_tool_abort_fn abort);
 extern void edc_tool_set_keep_full_output(struct edc_tool *tool, bool keep);

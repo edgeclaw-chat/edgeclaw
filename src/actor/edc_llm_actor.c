@@ -238,6 +238,28 @@ static void llm_wire_register_atexit(void)
     }
 }
 
+/* Last line of defense before serializing the request: repair invalid UTF-8 in any
+ * message content (including a frozen sys0 built before an upstream fix) so a single
+ * half character cannot make the provider reject the entire body with HTTP 400. */
+static void llm_wire_sanitize_utf8(cJSON *messages)
+{
+    cJSON *msg = NULL;
+    cJSON_ArrayForEach(msg, messages)
+    {
+        cJSON *content = cJSON_GetObjectItemCaseSensitive(msg, "content");
+        const char *raw = cJSON_GetStringValue(content);
+        if (!raw)
+            continue; /* tool_calls / array content are not handled here */
+        sds valid = edc_str_utf8_make_valid(raw, -1);
+        if (strcmp(valid, raw) != 0)
+        {
+            log_warn("llm wire: repaired invalid UTF-8 in message content");
+            cJSON_SetValuestring(content, valid);
+        }
+        sdsfree(valid);
+    }
+}
+
 static void llm_add_wire_message(cJSON *messages, cJSON *item)
 {
     if (!item)
@@ -316,6 +338,8 @@ static void edc_llm_actor_send_req(edc_actor_t *actor, edc_actor_t *from, struct
         cJSON *part = NULL;
         cJSON_ArrayForEach(part, req->tail_parts) cJSON_AddItemReferenceToArray(messages, part);
     }
+
+    llm_wire_sanitize_utf8(messages);
 
     if (req->tools)
     {

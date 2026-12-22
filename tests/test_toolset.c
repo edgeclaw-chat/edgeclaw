@@ -6,7 +6,9 @@
  * a same-name redefinition flips has_non_additive, which is what makes the request recompute
  * the field (and cost one cache miss). */
 
+#include "edc_tool_search.h"
 #include "edc_toolset.h"
+#include "edc_utf8.h"
 #include "test_ws.h"
 #include "edc_toolbox.h"
 #include "edc_tools.h"
@@ -361,8 +363,8 @@ static void test_render_prompt_is_terse_and_ruleful(void)
     sds prose = edc_toolset_render_prompt(tb, EDC_TOOL_SCOPE_NORMAL, NULL);
     CHECK(strstr(prose, "<tools>") != NULL && strstr(prose, "</tools>") != NULL,
           "section is tagged (a later copy supersedes it)");
-    CHECK(strstr(prose, "Also callable by name") != NULL, "deferred tools are listed by name");
-    CHECK(strstr(prose, "- mcp__fs: Read a file through the filesystem server") != NULL,
+    CHECK(strstr(prose, "Deferred MCP tools") != NULL, "deferred tools are listed by name");
+    CHECK(strstr(prose, "- mcp__fs (Read a file through the filesystem server…)") != NULL,
           "deferred tool carries its snippet");
     CHECK(strstr(prose, "## Tools") != NULL, "has a tool section");
     CHECK(strstr(prose, "- exec_shell: Run a shell command locally") != NULL, "snippet line for exec_shell");
@@ -1162,6 +1164,52 @@ static void test_read_capped(void)
     rmdir(root);
 }
 
+/* Pi-style 4KB deferred catalog: with hundreds of OpenAPI MCP tools the section must
+ * stay bounded and never cut a multi-byte character, and tool_search must find them. */
+static void test_deferred_catalog_budget_and_discovery(void)
+{
+    TEST("render_prompt + tool_search: bounded deferred catalog and BM25 discovery");
+    struct edc_toolbox *tb = bare_toolbox();
+    char name[64];
+    char desc[256];
+    for (int i = 0; i < 120; i++)
+    {
+        snprintf(name, sizeof(name), "mcp__xexpt_openapi__op_%03d", i);
+        /* Chinese description with a 1000-byte cap boundary, like the failing MCP server. */
+        memset(desc, 0, sizeof(desc));
+        for (int k = 0; k < 60; k++)
+            memcpy(desc + k * 3, "\xe4\xb8\xad", 3);
+        desc[180] = '\0';
+        strcat(desc, "查询用户信息");
+        add_tool(tb, name, EDC_TOOL_SCOPE_NORMAL, EDC_TOOL_EXPOSURE_DEFERRED);
+        struct edc_tool *t = NULL;
+        HASH_FIND_STR(tb->tools, name, t);
+        edc_tool_set_searchable(t, true);
+        edc_tool_set_snippet(t, desc);
+    }
+    sds prose = edc_toolset_render_prompt(tb, EDC_TOOL_SCOPE_NORMAL, NULL);
+    CHECK(sdslen(prose) <= 4096, "deferred section <= 4KB, got %zu", sdslen(prose));
+    CHECK(edc_utf8_is_valid(prose, sdslen(prose)), "deferred section is valid UTF-8");
+    CHECK(strstr(prose, "- mcp__xexpt_openapi__op_000") != NULL &&
+              strstr(prose, "- mcp__xexpt_openapi__op_119") != NULL,
+          "all tool names are still listed");
+    CHECK(strstr(prose, "tool_search") != NULL, "discovery tool is referenced");
+    sdsfree(prose);
+
+    sds hits = edc_tool_search_query(tb, "op_042", 8);
+    CHECK(hits && strstr(hits, "mcp__xexpt_openapi__op_042") != NULL,
+          "tool_search finds an exact name: %s", hits ? hits : "(null)");
+    sdsfree(hits);
+    hits = edc_tool_search_query(tb, "xexpt_openapi", 3);
+    CHECK(hits && hits[0] != '\0', "tool_search finds by namespace");
+    sdsfree(hits);
+    hits = edc_tool_search_query(tb, "查询用户", 8);
+    CHECK(hits && hits[0] != '\0', "tool_search finds CJK descriptions");
+    sdsfree(hits);
+
+    edc_toolbox_free(tb);
+}
+
 int main(void)
 {
     log_info("test_toolset: the declaration set (sorted, scope-filtered, replayable)");
@@ -1189,6 +1237,7 @@ int main(void)
     test_rebuild_keeps_only_the_latest_notice();
     test_note_change_removal_rewrites_the_field();
     test_notices_survive_a_history_rebuild();
+    test_deferred_catalog_budget_and_discovery();
 
     log_info("test_toolset: %d passed, %d failed", test_passed, test_failed);
     return test_failed == 0 ? 0 : 1;

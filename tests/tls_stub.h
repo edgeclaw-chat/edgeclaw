@@ -40,6 +40,7 @@
 #include <netinet/in.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -304,16 +305,30 @@ static void tls_stub_serve(struct tls_stub *s, int client_fd)
      * test_update_check's "the request line" case. */
     {
         size_t got = 0;
+        /* Read header bytes first (without NUL-terminating binary bodies), then the exact
+         * Content-Length body: tests can check the exact bytes the client sent. */
+        size_t body_start = 0;
+        long body_want = 0;
         while (got < sizeof(tls_stub_last_request) - 1)
         {
             ret = mbedtls_ssl_read(&ssl, (unsigned char *)tls_stub_last_request + got, 1);
             if (ret <= 0)
                 break;
             got += (size_t)ret;
-            tls_stub_last_request[got] = '\0';
-            if (got >= 4 && strcmp(tls_stub_last_request + got - 4, "\r\n\r\n") == 0)
+            if (body_start == 0 && got >= 4 &&
+                strncmp(tls_stub_last_request + got - 4, "\r\n\r\n", 4) == 0)
+            {
+                body_start = got;
+                const char *cl = strcasestr(tls_stub_last_request, "Content-Length:");
+                if (cl)
+                    body_want = strtol(cl + strlen("Content-Length:"), NULL, 10);
+                if (body_want <= 0)
+                    break;
+            }
+            if (body_start > 0 && (long)(got - body_start) >= body_want)
                 break;
         }
+        tls_stub_last_request[got < sizeof(tls_stub_last_request) ? got : sizeof(tls_stub_last_request) - 1] = '\0';
     }
 
     if (s->close_after_handshake)

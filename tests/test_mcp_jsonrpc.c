@@ -2,9 +2,11 @@
  * feeds a frame or a JSON value straight in and checks the exact output. */
 
 #include "edc_mcp_jsonrpc.h"
+#include "edc_utf8.h"
 #include "sds.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int g_pass = 0, g_fail = 0;
@@ -224,6 +226,28 @@ static void test_sanitize_and_signature()
     sdsfree(clean);
     clean = edc_mcp_jsonrpc_sanitize_description(long_desc, 0);
     CHECK(clean && sdslen(clean) == 1000, "default cap 1000: %zu", clean ? sdslen(clean) : 0);
+    sdsfree(clean);
+    /* The byte cap must never split a multi-byte UTF-8 character: the old byte-wise
+     * loop produced trailing half-sequences (e3 80, e4 b8, e6) and made providers
+     * reject the whole request with HTTP 400. */
+    char *cjk = NULL;
+    size_t cjk_len = 400;
+    cjk = malloc(cjk_len + 1);
+    for (size_t i = 0; i < cjk_len; i += 3)
+    {
+        cjk[i] = 0xe4; cjk[i + 1] = 0xb8; cjk[i + 2] = 0xad; /* 中 */
+    }
+    cjk[cjk_len] = '\0';
+    for (size_t cap = 1; cap <= 20; cap++)
+    {
+        clean = edc_mcp_jsonrpc_sanitize_description(cjk, cap);
+        CHECK(clean && edc_utf8_is_valid(clean, sdslen(clean)) && sdslen(clean) <= cap,
+              "cap=%zu keeps UTF-8 valid (len=%zu)", cap, clean ? sdslen(clean) : 0);
+        sdsfree(clean);
+    }
+    free(cjk);
+    clean = edc_mcp_jsonrpc_sanitize_description("abc\xe3\x80" "def", 0);
+    CHECK(clean && edc_utf8_is_valid(clean, sdslen(clean)), "invalid UTF-8 input is repaired: %s", clean);
     sdsfree(clean);
 
     cJSON *schema = cJSON_Parse("{\"type\":\"object\",\"properties\":{"

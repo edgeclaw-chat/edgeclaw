@@ -256,6 +256,7 @@ static void on_tools(void *ctx, struct edc_mcp_client *client, struct edc_mcp_to
             edc_tool_set_raw_schema(tool, cJSON_Duplicate(d->input_schema, 1));
         edc_tool_set_exposure(tool, s->cfg->exposure == EDC_MCP_EXPOSURE_DIRECT
                                        ? EDC_TOOL_EXPOSURE_DIRECT : EDC_TOOL_EXPOSURE_DEFERRED);
+        edc_tool_set_searchable(tool, s->cfg->exposure != EDC_MCP_EXPOSURE_DIRECT);
         edc_toolbox_register(r->tb, tool);
         cJSON_AddItemToArray(added, edc_tool_to_schema(tool));
         s->registered = realloc(s->registered, (size_t)(s->n_registered + 1) * sizeof(sds));
