@@ -246,8 +246,6 @@ sds edc_mcp_jsonrpc_sanitize_description(const char *desc, size_t max_len)
         {
             if (!in_space && sdslen(out) > 0)
             {
-                if (sdslen(out) + 1 > max_len)
-                    break;
                 out = sdscat(out, " ");
                 in_space = true;
             }
@@ -260,8 +258,6 @@ sds edc_mcp_jsonrpc_sanitize_description(const char *desc, size_t max_len)
         if (seq == 0)
         {
             /* Invalid input byte: replace rather than propagate it into the prompt. */
-            if (sdslen(out) + 3 > max_len)
-                break;
             out = sdscatlen(out, "\xEF\xBF\xBD", 3);
             p++;
             in_space = false;

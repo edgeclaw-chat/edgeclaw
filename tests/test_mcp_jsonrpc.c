@@ -249,6 +249,17 @@ static void test_sanitize_and_signature()
     clean = edc_mcp_jsonrpc_sanitize_description("abc\xe3\x80" "def", 0);
     CHECK(clean && edc_utf8_is_valid(clean, sdslen(clean)), "invalid UTF-8 input is repaired: %s", clean);
     sdsfree(clean);
+    /* Whitespace/invalid bytes near the cap and exact-size caps exercise the
+     * budget boundary without breaking UTF-8 characters. */
+    clean = edc_mcp_jsonrpc_sanitize_description("  a  b", 2);
+    CHECK(clean && sdslen(clean) <= 2, "whitespace near cap stays in budget");
+    sdsfree(clean);
+    clean = edc_mcp_jsonrpc_sanitize_description("\xff\xff", 2);
+    CHECK(clean && edc_utf8_is_valid(clean, sdslen(clean)), "invalid byte near cap stays valid UTF-8");
+    sdsfree(clean);
+    clean = edc_mcp_jsonrpc_sanitize_description("中a", 3);
+    CHECK(clean && strcmp(clean, "中") == 0, "cap=3 keeps one CJK character only");
+    sdsfree(clean);
 
     cJSON *schema = cJSON_Parse("{\"type\":\"object\",\"properties\":{"
         "\"query\":{\"type\":\"string\"},"

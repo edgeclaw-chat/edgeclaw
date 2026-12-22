@@ -1206,6 +1206,28 @@ static void test_deferred_catalog_budget_and_discovery(void)
     hits = edc_tool_search_query(tb, "查询用户", 8);
     CHECK(hits && hits[0] != '\0', "tool_search finds CJK descriptions");
     sdsfree(hits);
+    hits = edc_tool_search_query(tb, "", 8);
+    CHECK(hits && hits[0] == '\0', "empty query returns no results");
+    sdsfree(hits);
+    hits = edc_tool_search_query(tb, "中文", 8);
+    CHECK(hits && hits[0] == '\0', "query without bigram match returns no results");
+    sdsfree(hits);
+    hits = edc_tool_search_query(tb, "OP_042", 8);
+    CHECK(hits && strstr(hits, "mcp__xexpt_openapi__op_042") != NULL,
+          "case-insensitive name match finds op_042");
+    sdsfree(hits);
+    /* A tool with mixed camelCase and CJK description covers both tokenizer paths. */
+    add_tool(tb, "mcp__alpha__getUserInfo", EDC_TOOL_SCOPE_NORMAL, EDC_TOOL_EXPOSURE_DEFERRED);
+    struct edc_tool *user_tool = NULL;
+    HASH_FIND_STR(tb->tools, "mcp__alpha__getUserInfo", user_tool);
+    edc_tool_set_searchable(user_tool, true);
+    edc_tool_set_snippet(user_tool, "获取用户详细信息");
+    hits = edc_tool_search_query(tb, "getUserInfo", 4);
+    CHECK(hits && strstr(hits, "mcp__alpha__getUserInfo") != NULL, "camelCase token splits");
+    sdsfree(hits);
+    hits = edc_tool_search_query(tb, "获取用户", 4);
+    CHECK(hits && strstr(hits, "mcp__alpha__getUserInfo") != NULL, "CJK bigram search finds snippet");
+    sdsfree(hits);
 
     edc_toolbox_free(tb);
 }
