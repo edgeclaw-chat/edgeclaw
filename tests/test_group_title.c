@@ -143,6 +143,9 @@ static void test_inject(void)
     CHECK(role && strcmp(role, "system") == 0, "injected message is a system message");
     CHECK(content && strstr(content, "group_title_update") != NULL, "the untitled hint names the tool");
     CHECK(content && strstr(content, "FIRST reply") != NULL, "the untitled hint asks for a first-reply title");
+    CHECK(content && strstr(content, "SUMMARIZES") != NULL, "the untitled hint asks for a summary, not a copy");
+    CHECK(content && strstr(content, "do NOT copy, quote, or echo") != NULL,
+          "the untitled hint forbids echoing the user's prompt");
     cJSON_Delete(msgs);
 
     /* Titled group: the hint is the generic rename instruction only -- the exact title is NOT
