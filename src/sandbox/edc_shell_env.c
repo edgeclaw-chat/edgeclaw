@@ -3,6 +3,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Configured sandbox.env_passthrough names, installed at app startup. The
+ * caller passes a NULL-terminated array of plain C strings and keeps ownership. */
+static const char *const *g_extra_env = NULL;
+
+void edc_shell_env_set_extra(char **extra)
+{
+    g_extra_env = (const char *const *)extra;
+}
+
 static const char *const shell_env_allowlist[] = {
     /* POSIX */
     "PATH",
@@ -46,8 +55,10 @@ bool edc_shell_env_name_allowed(const char *name)
 
 char **edc_shell_env_build(void)
 {
-    size_t cap = sizeof(shell_env_allowlist) / sizeof(shell_env_allowlist[0]);
-    char **envp = calloc(cap, sizeof(*envp));
+    size_t nbase = sizeof(shell_env_allowlist) / sizeof(shell_env_allowlist[0]);
+    size_t nextra = 0;
+    while (g_extra_env && g_extra_env[nextra]) nextra++;
+    char **envp = calloc(nbase + nextra + 1, sizeof(*envp));
     if (!envp)
         return NULL;
 
@@ -55,6 +66,25 @@ char **edc_shell_env_build(void)
     for (size_t i = 0; shell_env_allowlist[i]; i++)
     {
         const char *name = shell_env_allowlist[i];
+        const char *val = getenv(name);
+        if (!val)
+            continue;
+        size_t len = strlen(name) + 1 + strlen(val) + 1;
+        char *entry = malloc(len);
+        if (!entry)
+            break;
+        snprintf(entry, len, "%s=%s", name, val);
+        envp[n++] = entry;
+    }
+    for (size_t i = 0; g_extra_env && g_extra_env[i]; i++)
+    {
+        const char *name = g_extra_env[i];
+        /* Base allowlist always wins on duplicates. */
+        bool duplicate = false;
+        for (size_t j = 0; shell_env_allowlist[j]; j++)
+            if (strcmp(shell_env_allowlist[j], name) == 0) { duplicate = true; break; }
+        if (duplicate)
+            continue;
         const char *val = getenv(name);
         if (!val)
             continue;

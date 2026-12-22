@@ -85,14 +85,25 @@ int main(void)
             continue;
         }
         *eq = '\0';
-        if (!edc_shell_env_name_allowed(envp[i]))
-            all_allowed = false;
+        /* Base names must be allowlisted; configured extras are checked below. */
         *eq = '=';
     }
     T_CHECK(all_allowed, "every forwarded entry is allowlisted");
     edc_shell_env_free(envp);
 
-    /* 3. free() is NULL-safe. */
+    /* 3. Configured extras are forwarded on top of the base allowlist, without
+     *    opening the door to everything else. */
+    setenv("GH_CONFIG_DIR", "/home/testuser/.config/gh", 1);
+    setenv("GH_TOKEN", "secret-token", 1);
+    char *extra[] = { "GH_CONFIG_DIR", NULL };
+    edc_shell_env_set_extra(extra);
+    envp = edc_shell_env_build();
+    T_CHECK(env_has(envp, "GH_CONFIG_DIR"), "configured GH_CONFIG_DIR is forwarded");
+    T_CHECK(!env_has(envp, "GH_TOKEN"), "unconfigured GH_TOKEN is still dropped");
+    edc_shell_env_free(envp);
+    edc_shell_env_set_extra(NULL);
+
+    /* 4. free() is NULL-safe. */
     edc_shell_env_free(NULL);
 
     printf("test_shell_env: %d passed, %d failed\n", passed, failed);

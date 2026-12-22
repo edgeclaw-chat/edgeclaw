@@ -748,6 +748,7 @@ void TestFoldedGroupShowsUnreadMarker(void)
         edc::TaskInfo t;
         t.task_id = "42";
         t.state = state;
+        t.has_output = true; // a background finish with output is what makes it unread
         t.is_active = false; // running in the background: finishing counts as unread
         g.tasks.push_back(std::move(t));
         snap->groups.push_back(std::move(g));
@@ -797,6 +798,7 @@ void TestUnreadBeatsCompletedGlyph(void)
         edc::TaskInfo bg;
         bg.task_id = "42";
         bg.state = s42;
+        bg.has_output = true;
         bg.is_active = false;
         g.tasks.push_back(std::move(bg));
         snap->groups.push_back(std::move(g));

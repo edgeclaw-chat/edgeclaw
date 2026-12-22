@@ -420,6 +420,31 @@ static void test_builtin_bodies(struct edc_config *cfg, struct edc_session_manag
         free(saved);
     }
 
+    TEST("`/sandbox add-env|rm-env` persists env passthrough through the dispatcher");
+    {
+        struct { const char *verb; const char *arg; } cases[] = {
+            {"add-env", NULL}, {"add-env", "GH_CONFIG_DIR"}, {"add-env", "BAD=NAME"},
+            {"rm-env", NULL},  {"rm-env", "GH_CONFIG_DIR"},
+        };
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+        {
+            struct edc_ast_cmd cmd;
+            memset(&cmd, 0, sizeof(cmd));
+            cmd.name = sdsnew("sandbox");
+            cmd.argc = cases[i].arg ? 2 : 1;
+            cmd.argv = calloc((size_t)cmd.argc, sizeof(sds));
+            cmd.argv[0] = sdsnew(cases[i].verb);
+            if (cases[i].arg)
+                cmd.argv[1] = sdsnew(cases[i].arg);
+            CHECK(edc_shell_handle_builtin(cfg, sm, (struct edc_reply_to){}, &cmd),
+                  "/sandbox add-env|rm-env is handled");
+            for (int j = 0; j < cmd.argc; j++)
+                sdsfree(cmd.argv[j]);
+            free(cmd.argv);
+            sdsfree(cmd.name);
+        }
+    }
+
     TEST("`/sandbox <unknown verb>` is handled but rejected with usage");
     {
         struct edc_ast_cmd cmd;

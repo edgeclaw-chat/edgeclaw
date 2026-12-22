@@ -580,15 +580,20 @@ static void ensure_sandbox(cJSON *conf, const char *edc_home, bool *changed)
     }
 
     {
+        /* An explicit deny_paths array is the user's authoritative decision: seed
+         * defaults ONLY when the key is missing or empty. Never re-add a default
+         * path the user deliberately removed (e.g. ~/.config/gh for git/gh access);
+         * otherwise /sandbox rm-deny and manual config edits silently fail on restart. */
         cJSON *deny = cJSON_GetObjectItem(sandbox, "deny_paths");
-        const bool seed = !deny || (cJSON_IsArray(deny) && cJSON_GetArraySize(deny) == 0);
-        if (!deny)
+        if (!deny || !cJSON_IsArray(deny))
         {
+            if (deny)
+                cJSON_DeleteItemFromObject(sandbox, "deny_paths");
             cJSON_AddItemToObject(sandbox, "deny_paths", cJSON_CreateArray());
             deny = cJSON_GetObjectItem(sandbox, "deny_paths");
             *changed = true;
         }
-        if (seed && cJSON_IsArray(deny))
+        if (cJSON_GetArraySize(deny) == 0)
         {
             sds *defaults = edc_config_default_deny_paths();
             for (int i = 0; defaults && defaults[i]; i++)
@@ -597,35 +602,19 @@ static void ensure_sandbox(cJSON *conf, const char *edc_home, bool *changed)
                 sdsfree(defaults[i]);
             }
             free(defaults);
-            if (cJSON_GetArraySize(deny) > 0)
-                *changed = true;
-        }
-
-        if (cJSON_IsArray(deny))
-        {
             sds *own = edc_config_own_secret_paths(edc_home);
             for (int i = 0; own && own[i]; i++)
             {
                 if (json_array_add_unique(deny, own[i]))
-                {
-                    log_info("config.json: denied the app's own secret '%s'", own[i]);
                     *changed = true;
-                }
                 sdsfree(own[i]);
             }
             free(own);
-
-            sds *appeared = edc_config_default_deny_paths();
-            for (int i = 0; appeared && appeared[i]; i++)
+            if (cJSON_GetArraySize(deny) > 0)
             {
-                if (json_array_add_unique(deny, appeared[i]))
-                {
-                    log_info("config.json: auto-denied credential path '%s'", appeared[i]);
-                    *changed = true;
-                }
-                sdsfree(appeared[i]);
+                *changed = true;
+                log_info("config.json: seeded default sandbox deny paths");
             }
-            free(appeared);
         }
     }
 

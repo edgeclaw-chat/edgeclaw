@@ -13,6 +13,7 @@
 #include "edc_tools_search.h"
 #include "edc_tools_shell.h"
 #include "edc_tools_todo.h"
+#include "edc_tool_search.h"
 #include "edc_tools_memory.h"
 #include "edc_task.h"
 #include "edc_session.h"
@@ -243,7 +244,7 @@ void edc_toolbox_register_defaults(struct edc_toolbox *tb)
     edc_tools_todo_register(tb);
     edc_tools_memory_register(tb);
     edc_tools_group_title_register(tb);
-
+    edc_tools_tool_search_register(tb);
 }
 
 static bool edc_tool_validate_params(const struct edc_tool *tool, cJSON *args, EdcError **error)

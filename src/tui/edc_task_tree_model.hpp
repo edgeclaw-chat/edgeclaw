@@ -18,6 +18,7 @@ class TaskTreeModel
         std::string task_id;
         std::string state;
         std::string end;
+        bool has_output = false;
         std::string prev_state;
         bool unread = false;
         bool is_leader = false;

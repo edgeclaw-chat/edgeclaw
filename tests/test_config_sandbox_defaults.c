@@ -473,6 +473,87 @@ int main(void)
         }
     }
 
+    /* ── 5. an explicit deny_paths is authoritative across reloads ────────── */
+    /* A user who removes a default (e.g. ~/.config/gh so gh can authenticate)
+     * must not have it silently re-added by the next startup's top-up. */
+    {
+        char marker[1024];
+        snprintf(marker, sizeof(marker), "%s/config.json", home); /* own secret, always denied */
+        struct edc_config *pre = edc_config_load(home);
+        T_CHECK(pre && has_path(pre->sandbox_deny_paths, marker),
+                "the marker default is present before removal (test is not vacuous)");
+        if (pre) edc_config_free(pre);
+        T_CHECK(edc_config_update_sandbox_path(home, marker, EDC_SANDBOX_PATH_DENY, false),
+                "remove a default deny entry explicitly");
+        T_CHECK(edc_init_env(home, false), "edc_init_env reloads the edited config");
+        struct edc_config *e = edc_config_load(home);
+        T_CHECK(e != NULL, "config reads back after the explicit removal");
+        if (e)
+        {
+            T_CHECK(!has_path(e->sandbox_deny_paths, marker),
+                    "the explicitly removed default is NOT re-added on reload");
+            edc_config_free(e);
+        }
+    }
+
+    /* ── 6. env_passthrough persists and rejects malformed names ─────────── */
+    {
+        struct edc_config *e = edc_config_load(home);
+        T_CHECK(e != NULL, "config loads before add-env");
+        sds msg = NULL;
+
+        T_CHECK(!edc_config_set_sandbox_env_passthrough(NULL, "GH_CONFIG_DIR", true, &msg) && msg,
+                "add-env refuses a NULL config with a message");
+        sdsfree(msg); msg = NULL;
+        T_CHECK(!edc_config_set_sandbox_env_passthrough(e, "BAD=NAME", true, &msg) && msg,
+                "add-env rejects '=' in a name with a message");
+        sdsfree(msg); msg = NULL;
+        T_CHECK(!edc_config_set_sandbox_env_passthrough(e, "BAD-NAME", true, &msg) && msg,
+                "add-env rejects '-' in a name with a message");
+        sdsfree(msg); msg = NULL;
+        T_CHECK(!edc_config_update_sandbox_env_passthrough(home, "", true),
+                "an empty env name is rejected");
+        T_CHECK(edc_config_update_sandbox_env_passthrough(home, "GH_CONFIG_DIR", false),
+                "removing an absent env name is harmless");
+
+        T_CHECK(edc_config_set_sandbox_env_passthrough(e, "GH_CONFIG_DIR", true, &msg) && msg == NULL,
+                "add-env persists GH_CONFIG_DIR");
+        T_CHECK(edc_config_set_sandbox_env_passthrough(e, "GH_CONFIG_DIR", true, &msg) && msg == NULL,
+                "re-adding an existing env name is a no-op");
+        T_CHECK(edc_config_update_sandbox_env_passthrough(home, "SSH_AUTH_SOCK", true),
+                "a second env name is persisted directly");
+        struct edc_config *e2 = edc_config_load(home);
+        T_CHECK(e2 != NULL, "config reads back with env_passthrough");
+        if (e2)
+        {
+            bool found = false, found2 = false;
+            for (int i = 0; e2->sandbox_env_passthrough && e2->sandbox_env_passthrough[i]; i++)
+            {
+                if (strcmp(e2->sandbox_env_passthrough[i], "GH_CONFIG_DIR") == 0) found = true;
+                if (strcmp(e2->sandbox_env_passthrough[i], "SSH_AUTH_SOCK") == 0) found2 = true;
+            }
+            T_CHECK(found && found2, "both env names are in sandbox_env_passthrough");
+            edc_config_free(e2);
+        }
+        T_CHECK(edc_config_set_sandbox_env_passthrough(e, "GH_CONFIG_DIR", false, &msg) && msg == NULL,
+                "rm-env removes GH_CONFIG_DIR from the live config");
+        T_CHECK(edc_config_update_sandbox_env_passthrough(home, "SSH_AUTH_SOCK", false),
+                "rm-env removes SSH_AUTH_SOCK from config.json");
+        e2 = edc_config_load(home);
+        if (e2)
+        {
+            bool found = false, found2 = false;
+            for (int i = 0; e2->sandbox_env_passthrough && e2->sandbox_env_passthrough[i]; i++)
+            {
+                if (strcmp(e2->sandbox_env_passthrough[i], "GH_CONFIG_DIR") == 0) found = true;
+                if (strcmp(e2->sandbox_env_passthrough[i], "SSH_AUTH_SOCK") == 0) found2 = true;
+            }
+            T_CHECK(!found && !found2, "removed names are gone from config.json");
+            edc_config_free(e2);
+        }
+        edc_config_free(e);
+    }
+
     /* Best-effort cleanup (the other config tests leave their home behind too). */
     char conf_path[sizeof(home) + 16];
     snprintf(conf_path, sizeof(conf_path), "%s/config.json", home);

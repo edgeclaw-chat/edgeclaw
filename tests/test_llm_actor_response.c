@@ -445,6 +445,82 @@ static void test_tool_call_arguments_are_parsed(void)
           o.tool_args);
 }
 
+/* A frozen sys0 or any other history/content can carry a half UTF-8 character (the MCP
+ * description 1000-byte truncation bug). The wire boundary must repair it so the provider
+ * never receives an invalid JSON body and answers 400. */
+static void test_wire_content_is_valid_utf8(void)
+{
+    TEST("wire: invalid UTF-8 in history content is repaired before sending");
+    const char *body =
+        "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},"
+        "\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}";
+    char raw[512];
+    tls_stub_response(raw, sizeof(raw), "200 OK", body);
+
+    struct edc_config cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.workspace = sdsnew(g_dir);
+    char api_url[256];
+    snprintf(api_url, sizeof(api_url), "https://localhost:%d/chat/completions", 0);
+    cfg.llm_api_conf.api_url = sdsnew(api_url);
+    cfg.llm_api_conf.api_key = sdsnew("test-key");
+    cfg.llm_api_conf.model = sdsnew("test-model");
+
+    /* Use the harness's stub and capture path directly. */
+    struct tls_stub stub;
+    if (tls_stub_start(&stub, g_cert, g_key, raw) != 0)
+    {
+        CHECK(false, "could not start the TLS stub");
+        return;
+    }
+    snprintf(api_url, sizeof(api_url), "https://localhost:%d/chat/completions", stub.port);
+    sdsfree(cfg.llm_api_conf.api_url);
+    cfg.llm_api_conf.api_url = sdsnew(api_url);
+
+    edc_actor_t *llm = edc_llm_actor_new(&cfg);
+    edc_actor_t *obs = edc_actor_new("llm-response-observer", observer_handler, NULL);
+    edc_actor_runner_t *runner = edc_actor_runner_new();
+    edc_actor_runner_add(runner, llm);
+    edc_actor_runner_add(runner, obs);
+    edc_actor_runner_start(runner);
+
+    cJSON *history = cJSON_CreateArray();
+    cJSON *sys = cJSON_CreateObject();
+    cJSON_AddStringToObject(sys, "role", "system");
+    cJSON_AddStringToObject(sys, "content", "bad\xe3\x80" "tail");
+    cJSON_AddItemToArray(history, sys);
+    struct edc_llm_actor_req *req = edc_llm_actor_req_new(history, NULL);
+    edc_actor_send(llm, edc_actor_msg_new(BC_ACTOR_MSG_LLM_REQUEST, obs, NULL, req,
+                                          (edc_actor_data_free_fn)edc_llm_actor_req_free));
+    uv_sleep(500);
+
+    edc_actor_runner_stop(runner);
+    edc_actor_runner_free(runner);
+    tls_stub_stop(&stub);
+    edc_actor_free(obs);
+    edc_llm_actor_free(llm);
+    sdsfree(cfg.workspace);
+    sdsfree(cfg.llm_api_conf.api_url);
+    sdsfree(cfg.llm_api_conf.api_key);
+    sdsfree(cfg.llm_api_conf.model);
+
+    const char *sep = strstr(tls_stub_last_request, "\r\n\r\n");
+    CHECK(sep != NULL, "the stub captured the HTTP request");
+    if (sep)
+    {
+        const char *body_start = sep + 4;
+        const char *c = strstr(body_start, "\"content\":\"bad");
+        CHECK(c != NULL, "the system message content is in the request body");
+        if (c)
+        {
+            c += strlen("\"content\":\"bad");
+            CHECK((unsigned char)*c == 0xef && (unsigned char)*(c + 1) == 0xbf &&
+                      (unsigned char)*(c + 2) == 0xbd,
+                  "the half UTF-8 sequence was replaced with U+FFFD");
+        }
+    }
+}
+
 int main(void)
 {
     printf("test_llm_actor_response\n");
@@ -480,6 +556,7 @@ int main(void)
     test_usage_total_is_reconstructed();
     test_cached_tokens_both_shapes();
     test_tool_call_arguments_are_parsed();
+    test_wire_content_is_valid_utf8();
 
     drop_dir();
     printf("\n=== 测试结果: %d passed, %d failed ===\n", g_passed, g_failed);

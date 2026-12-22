@@ -106,9 +106,12 @@ run a command from it. Start with `--no-mcp` to disable MCP for one run; set
 A server with `url` uses Streamable HTTP; one with `command` uses stdio (relative paths resolve
 against the session's working directory). `$VAR` / `${VAR}` in any string are expanded from the
 process environment; an unset variable fails that server with a clear error. Each tool appears
-as `mcp__<server>__<tool>` and is **deferred** by default (named in the prompt, no schema in the
-`tools` field unless you set `"exposure": "direct"`). Use `/mcp` to see connection state and
-reconnect/disable/enable a server.
+as `mcp__<server>__<tool>` and is **deferred** by default (no schema in the `tools` field unless
+you set `"exposure": "direct"`). Deferred tools are listed in the system prompt's `<tools>`
+section under a 4KB budget: every name is shown, descriptions are bounded and cut only on a
+UTF-8 character boundary, and `tool_search` (BM25 over names and descriptions) discovers the
+ones whose description was omitted — call it to get exact names, then invoke them by name.
+Use `/mcp` to see connection state and reconnect/disable/enable a server.
 
 Two operational notes: a stdio command's executable and script must sit on sandbox-allowed
 paths (add them with `/sandbox add-ro` / `add-rw` if they live outside your HOME and the system
@@ -668,7 +671,9 @@ splits words, and nothing is expanded (no `$VAR`, globs or backticks):
 | `/sandbox add-rw <dir>` | Make a path read-write (it leaves the ro/deny lists) |
 | `/sandbox rm-rw <dir>` | Drop a read-write path |
 | `/sandbox add-deny <dir\|file>` | Mask a directory or a single file (wins over ro/rw; e.g. `~/.ssh`, `~/.secrets.env`) |
-| `/sandbox rm-deny <dir\|file>` | Unmask a directory or file |
+| `/sandbox rm-deny <dir\|file>` | Unmask a directory or file. An explicit `deny_paths` is authoritative: defaults are seeded only when the list is missing or empty, so a removed default stays removed across restarts |
+| `/sandbox add-env <NAME>` | Forward an extra environment variable to sandboxed subprocesses (`exec_shell` and stdio MCP servers), persisted in `config.json` (`sandbox.env_passthrough`); names must be `[A-Za-z0-9_]+` |
+| `/sandbox rm-env <NAME>` | Stop forwarding an extra environment variable (persisted) |
 | `/shell [on\|off]` | Turn the shell-like input syntax on or off (on by default; persisted; `/shell` alone reports the state) |
 | `/theme [list]` | List installed vim colorschemes in `~/.edgeclaw/colors/` and show the active one |
 | `/theme use <name>` | Apply an installed colorscheme immediately (no restart; persisted to `config.json`) |
@@ -749,6 +754,7 @@ and a missing value is a usage error.
 | `/group list [--all]` | List groups of the session (`--all` includes archived ones) |
 | `/group info [id]` | A group's context / fold numbers (window, the fold line, how far it is, epoch, failures, fold in flight); no id = the foreground group |
 | `/group files [id]` | The files the group's **folded** work read / modified. A snapshot written when a fold lands, not a live view: later edits are not reflected and `exec_shell` calls (`sed -i`, `cat`, `git checkout`) are never tracked |
+| `/group memo [id]` | Show a group's folded memory (the L1 summary a fold left behind), read from the database. No id = the foreground group; an archived group's memory is still readable by id. Read-only |
 | `/group history <id>` | The whole group's history, one block per member |
 | `/group fold [id] [focus]` | Fold the group now, ignoring the trigger; no id = the foreground group |
 | `/group archive <id> [--force] [--no-harvest] [--curate]` | Retire a group out of the sidebar; keeps its knowledge (see below) |

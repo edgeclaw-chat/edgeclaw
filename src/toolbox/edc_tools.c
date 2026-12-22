@@ -105,6 +105,12 @@ void edc_tool_set_exposure(struct edc_tool *tool, uint8_t exposure)
         tool->exposure = exposure;
 }
 
+void edc_tool_set_searchable(struct edc_tool *tool, bool searchable)
+{
+    if (tool)
+        tool->searchable = searchable;
+}
+
 void edc_tool_set_owner(struct edc_tool *tool, const char *owner)
 {
     if (!tool)
