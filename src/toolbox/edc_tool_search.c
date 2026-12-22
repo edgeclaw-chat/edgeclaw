@@ -156,6 +156,25 @@ static double idf(int df, int n_docs)
     return log(1.0 + (double)(n_docs - df + 0.5) / (double)(df + 0.5));
 }
 
+/* Portable case-insensitive substring test: strcasestr is a GNU/BSD extension
+ * missing from MSVC and musl libc. Names in this catalog are ASCII. */
+static bool name_contains_ci(const char *haystack, const char *needle)
+{
+    size_t n = strlen(needle);
+    if (n == 0)
+        return true;
+    for (const char *p = haystack; *p; p++)
+    {
+        size_t i = 0;
+        while (i < n && (unsigned char)tolower((unsigned char)p[i]) ==
+                            (unsigned char)tolower((unsigned char)needle[i]))
+            i++;
+        if (i == n)
+            return true;
+    }
+    return false;
+}
+
 struct search_doc
 {
     const struct edc_tool *tool;
@@ -259,7 +278,7 @@ sds edc_tool_search_query(struct edc_toolbox *tb, const char *query, size_t limi
     for (int di = 0; di < n; di++)
     {
         const char *name = docs[di].tool->name;
-        if (strcasestr(name, query))
+        if (name_contains_ci(name, query))
             docs[di].score += 10.0;
         if (strncmp(name, query, strlen(query)) == 0)
             docs[di].score += 5.0;

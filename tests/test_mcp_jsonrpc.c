@@ -231,7 +231,7 @@ static void test_sanitize_and_signature()
      * loop produced trailing half-sequences (e3 80, e4 b8, e6) and made providers
      * reject the whole request with HTTP 400. */
     char *cjk = NULL;
-    size_t cjk_len = 400;
+    size_t cjk_len = 399; /* 133 complete 3-byte characters, no partial tail */
     cjk = malloc(cjk_len + 1);
     for (size_t i = 0; i < cjk_len; i += 3)
     {

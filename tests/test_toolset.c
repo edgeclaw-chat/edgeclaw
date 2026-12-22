@@ -1210,6 +1210,66 @@ static void test_deferred_catalog_budget_and_discovery(void)
     edc_toolbox_free(tb);
 }
 
+/* Drive the registered tool_search tool through the real toolbox exec path: missing
+ * query is a hard error, a normal query returns matching deferred names, and a query
+ * with no match returns the "(none)" hint. */
+struct search_capture
+{
+    sds result;
+    EdcError *error;
+    int calls;
+};
+
+static void tool_search_cb(struct edc_toolbox_call_ctx *ctx, sds result, EdcError *error)
+{
+    struct search_capture *c = (struct search_capture *)ctx->priv;
+    c->calls++;
+    c->result = result ? sdsdup(result) : NULL;
+    c->error = error;
+}
+
+static void test_tool_search_exec(void)
+{
+    TEST("tool_search: registered tool validates its query and returns matches");
+    struct edc_toolbox *tb = bare_toolbox();
+    edc_tools_tool_search_register(tb);
+    add_tool(tb, "mcp__docs__search_notes", EDC_TOOL_SCOPE_NORMAL, EDC_TOOL_EXPOSURE_DEFERRED);
+    struct edc_tool *t = NULL;
+    HASH_FIND_STR(tb->tools, "mcp__docs__search_notes", t);
+    edc_tool_set_searchable(t, true);
+    edc_tool_set_snippet(t, "Search notes and documents");
+
+    struct search_capture c = {0};
+    struct edc_toolbox_call_ctx *ctx = edc_toolbox_call_ctx_new(tb, edc_channel_adapter, NULL, NULL, &c);
+    cJSON *args = cJSON_Parse("{}");
+    edc_toolbox_exec(ctx, "tool_search", args, tool_search_cb);
+    CHECK(c.calls == 1 && c.error != NULL, "missing query is refused");
+    cJSON_Delete(args);
+    if (c.error) edc_error_free(c.error);
+    if (c.result) sdsfree(c.result);
+    memset(&c, 0, sizeof(c));
+
+    args = cJSON_Parse("{\"query\":\"search notes\",\"limit\":3}");
+    edc_toolbox_exec(ctx, "tool_search", args, tool_search_cb);
+    CHECK(c.calls == 1 && c.error == NULL && c.result &&
+              strstr(c.result, "mcp__docs__search_notes") != NULL,
+          "a matching query returns the deferred tool name: %s", c.result ? c.result : "(null)");
+    cJSON_Delete(args);
+    if (c.error) edc_error_free(c.error);
+    if (c.result) sdsfree(c.result);
+    memset(&c, 0, sizeof(c));
+
+    args = cJSON_Parse("{\"query\":\"zzzznotfound\"}");
+    edc_toolbox_exec(ctx, "tool_search", args, tool_search_cb);
+    CHECK(c.calls == 1 && c.error == NULL && c.result && strstr(c.result, "(none)") != NULL,
+          "a non-matching query returns the no-match hint");
+    cJSON_Delete(args);
+    if (c.error) edc_error_free(c.error);
+    if (c.result) sdsfree(c.result);
+    edc_toolbox_call_ctx_free(ctx);
+    edc_toolbox_free(tb);
+}
+
 int main(void)
 {
     log_info("test_toolset: the declaration set (sorted, scope-filtered, replayable)");
@@ -1238,6 +1298,7 @@ int main(void)
     test_note_change_removal_rewrites_the_field();
     test_notices_survive_a_history_rebuild();
     test_deferred_catalog_budget_and_discovery();
+    test_tool_search_exec();
 
     log_info("test_toolset: %d passed, %d failed", test_passed, test_failed);
     return test_failed == 0 ? 0 : 1;
