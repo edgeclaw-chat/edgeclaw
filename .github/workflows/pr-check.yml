@@ -46,7 +46,7 @@ jobs:
             bazel_target: //src/tui:edgeclaw
             package_target: //:edgeclaw
           - target: edgeclaw_aarch64_macos
-            runner: macos-15
+            runner: macos-14
             platform: //:aarch64_macos
             platform_flags: --platforms=//:aarch64_macos
             bazel_target: //src/tui:edgeclaw
