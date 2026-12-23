@@ -1046,10 +1046,13 @@ static void test_group_title_task_and_periodic_reminder(void)
         CHECK(g_req != NULL && g_req->max_tokens == EDC_GROUP_TITLE_MAX_TOKENS,
               "one-shot title task has the reasoning-safe token budget");
         CHECK(g_req != NULL && g_req->tools == NULL, "one-shot title task declares no tools");
-        CHECK(g_req != NULL && g_req->history != NULL &&
-                  strstr(cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetArrayItem(g_req->history, 0),
-                                                                  "content")) ?: "",
-                         "DATA to describe") != NULL,
+        const char *title_prompt = NULL;
+        if (g_req && g_req->history)
+        {
+            cJSON *first = cJSON_GetArrayItem(g_req->history, 0);
+            title_prompt = cJSON_GetStringValue(cJSON_GetObjectItem(first, "content"));
+        }
+        CHECK(title_prompt && strstr(title_prompt, "DATA to describe") != NULL,
               "one-shot title task uses the DATA-wrapped naming prompt");
         edc_task_free(tt);
     }

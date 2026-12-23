@@ -1700,6 +1700,15 @@ cc_test(
 )
 
 cc_test(
+    name = "test_config_group_title_reminder",
+    srcs = ["test_config_group_title_reminder.c", "test_ws.h", "test_fs_util.h"],
+    deps = [
+        "//src/common:common",
+    ],
+    linkopts = LINK_OPTS,
+)
+
+cc_test(
     name = "test_sandbox_helper",
     srcs = ["test_sandbox_helper.c", "test_ws.h", "test_fs_util.h"],
     # Must run OUTSIDE bazel's own sandbox: on macOS the test asserts that the

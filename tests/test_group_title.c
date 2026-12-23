@@ -300,6 +300,15 @@ static void test_first_turn_prompt_and_reminder(void)
     tt->sink = EDC_SINK_GROUP_TITLE;
     tt->sink_group = g;
     CHECK(!edc_group_title_deliver(NULL, "Some Topic"), "NULL task is refused");
+    CHECK(!edc_group_title_deliver(tt, "   "), "empty output is refused");
+    CHECK(g->title_failures == 1, "empty delivery bumps the failure counter");
+    CHECK(edc_group_title_set(g, "Existing title"), "land a title first");
+    g->title_updated_at = 0;
+    CHECK(edc_group_title_deliver(tt, "Release runner fix"), "deliver can still land on a titled group");
+    edc_group_title_set(g, NULL); /* no-op guard */
+    edc_task_group_free(g);
+    g = new_group("deliver2");
+    tt->sink_group = g;
     CHECK(edc_group_title_deliver(tt, "  \"Release runner fix\"  "), "deliver sanitizes and lands the title");
     CHECK(strcmp(g->title, "Release runner fix") == 0, "the landed title is the sanitized label");
     CHECK(g->title_failures == 0, "a successful delivery resets failure count");
