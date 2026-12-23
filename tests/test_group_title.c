@@ -249,6 +249,11 @@ static void test_first_turn_prompt_and_reminder(void)
     CHECK(strstr(edc_group_title_system_prompt(), "DATA to describe") != NULL,
           "the system prompt treats the user request as data");
     sdsfree(prompt);
+    prompt = edc_group_title_build_prompt("  !>@@  fix runner ");
+    CHECK(prompt && strstr(prompt, "User request: \"fix runner \"") != NULL,
+          "leading whitespace and multiple sigils are stripped");
+    sdsfree(prompt);
+    CHECK(!edc_group_title_due(NULL, NULL), "due() refuses NULL group/session");
 
     /* Periodic reminder paces every EDC_GROUP_TITLE_REMIND_GAP requests, like the todo reminder. */
     struct edc_task_group *g = new_group("remind");
@@ -393,6 +398,8 @@ static void test_title_task_start_and_try(void)
     struct edc_service *svc = edc_service_find(sched, "title-scan");
     CHECK(svc != NULL && svc->interval_ms == 15 * 1000, "title-scan service registered at 15s");
     edc_services_pump(sched, 15000); /* fires title-scan; no due group now (one task pending) */
+    sm->sessions[1] = NULL; /* exercises the NULL-session guard in try() */
+    sm->session_count = 2;
 
     edc_scheduler_free(sched);
     edc_session_free(sess);
