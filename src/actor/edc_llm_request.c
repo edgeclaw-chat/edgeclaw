@@ -305,7 +305,8 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
                 cJSON_AddItemToArray(req->tail_parts, todo);
             }
         }
-        if (!is_memory_sink && task->group && edc_group_title_remind_due(task->group))
+        if (!is_memory_sink && task->group && sched->config && sched->config->group_title_reminder &&
+            edc_group_title_remind_due(task->group))
         {
             cJSON *title = edc_group_title_make_reminder(task->group);
             if (title)

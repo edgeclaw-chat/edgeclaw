@@ -157,7 +157,8 @@ static void test_inject(void)
     m = cJSON_GetArrayItem(msgs, 0);
     content = cJSON_GetStringValue(cJSON_GetObjectItem(m, "content"));
     CHECK(content && strstr(content, "Debug camera rotation") == NULL, "the current title is NOT repeated in the hint");
-    CHECK(content && strstr(content, "substantially different") != NULL, "the hint gates renames on a topic shift");
+    CHECK(content && strstr(content, "CURRENT central topic") != NULL,
+          "the hint asks for the current central topic, not just a major topic shift");
     CHECK(content && strstr(content, "group_title_update") != NULL, "the hint still names the update tool");
     cJSON_Delete(msgs);
 

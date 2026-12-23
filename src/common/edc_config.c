@@ -662,6 +662,13 @@ struct edc_config *edc_config_load(const char *edc_home)
     if (memo_extract && cJSON_IsBool(memo_extract))
         config->memo_extract = cJSON_IsTrue(memo_extract);
 
+    /* Periodic group-title topic reminders are OFF by default; first-turn deterministic
+     * naming and the group_title_update tool still work. */
+    config->group_title_reminder = false;
+    cJSON *title_reminder = cJSON_GetObjectItem(conf, "group_title_reminder");
+    if (title_reminder && cJSON_IsBool(title_reminder))
+        config->group_title_reminder = cJSON_IsTrue(title_reminder);
+
     config->update_check = true;
     cJSON *update_check = cJSON_GetObjectItem(conf, "update_check");
     if (update_check && cJSON_IsBool(update_check))

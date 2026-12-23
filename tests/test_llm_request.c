@@ -1054,10 +1054,28 @@ static void test_group_title_task_and_periodic_reminder(void)
         edc_task_free(tt);
     }
 
-    /* Titled group: reminder fires once every EDC_GROUP_TITLE_REMIND_GAP requests. */
+    /* Titled group: periodic reminder is OFF by default; when enabled, it fires once every
+     * EDC_GROUP_TITLE_REMIND_GAP requests. */
     if (leader)
     {
         CHECK(edc_group_title_set(g, "Build runner fix"), "land a title on the group");
+        bool saw_default = false;
+        for (int i = 0; i < EDC_GROUP_TITLE_REMIND_GAP; i++)
+        {
+            edc_llm_request_send(h.sched, leader, NULL, NULL, h.llm_actor, NULL);
+            pump(&h);
+            if (g_req && g_req->tail_parts)
+                for (int j = 0; j < cJSON_GetArraySize(g_req->tail_parts); j++)
+                {
+                    const char *body = cJSON_GetStringValue(
+                        cJSON_GetObjectItem(cJSON_GetArrayItem(g_req->tail_parts, j), "content"));
+                    if (body && strstr(body, "Group topic label") != NULL) saw_default = true;
+                }
+        }
+        CHECK(!saw_default, "periodic title reminder is OFF by default");
+
+        h.cfg->group_title_reminder = true;
+        g->title_remind_gap = 0;
         bool saw = false;
         for (int i = 0; i < EDC_GROUP_TITLE_REMIND_GAP; i++)
         {

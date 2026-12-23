@@ -63,9 +63,11 @@ static const char *kGroupTitleHintUntitled =
  * title value so a rename does not churn the cache. */
 static const char *kGroupTitleHintTitled =
     "<group-title>\n"
-    "This group already has a title (shown in the Group Memory section). If the conversation has "
-    "shifted to a substantially different topic, call `group_title_update` with a new short title "
-    "(at most 8 words). Otherwise keep it as is — do not rename on every reply.\n"
+    "This group already has a title (shown in the Group Memory section). The title should reflect "
+    "the CURRENT central topic of the discussion, not just the first message. When the focus has "
+    "moved on and the existing label no longer describes what the group is now about, call "
+    "`group_title_update` with a new short summary label (at most 8 words / ~40 characters) in "
+    "your own words; do not copy or echo the user's message. When it still fits, keep it as is.\n"
     "</group-title>";
 
 /* Baked section markers. The current topic is stored INSIDE the group-memory body with these
@@ -79,10 +81,11 @@ sds edc_group_title_section(const char *title)
     sds out = sdscatprintf(sdsempty(), "%sCurrent discussion topic: \"%s\"\n", kTitleSectionOpen,
                            title ? title : "");
     out = sdscat(out,
-                 "This is the current topic of this chat group -- a short label for what has been "
-                 "discussed so far (the summary below holds the detail). If the conversation shifts "
-                 "to a substantially different topic, call the `group_title_update` tool with a new "
-                 "short title (at most 8 words); otherwise keep it as is.\n");
+                 "This is the current central topic of this chat group -- a short label for what "
+                 "the discussion is about now (the summary below holds the detail). When the "
+                 "focus moves on and this label no longer reflects the current discussion, call "
+                 "the `group_title_update` tool with a new short summary label (at most 8 words / "
+                 "~40 characters) in your own words; otherwise keep it as is.\n");
     return sdscat(out, kTitleSectionClose);
 }
 
@@ -349,10 +352,11 @@ void edc_group_title_note_failure(struct edc_task_group *group)
 static const char *kGroupTitleReminder =
     "<system-reminder>\n"
     "## Group topic label\n"
-    "If the conversation has shifted to a substantially different topic from the label in "
-    "<group-title-section>, call `group_title_update` with a new short summary (at most 8 words / "
-    "~40 characters) in your own words. Do NOT copy or echo the user's message. Otherwise keep the "
-    "label as is — do not rename on every reply.\n"
+    "The group title should reflect the CURRENT central topic of the discussion. If the label in "
+    "<group-title-section> no longer describes what the group is now about, call "
+    "`group_title_update` with a new short summary (at most 8 words / ~40 characters) in your own "
+    "words. Do NOT copy or echo the user's message. Otherwise keep the label as is — do not rename "
+    "on every reply.\n"
     "</system-reminder>";
 
 bool edc_group_title_remind_due(struct edc_task_group *group)
