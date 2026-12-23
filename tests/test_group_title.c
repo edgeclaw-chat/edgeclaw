@@ -334,6 +334,7 @@ static void test_first_turn_prompt_and_reminder(void)
  * input is the DATA-wrapped leader prompt. */
 #include "edc_config.h"
 #include "edc_scheduler.h"
+#include "edc_service.h"
 #include "edc_state_store.h"
 #include "edc_turn.h"
 #include <signal.h>
@@ -380,6 +381,18 @@ static void test_title_task_start_and_try(void)
     CHECK(!edc_group_title_try(sched, sm, NULL), "try() is a no-op once a title task is pending");
     CHECK(!edc_group_title_start(NULL, sess, g), "start() refuses NULL scheduler");
     CHECK(!edc_group_title_try(NULL, sm, NULL), "try() refuses NULL scheduler");
+    CHECK(!edc_group_title_start(sched, sess, NULL), "start() refuses NULL group");
+    CHECK(strcmp(edc_task_sink_name(EDC_SINK_GROUP_TITLE), "GROUP_TITLE") == 0,
+          "GROUP_TITLE sink is named");
+    CHECK(edc_task_classify_sink("GROUP_TITLE") == EDC_SINK_GROUP_TITLE,
+          "GROUP_TITLE sink is classified");
+
+    /* The 15s title-scan service is registered and fires on its tick. */
+    sched->sessions = sm;
+    edc_scheduler_services_start(sched);
+    struct edc_service *svc = edc_service_find(sched, "title-scan");
+    CHECK(svc != NULL && svc->interval_ms == 15 * 1000, "title-scan service registered at 15s");
+    edc_services_pump(sched, 15000); /* fires title-scan; no due group now (one task pending) */
 
     edc_scheduler_free(sched);
     edc_session_free(sess);
