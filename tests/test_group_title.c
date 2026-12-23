@@ -308,6 +308,63 @@ static void test_first_turn_prompt_and_reminder(void)
     edc_task_group_free(g);
 }
 
+
+/* Full scheduler-backed start/try path: the title task is a real system task whose
+ * input is the DATA-wrapped leader prompt. */
+#include "edc_config.h"
+#include "edc_scheduler.h"
+#include "edc_state_store.h"
+#include "edc_turn.h"
+#include <signal.h>
+volatile sig_atomic_t _run_loop = 1;
+
+static void test_title_task_start_and_try(void)
+{
+    printf("\n── start()/try(): title task is spawned through the scheduler ──\n");
+    edc_test_workspace();
+    struct edc_config *cfg = g_new0(struct edc_config, 1);
+    cfg->workspace = sdsnew(edc_test_workspace());
+    struct edc_session *sess = edc_session_new(cfg, edc_test_session_id("title-sess"), "Title");
+    struct edc_scheduler *sched = edc_scheduler_new(cfg);
+    struct edc_session_manager *sm = g_new0(struct edc_session_manager, 1);
+    sm->sessions = g_new0(struct edc_session *, 1);
+    sm->sessions[0] = sess;
+    sm->session_count = 1;
+    sched->sessions = sm;
+
+    struct edc_task *leader = edc_task_new(edc_test_id("title-leader"), sess->session_id,
+                                           edc_test_id("title-leader"), "leader", edc_channel_adapter);
+    struct edc_task_group *g = edc_task_group_new(leader);
+    edc_session_add_group(sess, g);
+    leader->raw_input = sdsnew("+Fix the macOS build runner label");
+    edc_task_await_exec(leader);
+    edc_task_mark_completed(leader);
+    leader->completion_seq = 1;
+
+    CHECK(edc_group_title_due(g, sess), "the completed user group is due");
+    struct edc_session *picked = NULL;
+    CHECK(edc_group_title_try(sched, sm, &picked), "try() starts one title task");
+    CHECK(picked == sess, "try() reports the session whose group was titled");
+    struct edc_task_group *sysg = edc_session_find_system_group(sess);
+    struct edc_task *tt = sysg ? sysg->leader : NULL;
+    CHECK(tt != NULL && tt->sink == EDC_SINK_GROUP_TITLE && tt->sink_group == g,
+          "the spawned task has sink GROUP_TITLE and points at the group");
+    if (tt && tt->active_turn && tt->active_turn->msg_count > 0)
+    {
+        cJSON *m = edc_turn_msg_at(tt->active_turn, 0);
+        const char *content = cJSON_GetStringValue(cJSON_GetObjectItem(m, "content"));
+        CHECK(content && strstr(content, "User request: \"Fix the macOS build runner label\"") != NULL,
+              "the attached prompt quotes the stripped leader input as DATA");
+    }
+    CHECK(!edc_group_title_try(sched, sm, NULL), "try() is a no-op once a title task is pending");
+    CHECK(!edc_group_title_start(NULL, sess, g), "start() refuses NULL scheduler");
+    CHECK(!edc_group_title_try(NULL, sm, NULL), "try() refuses NULL scheduler");
+
+    edc_scheduler_free(sched);
+    edc_session_free(sess);
+    edc_config_free(cfg);
+}
+
 int main(void)
 {
     edc_test_workspace();
@@ -316,6 +373,7 @@ int main(void)
     test_inject();
     test_section_and_bake();
     test_first_turn_prompt_and_reminder();
+    test_title_task_start_and_try();
     printf("\ngroup title: %s\n", g_failed == 0 ? "PASS" : "FAIL");
     return g_failed == 0 ? 0 : 1;
 }
