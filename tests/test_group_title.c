@@ -304,6 +304,17 @@ static void test_first_turn_prompt_and_reminder(void)
     CHECK(g->title_failures == 0, "a successful delivery resets failure count");
     edc_group_title_note_failure(g);
     CHECK(g->title_failures == 1, "note_failure increments the counter");
+    tt->sink = EDC_SINK_CHANNEL;
+    CHECK(!edc_group_title_deliver(tt, "Other Topic"), "deliver refuses a non-title sink");
+    tt->sink = EDC_SINK_GROUP_TITLE;
+    tt->sink_group = NULL;
+    CHECK(!edc_group_title_deliver(tt, "Other Topic"), "deliver refuses a task with no sink_group");
+    tt->sink_group = g;
+    CHECK(!edc_group_title_deliver(tt, "   "), "deliver with empty content fails and bumps failures");
+    CHECK(g->title_failures == 2, "failed delivery bumps title_failures");
+    edc_group_title_note_failure(NULL); /* no crash */
+    edc_group_title_note_failure(g);
+    CHECK(g->title_failures >= EDC_GROUP_TITLE_MAX_FAILURES, "title_failures reaches the cap");
     edc_task_free(tt);
     edc_task_group_free(g);
 }
