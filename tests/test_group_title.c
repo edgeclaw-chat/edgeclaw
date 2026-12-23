@@ -354,7 +354,7 @@ static void test_title_task_start_and_try(void)
     struct edc_session *sess = edc_session_new(cfg, edc_test_session_id("title-sess"), "Title");
     struct edc_scheduler *sched = edc_scheduler_new(cfg);
     struct edc_session_manager *sm = g_new0(struct edc_session_manager, 1);
-    sm->sessions = g_new0(struct edc_session *, 1);
+    sm->sessions = g_new0(struct edc_session *, 2);
     sm->sessions[0] = sess;
     sm->session_count = 1;
     sched->sessions = sm;
