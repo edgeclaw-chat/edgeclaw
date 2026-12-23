@@ -53,6 +53,7 @@ typedef enum
     EDC_SINK_CHANNEL,
     EDC_SINK_GROUP_MEMORY,
     EDC_SINK_SESSION_MEMORY,
+    EDC_SINK_GROUP_TITLE,
 } edc_sink;
 
 extern const char *edc_task_sink_name(edc_sink sink);

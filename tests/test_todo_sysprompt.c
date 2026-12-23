@@ -741,7 +741,8 @@ static void test_group_title_in_memory_prefix(void)
         C(strstr(content, "Debug camera preview rotation") != NULL, "current title is in the Group Memory prefix");
         C(strstr(content, "MEM-SUMMARY") != NULL, "summary body still present");
         C(strstr(content, "group_title_update") != NULL, "prefix explains how to rename on a topic shift");
-        C(strstr(content, "substantially different") != NULL, "prefix gates renames on a substantial shift");
+        C(strstr(content, "current central topic") != NULL,
+          "prefix asks for the current central topic, not just a major shift");
         C(strstr(content, "topic") != NULL, "prefix names the title as the group's discussion topic");
         /* The title section comes BEFORE the mutable summary body. */
         C(strstr(content, "Debug camera preview rotation") < strstr(content, "MEM-SUMMARY"),

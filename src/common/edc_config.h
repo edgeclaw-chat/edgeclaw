@@ -77,6 +77,7 @@ struct edc_config
     bool services_enabled;
     bool task_reaper;
     bool memo_extract;
+    bool group_title_reminder;
     bool update_check;
     bool mcp_enabled;
     bool update_allow_pre;

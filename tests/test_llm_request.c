@@ -1024,6 +1024,81 @@ static void test_group_title_hint_in_request(void)
     harness_down(&h);
 }
 
+
+/* The one-shot title task uses the dedicated naming system prompt, no tools, and
+ * EDC_GROUP_TITLE_MAX_TOKENS; the periodic topic-shift reminder lands in tail_parts
+ * after 10 normal requests for a titled group (like the todo reminder). */
+static void test_group_title_task_and_periodic_reminder(void)
+{
+    struct harness h;
+    harness_up(&h);
+    struct edc_task *leader = NULL;
+    struct edc_task_group *g = make_group(&h, &leader, edc_test_session_id("sess-title-task"));
+    if (leader)
+    {
+        attach_turn(&h, leader, "name this group");
+        struct edc_task *tt = edc_task_new(edc_test_id("tt"), edc_test_session_id("sess-title-task"),
+                                           g->group_id, "title group", edc_channel_adapter);
+        tt->sink = EDC_SINK_GROUP_TITLE;
+        tt->sink_group = g;
+        edc_llm_request_send(h.sched, tt, NULL, NULL, h.llm_actor, NULL);
+        pump(&h);
+        CHECK(g_req != NULL && g_req->max_tokens == EDC_GROUP_TITLE_MAX_TOKENS,
+              "one-shot title task has the reasoning-safe token budget");
+        CHECK(g_req != NULL && g_req->tools == NULL, "one-shot title task declares no tools");
+        const char *title_prompt = NULL;
+        if (g_req && g_req->history)
+        {
+            cJSON *first = cJSON_GetArrayItem(g_req->history, 0);
+            title_prompt = cJSON_GetStringValue(cJSON_GetObjectItem(first, "content"));
+        }
+        CHECK(title_prompt && strstr(title_prompt, "DATA to describe") != NULL,
+              "one-shot title task uses the DATA-wrapped naming prompt");
+        edc_task_free(tt);
+    }
+
+    /* Titled group: periodic reminder is OFF by default; when enabled, it fires once every
+     * EDC_GROUP_TITLE_REMIND_GAP requests. */
+    if (leader)
+    {
+        CHECK(edc_group_title_set(g, "Build runner fix"), "land a title on the group");
+        bool saw_default = false;
+        for (int i = 0; i < EDC_GROUP_TITLE_REMIND_GAP; i++)
+        {
+            edc_llm_request_send(h.sched, leader, NULL, NULL, h.llm_actor, NULL);
+            pump(&h);
+            if (g_req && g_req->tail_parts)
+                for (int j = 0; j < cJSON_GetArraySize(g_req->tail_parts); j++)
+                {
+                    const char *body = cJSON_GetStringValue(
+                        cJSON_GetObjectItem(cJSON_GetArrayItem(g_req->tail_parts, j), "content"));
+                    if (body && strstr(body, "Group topic label") != NULL) saw_default = true;
+                }
+        }
+        CHECK(!saw_default, "periodic title reminder is OFF by default");
+
+        h.cfg->group_title_reminder = true;
+        g->title_remind_gap = 0;
+        bool saw = false;
+        for (int i = 0; i < EDC_GROUP_TITLE_REMIND_GAP; i++)
+        {
+            edc_llm_request_send(h.sched, leader, NULL, NULL, h.llm_actor, NULL);
+            pump(&h);
+            if (g_req && g_req->tail_parts)
+            {
+                for (int j = 0; j < cJSON_GetArraySize(g_req->tail_parts); j++)
+                {
+                    const char *body = cJSON_GetStringValue(
+                        cJSON_GetObjectItem(cJSON_GetArrayItem(g_req->tail_parts, j), "content"));
+                    if (body && strstr(body, "Group topic label") != NULL) saw = true;
+                }
+            }
+        }
+        CHECK(saw, "periodic topic-shift reminder is injected in tail_parts");
+    }
+    harness_down(&h);
+}
+
 /* ══════════════════════════════════════════════════════════════
  *  Case 4: 折叠请求是**自足**的 (折叠说明 + 折叠 prompt, 别无他物)
  *  ══════════════════════════════════════════════════════════════ */
@@ -1342,6 +1417,7 @@ int main(void)
     test_summary_request_is_capped();
     test_extract_summary_request_has_no_tools();
     test_group_title_hint_in_request();
+    test_group_title_task_and_periodic_reminder();
     test_fold_request_is_self_contained();
     test_tool_only_turn_reaches_the_next_request();
     test_no_tool_message_without_its_assistant();

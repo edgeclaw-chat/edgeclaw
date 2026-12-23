@@ -194,7 +194,7 @@ static struct edc_advance_result exec_done(struct edc_executor *ex, struct edc_t
 
     if (e->reason == EDC_REASON_TOOL_CALL)
     {
-        if (task->sink == EDC_SINK_GROUP_MEMORY ||
+        if (task->sink == EDC_SINK_GROUP_MEMORY || task->sink == EDC_SINK_GROUP_TITLE ||
             task->memo_kind == EDC_MEMO_KIND_EXTRACT_SUMMARY)
         {
             task->current_request_id = NULL;

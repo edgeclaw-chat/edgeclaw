@@ -101,6 +101,8 @@ const char *edc_task_sink_name(edc_sink sink)
         return "GROUP_MEMORY";
     case EDC_SINK_SESSION_MEMORY:
         return "SESSION_MEMORY";
+    case EDC_SINK_GROUP_TITLE:
+        return "GROUP_TITLE";
     }
     return "CHANNEL";
 }
@@ -113,6 +115,8 @@ edc_sink edc_task_classify_sink(const char *name)
         return EDC_SINK_GROUP_MEMORY;
     if (strcmp(name, "SESSION_MEMORY") == 0)
         return EDC_SINK_SESSION_MEMORY;
+    if (strcmp(name, "GROUP_TITLE") == 0)
+        return EDC_SINK_GROUP_TITLE;
     return EDC_SINK_CHANNEL;
 }
 
@@ -1703,7 +1707,8 @@ void edc_task_set_completion_seq(struct edc_task *task, uint32_t seq)
 
 bool edc_task_is_memory_sink(const struct edc_task *task)
 {
-    return task && (task->sink == EDC_SINK_GROUP_MEMORY || task->sink == EDC_SINK_SESSION_MEMORY);
+    return task && (task->sink == EDC_SINK_GROUP_MEMORY || task->sink == EDC_SINK_SESSION_MEMORY ||
+                    task->sink == EDC_SINK_GROUP_TITLE);
 }
 
 bool edc_task_is_foldable(struct edc_task *task)
