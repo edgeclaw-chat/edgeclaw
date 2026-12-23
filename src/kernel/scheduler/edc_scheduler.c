@@ -8,6 +8,7 @@
 #include "edc_context.h"
 #include "edc_file_utils.h"
 #include "edc_group_fold.h"
+#include "edc_group_title.h"
 #include "edc_session.h"
 #include "edc_session_memory.h"
 #include "edc_session_manager.h"
@@ -155,6 +156,7 @@ bool edc_scheduler_open(struct edc_scheduler *sched)
 }
 
 #define EDC_MEMO_EXTRACT_SCAN_MS (60 * 1000)
+#define EDC_GROUP_TITLE_SCAN_MS (15 * 1000)
 #define EDC_TASK_REAP_SCAN_MS (60 * 1000)
 
 static bool task_reap_is_sticky(const struct edc_task *t)
@@ -282,11 +284,23 @@ static void sched_service_extract_scan(struct edc_service *svc, void *ud)
         sched_save_session(sched, got, "sm:extract-done");
 }
 
+static void sched_service_title_scan(struct edc_service *svc, void *ud)
+{
+    (void)svc;
+    struct edc_scheduler *sched = ud;
+    if (!sched || !sched->sessions)
+        return;
+    struct edc_session *got = NULL;
+    if (edc_group_title_try(sched, sched->sessions, &got) && got)
+        sched_save_session(sched, got, "title:start");
+}
+
 void edc_scheduler_services_start(struct edc_scheduler *sched)
 {
     if (!sched)
         return;
     edc_service_register(sched, "extract-scan", EDC_MEMO_EXTRACT_SCAN_MS, sched_service_extract_scan, sched);
+    edc_service_register(sched, "title-scan", EDC_GROUP_TITLE_SCAN_MS, sched_service_title_scan, sched);
     if (!sched->config || sched->config->task_reaper)
         edc_service_register(sched, "system-task-reaper", EDC_TASK_REAP_SCAN_MS, sched_service_task_reaper, sched);
 }
@@ -1338,6 +1352,12 @@ static void sched_apply_advance_one(struct edc_scheduler *sched, struct edc_task
                 log_warn("L1 fold: group %s landed nothing — the chained curation will see the previous memory",
                          edc_id_str(task->sink_group ? task->sink_group->group_id : 0));
         }
+        else if (task->sink == EDC_SINK_GROUP_TITLE)
+        {
+            if (res->outcome != EDC_STEP_DONE || !edc_group_title_deliver(task, res->notice))
+                log_warn("group title: group %s produced no usable title — it stays unnamed",
+                         edc_id_str(task->sink_group ? task->sink_group->group_id : 0));
+        }
         else if (task->sink == EDC_SINK_SESSION_MEMORY)
         {
             if (task->memo_kind == EDC_MEMO_KIND_EXTRACT)
@@ -1381,6 +1401,8 @@ static void sched_apply_advance_one(struct edc_scheduler *sched, struct edc_task
     else if (edc_task_is_cancelled(task))
     {
         sched_mark_dirty(sched, own, "foreground");
+        if (task->sink == EDC_SINK_GROUP_TITLE)
+            edc_group_title_note_failure(task->sink_group);
         if (task->sink == EDC_SINK_SESSION_MEMORY && task->memo_kind == EDC_MEMO_KIND_EXTRACT)
             edc_session_memory_extract_note_failure(task->sink_group);
         sched_save_session(sched, own, "settle:cancelled");
@@ -1388,6 +1410,8 @@ static void sched_apply_advance_one(struct edc_scheduler *sched, struct edc_task
     else
     {
         sched_mark_dirty(sched, own, "state");
+        if (task->sink == EDC_SINK_GROUP_TITLE)
+            edc_group_title_note_failure(task->sink_group);
         if (task->sink == EDC_SINK_GROUP_MEMORY)
         {
             struct edc_task_group *g = task->sink_group;
@@ -1447,6 +1471,12 @@ void edc_scheduler_apply_advance(struct edc_scheduler *sched, struct edc_task *t
         struct edc_session *extracted = NULL;
         if (edc_session_memory_extract_try(sched, sched->sessions, sched->config, &extracted) && extracted)
             sched_save_session(sched, extracted, "sm:extract-post");
+    }
+
+    {
+        struct edc_session *titled = NULL;
+        if (edc_group_title_try(sched, sched->sessions, &titled) && titled)
+            sched_save_session(sched, titled, "title:post");
     }
 
     {

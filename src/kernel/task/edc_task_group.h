@@ -34,6 +34,8 @@ struct edc_task_group
 
     sds title;
     uint64_t title_updated_at;
+    int title_failures;
+    int title_remind_gap;
 
     bool is_archived;
     uint64_t archived_at;

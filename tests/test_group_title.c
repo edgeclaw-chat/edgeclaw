@@ -234,6 +234,80 @@ static void test_section_and_bake(void)
     edc_config_free(cfg);
 }
 
+static void test_first_turn_prompt_and_reminder(void)
+{
+    printf("\n── deterministic first-turn prompt and periodic topic-shift reminder ──\n");
+
+    /* The one-shot system task wraps the leader's raw input as quoted DATA and asks for a
+     * concise summary, not an echo or an instruction to carry out. */
+    sds prompt = edc_group_title_build_prompt("+Fix the macOS build runner label and release");
+    CHECK(prompt && strstr(prompt, "User request: \"Fix the macOS build runner label and release\"") != NULL,
+          "sigils are stripped and the request is wrapped as quoted data");
+    CHECK(strstr(prompt, "SUMMARIZES") != NULL && strstr(prompt, "Do NOT copy, quote, or echo the request") != NULL,
+          "the prompt asks for a summary and forbids echoing");
+    CHECK(strstr(edc_group_title_system_prompt(), "DATA to describe") != NULL,
+          "the system prompt treats the user request as data");
+    sdsfree(prompt);
+
+    /* Periodic reminder paces every EDC_GROUP_TITLE_REMIND_GAP requests, like the todo reminder. */
+    struct edc_task_group *g = new_group("remind");
+    CHECK(!edc_group_title_remind_due(g), "untitled group gets no periodic reminder");
+    CHECK(edc_group_title_make_reminder(g) == NULL, "untitled group produces no reminder");
+    CHECK(edc_group_title_set(g, "Build runner fix"), "land a title");
+    bool fired = false;
+    for (int i = 0; i < EDC_GROUP_TITLE_REMIND_GAP; i++)
+        if (edc_group_title_remind_due(g)) fired = true;
+    CHECK(fired, "reminder fires once every EDC_GROUP_TITLE_REMIND_GAP requests");
+    cJSON *rem = edc_group_title_make_reminder(g);
+    CHECK(rem != NULL, "titled group produces a reminder");
+    if (rem)
+    {
+        const char *body = cJSON_GetStringValue(cJSON_GetObjectItem(rem, "content"));
+        CHECK(body && strstr(body, "group_title_update") != NULL && strstr(body, "group-title-section") != NULL,
+              "reminder references the update tool and the baked topic section");
+        CHECK(body && strstr(body, "Build runner fix") == NULL, "reminder text is static (cache-stable)");
+        cJSON_Delete(rem);
+    }
+    fired = false;
+    for (int i = 0; i < EDC_GROUP_TITLE_REMIND_GAP - 1; i++)
+        if (edc_group_title_remind_due(g)) fired = true;
+    CHECK(!fired, "reminder stays quiet between gaps");
+    edc_task_group_free(g);
+
+    /* due(): requires a completed user turn and no title; failure cap and archived/orphaned
+     * groups stop auto-titling. */
+    g = new_group("due");
+    struct edc_session sess;
+    memset(&sess, 0, sizeof(sess));
+    CHECK(!edc_group_title_due(g, &sess), "no completed turn -> not due");
+    g->leader->raw_input = sdsnew("fix the release runner");
+    edc_task_await_exec(g->leader);
+    CHECK(edc_task_mark_completed(g->leader), "leader completes");
+    CHECK(edc_group_title_due(g, &sess), "a completed user turn makes the group due");
+    g->title_failures = EDC_GROUP_TITLE_MAX_FAILURES;
+    CHECK(!edc_group_title_due(g, &sess), "failure cap stops retrying");
+    g->title_failures = 0;
+    edc_task_group_set_archived(g, true);
+    CHECK(!edc_group_title_due(g, &sess), "archived group is never auto-titled");
+    edc_task_group_set_archived(g, false);
+    edc_task_group_free(g);
+
+    /* deliver(): only a GROUP_TITLE sink task lands a title; failures bump title_failures. */
+    g = new_group("deliver");
+    struct edc_task *tt = edc_task_new(edc_test_id("title-task"), edc_test_session_id("s1"),
+                                       edc_test_id("title-task"), "title group", edc_channel_adapter);
+    tt->sink = EDC_SINK_GROUP_TITLE;
+    tt->sink_group = g;
+    CHECK(!edc_group_title_deliver(NULL, "Some Topic"), "NULL task is refused");
+    CHECK(edc_group_title_deliver(tt, "  \"Release runner fix\"  "), "deliver sanitizes and lands the title");
+    CHECK(strcmp(g->title, "Release runner fix") == 0, "the landed title is the sanitized label");
+    CHECK(g->title_failures == 0, "a successful delivery resets failure count");
+    edc_group_title_note_failure(g);
+    CHECK(g->title_failures == 1, "note_failure increments the counter");
+    edc_task_free(tt);
+    edc_task_group_free(g);
+}
+
 int main(void)
 {
     edc_test_workspace();
@@ -241,6 +315,7 @@ int main(void)
     test_set();
     test_inject();
     test_section_and_bake();
+    test_first_turn_prompt_and_reminder();
     printf("\ngroup title: %s\n", g_failed == 0 ? "PASS" : "FAIL");
     return g_failed == 0 ? 0 : 1;
 }

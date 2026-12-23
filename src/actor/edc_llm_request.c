@@ -105,6 +105,8 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
         const char *sys_prompt = edc_group_fold_system_prompt();
         if (task->sink == EDC_SINK_SESSION_MEMORY)
             sys_prompt = memo_prompt;
+        else if (task->sink == EDC_SINK_GROUP_TITLE)
+            sys_prompt = edc_group_title_system_prompt();
         cJSON_AddStringToObject(sys, "content", sys_prompt);
         cJSON_AddItemToArray(msgs, sys);
     }
@@ -238,7 +240,7 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
     }
 
     cJSON *tools = NULL;
-    if (task->memo_kind == EDC_MEMO_KIND_EXTRACT_SUMMARY)
+    if (task->memo_kind == EDC_MEMO_KIND_EXTRACT_SUMMARY || task->sink == EDC_SINK_GROUP_TITLE)
         tools = NULL;
     else if (task->sink == EDC_SINK_SESSION_MEMORY)
         tools = memory_schemas;
@@ -253,8 +255,10 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
     if (!is_memory_sink && task->group && task->group->group_id)
         req->cache_key = sdscatprintf(sdsempty(), "%" PRId64, task->group->group_id);
     if (is_memory_sink)
-        req->max_tokens = (task->sink == EDC_SINK_SESSION_MEMORY) ? EDC_SESSION_MEMORY_MAX_TOKENS
-                                                                  : EDC_FOLD_SUMMARY_MAX_TOKENS;
+        req->max_tokens = (task->sink == EDC_SINK_GROUP_TITLE)
+                              ? EDC_GROUP_TITLE_MAX_TOKENS
+                              : ((task->sink == EDC_SINK_SESSION_MEMORY) ? EDC_SESSION_MEMORY_MAX_TOKENS
+                                                                         : EDC_FOLD_SUMMARY_MAX_TOKENS);
     req->history_owned = true;
     req->tail_parts = NULL;
     const bool is_compact = (task->memo_kind == EDC_MEMO_KIND_COMPACT);
@@ -299,6 +303,16 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
                 if (!req->tail_parts)
                     req->tail_parts = cJSON_CreateArray();
                 cJSON_AddItemToArray(req->tail_parts, todo);
+            }
+        }
+        if (!is_memory_sink && task->group && edc_group_title_remind_due(task->group))
+        {
+            cJSON *title = edc_group_title_make_reminder(task->group);
+            if (title)
+            {
+                if (!req->tail_parts)
+                    req->tail_parts = cJSON_CreateArray();
+                cJSON_AddItemToArray(req->tail_parts, title);
             }
         }
     }
