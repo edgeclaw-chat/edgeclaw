@@ -1,7 +1,6 @@
 exports_files([
     "cjson-no-za.patch",
     "ftxui-conpty-input.patch",
-    "ftxui-diff-render.patch",
     "ftxui-inline-cell-access.patch",
     "ftxui-stencil-clip.patch",
     "log-format-attribute.patch",

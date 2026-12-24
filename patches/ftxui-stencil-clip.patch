@@ -162,9 +162,9 @@ diff --git a/src/ftxui/dom/bold.cpp b/src/ftxui/dom/bold.cpp
          screen.CellAt(x, y).bold = true;
        }
      }
-diff --git a/src/ftxui/dom/color.cpp b/src/ftxui/dom/color.cpp
---- a/src/ftxui/dom/color.cpp
-+++ b/src/ftxui/dom/color.cpp
+diff --git a/src/ftxui/dom/color_decorator.cpp b/src/ftxui/dom/color_decorator.cpp
+--- a/src/ftxui/dom/color_decorator.cpp
++++ b/src/ftxui/dom/color_decorator.cpp
 @@ -19,15 +19,21 @@
        : NodeDecorator(std::move(child)), color_(color) {}
  
