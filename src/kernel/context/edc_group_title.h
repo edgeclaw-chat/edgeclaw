@@ -15,10 +15,6 @@ struct cJSON;
 /* Consecutive failed one-shot title tasks after which auto-titling pauses for a group. */
 #define EDC_GROUP_TITLE_MAX_FAILURES 3
 
-/* Output budget for the title task: reasoning models spend part of max_tokens on hidden
- * thinking before emitting the one-line answer. */
-#define EDC_GROUP_TITLE_MAX_TOKENS 1024
-
 /* Periodic topic-shift reminder, paced like the todo reminder (every EDC_GROUP_TITLE_REMIND_GAP
  * normal LLM requests). */
 #define EDC_GROUP_TITLE_REMIND_GAP 10

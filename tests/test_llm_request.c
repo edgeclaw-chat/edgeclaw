@@ -1025,9 +1025,10 @@ static void test_group_title_hint_in_request(void)
 }
 
 
-/* The one-shot title task uses the dedicated naming system prompt, no tools, and
- * EDC_GROUP_TITLE_MAX_TOKENS; the periodic topic-shift reminder lands in tail_parts
- * after 10 normal requests for a titled group (like the todo reminder). */
+/* The one-shot title task uses the dedicated naming system prompt, no tools, and no
+ * max_tokens cap (reasoning models need room for hidden thinking); the periodic topic-shift
+ * reminder lands in tail_parts after 10 normal requests for a titled group (like the todo
+ * reminder). */
 static void test_group_title_task_and_periodic_reminder(void)
 {
     struct harness h;
@@ -1043,8 +1044,8 @@ static void test_group_title_task_and_periodic_reminder(void)
         tt->sink_group = g;
         edc_llm_request_send(h.sched, tt, NULL, NULL, h.llm_actor, NULL);
         pump(&h);
-        CHECK(g_req != NULL && g_req->max_tokens == EDC_GROUP_TITLE_MAX_TOKENS,
-              "one-shot title task has the reasoning-safe token budget");
+        CHECK(g_req != NULL && g_req->max_tokens == 0,
+              "one-shot title task leaves max_tokens uncapped for reasoning models");
         CHECK(g_req != NULL && g_req->tools == NULL, "one-shot title task declares no tools");
         const char *title_prompt = NULL;
         if (g_req && g_req->history)

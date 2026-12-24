@@ -254,11 +254,12 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
     }
     if (!is_memory_sink && task->group && task->group->group_id)
         req->cache_key = sdscatprintf(sdsempty(), "%" PRId64, task->group->group_id);
-    if (is_memory_sink)
-        req->max_tokens = (task->sink == EDC_SINK_GROUP_TITLE)
-                              ? EDC_GROUP_TITLE_MAX_TOKENS
-                              : ((task->sink == EDC_SINK_SESSION_MEMORY) ? EDC_SESSION_MEMORY_MAX_TOKENS
-                                                                         : EDC_FOLD_SUMMARY_MAX_TOKENS);
+    if (is_memory_sink && task->sink != EDC_SINK_GROUP_TITLE)
+        /* Title tasks leave max_tokens unset (provider default): reasoning models spend part of
+         * the budget on hidden thinking before the label, and a 1024 cap truncated that thinking
+         * with finish_reason=length and an empty answer. Folds keep their bounded budget. */
+        req->max_tokens = (task->sink == EDC_SINK_SESSION_MEMORY) ? EDC_SESSION_MEMORY_MAX_TOKENS
+                                                                 : EDC_FOLD_SUMMARY_MAX_TOKENS;
     req->history_owned = true;
     req->tail_parts = NULL;
     const bool is_compact = (task->memo_kind == EDC_MEMO_KIND_COMPACT);

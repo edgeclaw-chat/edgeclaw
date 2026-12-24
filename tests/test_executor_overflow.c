@@ -24,6 +24,23 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Capture log_error lines so the GROUP_TITLE prefix can be asserted without scraping files. */
+#define MAX_LOG_LINES 16
+static int g_log_lines = 0;
+static char g_log_line[MAX_LOG_LINES][512];
+
+static void record_log(log_Event *ev)
+{
+    if (g_log_lines < MAX_LOG_LINES && ev->fmt)
+        vsnprintf(g_log_line[g_log_lines++], sizeof(g_log_line[0]), ev->fmt, ev->ap);
+}
+
+static void log_capture_reset(void)
+{
+    g_log_lines = 0;
+    memset(g_log_line, 0, sizeof(g_log_line));
+}
+
 /* edc_commands is pulled in transitively and references it (same as its siblings). */
 volatile sig_atomic_t _run_loop = 1;
 
@@ -393,6 +410,87 @@ static void test_status_code_survives_the_boundary(void)
     fix_down(&f);
 }
 
+static void test_title_task_keeps_the_title_wording(void)
+{
+    TEST("标题任务走自己的日志前缀与失败文案, 不串台 L1 fold / group memory");
+
+    struct fix f;
+    fix_up(&f, 128000);
+    struct edc_task *title = edc_scheduler_spawn_system_task_as(f.sched, f.sess, "title group", EDC_SINK_GROUP_TITLE);
+    struct edc_task *curate =
+        edc_scheduler_spawn_system_task_as(f.sched, f.sess, "curate memory", EDC_SINK_SESSION_MEMORY);
+    if (curate)
+        curate->memo_kind = EDC_MEMO_KIND_EXTRACT_SUMMARY;
+    CHECK(title != NULL && title->sink == EDC_SINK_GROUP_TITLE, "标题任务就位");
+    CHECK(curate != NULL && curate->sink == EDC_SINK_SESSION_MEMORY, "L2 任务就位");
+    if (title)
+    {
+        give_input(title, "Give this user request a short sidebar label");
+
+        int cb = log_add_callback(record_log, NULL, LOG_ERROR);
+        log_capture_reset();
+
+        /* EDC_REASON_LENGTH: 曾经 1024 预算被推理耗尽时的真实失败形态 */
+        struct edc_event ev;
+        clear_event(&ev);
+        ev.as.exec.reason = EDC_REASON_LENGTH;
+        struct edc_advance_result r = edc_executor_advance(&f.sched->executor, title, &ev);
+        CHECK(r.outcome == EDC_STEP_ERROR, "照旧失败");
+        CHECK(r.notice && strstr(r.notice, "Title task did not finish cleanly") != NULL,
+              "长度失败文案讲的是标题, 不是摘要");
+        CHECK(r.notice && strstr(r.notice, "group title is unchanged") != NULL, "说明标题未变更");
+        CHECK(r.notice && strstr(r.notice, "group memory is unchanged") == NULL, "没有 fold 的 group memory 字样");
+        CHECK(g_log_lines == 1 && strstr(g_log_line[0], "GROUP_TITLE: task ") != NULL,
+              "日志前缀是 GROUP_TITLE");
+        CHECK(g_log_lines == 1 && strstr(g_log_line[0], "L1 fold") == NULL, "日志不冒充 L1 fold");
+
+        /* EDC_REASON_CONTEXT_EXCEEDED: 其他未完成原因也用标题文案 */
+        clear_event(&ev);
+        ev.as.exec.reason = EDC_REASON_CONTEXT_EXCEEDED;
+        r = edc_executor_advance(&f.sched->executor, title, &ev);
+        CHECK(r.outcome == EDC_STEP_ERROR, "照旧失败");
+        CHECK(r.notice && strstr(r.notice, "Title task did not finish cleanly") != NULL,
+              "非长度失败也有标题专用文案");
+        CHECK(r.notice && strstr(r.notice, "group title is unchanged") != NULL, "说明标题未变更");
+        CHECK(r.notice && strstr(r.notice, "Summarization overflowed") == NULL, "不串台折叠文案");
+
+        /* EDC_REASON_TOOL_CALL: 标题任务不允许调工具, 也不能报成 fold */
+        clear_event(&ev);
+        ev.as.exec.reason = EDC_REASON_TOOL_CALL;
+        r = edc_executor_advance(&f.sched->executor, title, &ev);
+        CHECK(r.outcome == EDC_STEP_ERROR, "照旧失败");
+        CHECK(r.notice && strstr(r.notice, "Title task attempted to call a tool") != NULL,
+              "工具调用失败文案讲的是标题");
+        CHECK(r.notice && strstr(r.notice, "group title is unchanged") != NULL, "说明标题未变更");
+        CHECK(r.notice && strstr(r.notice, "group memory is unchanged") == NULL, "没有 fold 的 group memory 字样");
+        const int tool_log = g_log_lines - 1;
+        CHECK(tool_log >= 0 && strstr(g_log_line[tool_log], "GROUP_TITLE: task ") != NULL,
+              "工具调用日志前缀是 GROUP_TITLE");
+        CHECK(tool_log >= 0 && strstr(g_log_line[tool_log], "L1 fold") == NULL, "工具调用日志不冒充 L1 fold");
+
+        /* 三个 sink 的日志前缀各有归属: GROUP_TITLE 不冒充 L1 fold / L2 memo。 */
+        if (curate)
+        {
+            give_input(curate, "curate the session memory");
+            struct edc_event cev;
+            clear_event(&cev);
+            cev.as.exec.reason = EDC_REASON_TOOL_CALL;
+            struct edc_advance_result cr = edc_executor_advance(&f.sched->executor, curate, &cev);
+            CHECK(cr.outcome == EDC_STEP_ERROR, "L2 工具调用照旧失败");
+            CHECK(cr.notice && strstr(cr.notice, "Curation attempted to call a tool") != NULL,
+                  "L2 保留自己的工具调用文案");
+            int l2_log = g_log_lines - 1;
+            CHECK(l2_log >= 0 && strstr(g_log_line[l2_log], "L2 memo: task ") != NULL,
+                  "L2 日志前缀是 L2 memo");
+            CHECK(l2_log >= 0 && strstr(g_log_line[l2_log], "GROUP_TITLE") == NULL,
+                  "L2 日志不冒充 GROUP_TITLE");
+        }
+        /* log.c 没有移除单个回调的接口; 让本测试在 main 末尾运行, 避免影响其他用例的日志量。 */
+        (void)cb;
+    }
+    fix_down(&f);
+}
+
 static void test_fold_task_keeps_the_fold_wording(void)
 {
     TEST("折叠任务自己超窗: 沿用折叠话术, 不给'去折叠'的建议, 不递归");
@@ -520,6 +618,7 @@ int main(void)
     test_fold_task_keeps_the_fold_wording();
     test_transport_failure_retried_once();
     test_http_failure_is_not_retried();
+    test_title_task_keeps_the_title_wording();
 
     log_info("=== %d passed, %d failed ===", test_passed, test_failed);
     printf("%d passed, %d failed\n", test_passed, test_failed);
