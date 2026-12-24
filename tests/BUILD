@@ -2913,4 +2913,13 @@ cc_binary(
     tags = ["manual"],
 )
 
+cc_binary(
+    name = "test_c_lua_interp",
+    srcs = ["test_c_lua_interp.c"],
+    deps = [
+        "@lua//:liblua",
+    ],
+    linkopts = LINK_OPTS,
+)
+
 

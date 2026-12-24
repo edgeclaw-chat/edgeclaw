@@ -132,6 +132,19 @@ bazel_dep(name = "pcre2", version = "10.49")
 
 bazel_dep(name = "cjson", version = "1.7.19-0.20240923110858-12c4bf1986c2.bcr.4")
 
+# PUC Lua 5.4, statically linked into the single binary for the plugin runtime.
+# BCR's source is the official https://www.lua.org/ftp/lua-5.4.6.tar.gz tarball;
+# the module's add_build.patch supplies @lua//:liblua with platform defines.
+# Its linkopts only list -ldl (Lua 5.4 does not use dlopen), missing -lm, which
+# makes @lua//:lua and @lua//:luac fail to link on Linux; the patch replaces -ldl
+# with -lm so both binaries link and musl static builds stay free of libdl.
+bazel_dep(name = "lua", version = "5.4.6")
+single_version_override(
+    module_name = "lua",
+    patches = ["//patches:lua-link-m.patch"],
+    patch_strip = 1,
+)
+
 # cJSON's BUILD passes "/Za" (MSVC: ANSI-only, no language extensions) for msvc-cl, and cl
 # refuses to combine it with the /std:c11 this project passes for every C file:
 #   error D8016: '/std:c11' and '/Za' are incompatible

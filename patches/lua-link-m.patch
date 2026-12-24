@@ -1,0 +1,16 @@
+diff --git a/BUILD.bazel b/BUILD.bazel
+--- a/BUILD.bazel
++++ b/BUILD.bazel
+@@ -21,7 +21,11 @@ cc_library(
+         "src/lualib.h",
+     ],
+     linkopts = select({
+-        "@platforms//os:linux": ["-ldl"],
++        # BCR 5.4.6 only lists -ldl here, so @lua//:lua and @lua//:luac fail to link
++        # with undefined pow/floor/fmod/sin/... . Lua 5.4 does not use dlopen at all;
++        # what it needs on Linux is libm. Dropping -ldl also keeps musl static links
++        # free of a dynamic-loader dependency.
++        "@platforms//os:linux": ["-lm"],
+         "//conditions:default": [],
+     }),
+     local_defines = select({
