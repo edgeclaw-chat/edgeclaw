@@ -30,7 +30,7 @@ diff --git a/src/ftxui/component/app.cpp b/src/ftxui/component/app.cpp
 +    DWORD mode = 0;
 +    DWORD pending_records = 0;
 +    const bool vt_input = GetConsoleMode(stdin_handle, &mode) != 0 &&
-+                          (mode & enable_virtual_terminal_input) != 0;
++                          (mode & 0x0200) != 0;  // ENABLE_VIRTUAL_TERMINAL_INPUT
 +    const bool pending =
 +        (GetNumberOfConsoleInputEvents(stdin_handle, &pending_records) != 0 &&
 +         pending_records > 0) ||
