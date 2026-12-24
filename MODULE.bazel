@@ -100,7 +100,9 @@ bazel_dep(name = "rules_cc", version = "0.2.17")
 bazel_dep(name = "rules_foreign_cc", version = "0.15.1")
 bazel_dep(name = "mbedtls", version = "3.6.5")
 bazel_dep(name = "rules_pkg", version = "1.2.0")
-bazel_dep(name = "ftxui", version = "7.0.0")
+# Upstream main (post-7.0.3) is pinned via git_override until the next FTXUI
+# release carries the in-place incremental rendering from PR #1384.
+bazel_dep(name = "ftxui", version = "7.0.3")
 
 # Windows Terminal and VS Code run the TUI under ConPTY, which hands the console the
 # user's typed text as raw UTF-8 *bytes*. ftxui decoded those byte values as code points
@@ -110,12 +112,12 @@ bazel_dep(name = "ftxui", version = "7.0.0")
 # a classic conhost keeps the original path. The same patch turns ENABLE_PROCESSED_INPUT
 # off, so Ctrl+C arrives as the 0x03 byte (Event::CtrlC) instead of a CTRL_C_EVENT the CRT
 # turns into SIGINT -- the same effect the POSIX branch gets by clearing ISIG.
-single_version_override(
+git_override(
     module_name = "ftxui",
-    version = "7.0.0",
+    remote = "https://github.com/ArthurSonzogni/FTXUI.git",
+    commit = "3008fc004d317e50932c0178876b0021a9a88411",
     patches = [
         "//patches:ftxui-conpty-input.patch",
-        "//patches:ftxui-diff-render.patch",
         "//patches:ftxui-inline-cell-access.patch",
         "//patches:ftxui-stencil-clip.patch",
     ],
