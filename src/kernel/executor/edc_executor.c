@@ -200,14 +200,17 @@ static struct edc_advance_result exec_done(struct edc_executor *ex, struct edc_t
             task->current_request_id = NULL;
             edc_task_mark_failed(task);
             const bool curate = (task->sink == EDC_SINK_SESSION_MEMORY);
-            log_error("%s: task %s asked for a tool call — discarded, nothing landed",
-                      curate ? "L2 memo" : "L1 fold", edc_id_str(task->task_id));
-            return (struct edc_advance_result){
-                .outcome = EDC_STEP_ERROR,
-                .settled = true,
-                .notice = curate
-                              ? "Curation attempted to call a tool — discarded, the session memory is unchanged"
-                              : "Summarization attempted to call a tool — discarded, the group memory is unchanged"};
+            /* Sinks are mutually exclusive: 0=fold, 1=title, 2=L2 memo. */
+            static const char *const kSinkLogLabels[] = {"L1 fold", "GROUP_TITLE", "L2 memo"};
+            static const char *const kSinkToolNotices[] = {
+                "Summarization attempted to call a tool — discarded, the group memory is unchanged",
+                "Title task attempted to call a tool — discarded, the group title is unchanged",
+                "Curation attempted to call a tool — discarded, the session memory is unchanged"};
+            const int sink_idx = (task->sink == EDC_SINK_GROUP_TITLE) ? 1 : (curate ? 2 : 0);
+            log_error("%s: task %s asked for a tool call — discarded, nothing landed", kSinkLogLabels[sink_idx],
+                      edc_id_str(task->task_id));
+            return (struct edc_advance_result){.outcome = EDC_STEP_ERROR, .settled = true,
+                                              .notice = kSinkToolNotices[sink_idx]};
         }
         edc_task_move(task, EDC_TASKSTEP_AWAIT_TOOLS, EDC_LIFE_ALIVE);
         if (task->active_turn)
@@ -267,11 +270,15 @@ static struct edc_advance_result exec_done(struct edc_executor *ex, struct edc_t
 
     if (edc_task_is_memory_sink(task))
     {
-        const bool curate = (task->sink == EDC_SINK_SESSION_MEMORY);
         const bool compact = (task->memo_kind == EDC_MEMO_KIND_COMPACT);
-        log_error("%s: task %s did not finish cleanly (reason=%d) — stopped early",
-                  curate ? "L2 memo" : "L1 fold", edc_id_str(task->task_id), (int)e->reason);
-        if (e->reason == EDC_REASON_LENGTH && compact)
+        const bool curate = (task->sink == EDC_SINK_SESSION_MEMORY);
+        static const char *const kSinkLogLabels[] = {"L1 fold", "GROUP_TITLE", "L2 memo"};
+        const int sink_idx = (task->sink == EDC_SINK_GROUP_TITLE) ? 1 : (curate ? 2 : 0);
+        log_error("%s: task %s did not finish cleanly (reason=%d) — stopped early", kSinkLogLabels[sink_idx],
+                  edc_id_str(task->task_id), (int)e->reason);
+        if (sink_idx == 1)
+            notice = "Title task did not finish cleanly — the group title is unchanged";
+        else if (e->reason == EDC_REASON_LENGTH && compact)
             notice = "Compaction was truncated (max_tokens) — it stopped early; the entries it already rewrote "
                      "or deleted remain. Run it again to continue.";
         else if (e->reason == EDC_REASON_LENGTH)
