@@ -4,6 +4,7 @@
 #include "edc_compat.h"
 #include "edc_param_types.h"
 #include "edc_task.h"
+#include "edc_tool_params_json.h"
 #include "edc_toolbox.h"
 #include "edc_tools.h"
 #include "sds.h"
@@ -133,17 +134,18 @@ void edc_tools_todo_register(struct edc_toolbox *tb)
         "\n"
         "When in doubt, use it.";
 
-    struct edc_param_object_property properties[] = {
-        {"content", edc_param_str_type("Task description", NULL), true},
-        {"status", edc_param_str_type("Status of task.", "pending", "in_progress", "completed", "cancelled", NULL), true},
-        {"priority", edc_param_str_type("Priority of task.", "high", "medium", "low", NULL), true}};
-
-    struct edc_param_type *item_type = edc_param_object_type("Todo item", properties, G_N_ELEMENTS(properties));
-    struct edc_param_type *items_type = edc_param_array_type("New todo items", item_type);
-
-    struct edc_tool_param *param = edc_tool_param_new("items", items_type, true);
-
-    struct edc_tool *tool = edc_tool_new(name, desc, param, edc_tools_todo_exec_async);
+    static const char *const params =
+        "{\"type\":\"object\","
+        "\"properties\":{"
+        "\"items\":{\"type\":\"array\",\"description\":\"New todo items\","
+        "\"items\":{\"type\":\"object\",\"description\":\"Todo item\","
+        "\"properties\":{"
+        "\"content\":{\"type\":\"string\",\"description\":\"Task description\"},"
+        "\"status\":{\"type\":\"string\",\"description\":\"Status of task.\",\"enum\":[\"pending\",\"in_progress\",\"completed\",\"cancelled\"]},"
+        "\"priority\":{\"type\":\"string\",\"description\":\"Priority of task.\",\"enum\":[\"high\",\"medium\",\"low\"]}"
+        "},\"required\":[\"content\",\"status\",\"priority\"]}}"
+        "},\"required\":[\"items\"]}";
+    struct edc_tool *tool = edc_tool_new_json(name, desc, params, edc_tools_todo_exec_async);
     edc_tool_set_snippet(tool, "Maintain the plan as a list of steps");
     edc_toolbox_register(tb, tool);
 }

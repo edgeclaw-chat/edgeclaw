@@ -6,6 +6,7 @@
 #include "edc_sandbox_helper.h"
 #include "edc_scheduler.h"
 #include "edc_shell_env.h"
+#include "edc_tool_params_json.h"
 #include "edc_toolbox.h"
 #include "edc_tools.h"
 #include "log.h"
@@ -523,12 +524,14 @@ struct edc_tool *edc_tool_create_exec_shell(struct edc_toolbox *tb)
     const char *desc = "Execute shell commands and return output. Use the read_file, write_file, edit_file, "
                        "grep and find tools to read, write and search files; the shell is for commands that must "
                        "actually run (builds, tests, git, package managers).";
-    struct edc_tool_param *params = NULL;
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("command", edc_param_str_type("The shell command to execute", NULL), true));
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("timeout", edc_param_int_type("Timeout in seconds (default 30)", 1, 3600), false));
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("working_dir",
-                                 edc_param_str_type("Working directory (relative to sandbox root)", NULL), false));
-    struct edc_tool *tool = edc_tool_new(name, desc, params, edc_tool_exec_shell_async);
+    static const char *const params =
+        "{\"type\":\"object\","
+        "\"properties\":{"
+        "\"command\":{\"type\":\"string\",\"description\":\"The shell command to execute\"},"
+        "\"timeout\":{\"type\":\"integer\",\"description\":\"Timeout in seconds (default 30)\",\"minimum\":1,\"maximum\":3600},"
+        "\"working_dir\":{\"type\":\"string\",\"description\":\"Working directory (relative to sandbox root)\"}"
+        "},\"required\":[\"command\"]}";
+    struct edc_tool *tool = edc_tool_new_json(name, desc, params, edc_tool_exec_shell_async);
     edc_tool_set_abort(tool, edc_tool_shell_abort);
     edc_tool_set_snippet(tool, "Run a shell command locally");
     edc_tool_set_guidelines(tool, "Output is capped; the child sees a minimal environment. "

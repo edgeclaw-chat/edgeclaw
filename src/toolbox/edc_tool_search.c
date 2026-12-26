@@ -14,6 +14,7 @@
 #include "edc_error.h"
 #include "edc_param_types.h"
 #include "edc_task_group.h"
+#include "edc_tool_params_json.h"
 #include "edc_toolbox.h"
 #include "edc_tools.h"
 #include "edc_utf8.h"
@@ -329,13 +330,13 @@ static void tool_search_exec(struct edc_toolbox_call_ctx *ctx, struct edc_tool *
 
 void edc_tools_tool_search_register(struct edc_toolbox *tb)
 {
-    struct edc_tool_param *params = NULL;
-    EDC_LL_APPEND(struct edc_tool_param, params,
-                  edc_tool_param_new("query", edc_param_str_type("Search query for deferred tools", NULL), true));
-    EDC_LL_APPEND(struct edc_tool_param, params,
-                  edc_tool_param_new("limit", edc_param_int_type("Maximum tools to return (default 8)", 1, 64), false));
-
-    struct edc_tool *tool = edc_tool_new(
+    static const char *const params =
+        "{\"type\":\"object\","
+        "\"properties\":{"
+        "\"query\":{\"type\":\"string\",\"description\":\"Search query for deferred tools\"},"
+        "\"limit\":{\"type\":\"integer\",\"description\":\"Maximum tools to return (default 8)\",\"minimum\":1,\"maximum\":64}"
+        "},\"required\":[\"query\"]}";
+    struct edc_tool *tool = edc_tool_new_json(
         "tool_search",
         "Search for deferred MCP tools by name or description (BM25) and return their exact names. "
         "Use this to discover MCP tools whose descriptions are not listed in the system prompt; "

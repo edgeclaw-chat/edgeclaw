@@ -5,6 +5,7 @@
 #include "edc_regex.h"
 #include "edc_sandbox.h"
 #include "edc_scheduler.h"
+#include "edc_tool_params_json.h"
 #include "edc_toolbox.h"
 #include "edc_tools.h"
 
@@ -580,16 +581,18 @@ static void edc_tool_exec_find_async(struct edc_toolbox_call_ctx *ctx, struct ed
 void edc_tools_search_register(struct edc_toolbox *tb)
 {
     {
-        struct edc_tool_param *params = NULL;
-        EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("pattern", edc_param_str_type("Search pattern (PCRE2 regex, or a literal string when `literal` is set)", NULL), true));
-        EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("path", edc_param_str_type("Directory to search (default: the session's directory)", NULL), false));
-        EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("glob", edc_param_str_type("Only search files matching this glob, e.g. \"*.c\"", NULL), false));
-        EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("ignore_case", edc_param_bool_type("Case-insensitive match"), false));
-        EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("literal", edc_param_bool_type("Treat the pattern as a literal string, not a regex"), false));
-        EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("limit", edc_param_int_type("Maximum matches to return (default 100)", 1, 100000), false));
-        EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("timeout", edc_param_int_type("Timeout in seconds (default 30)", 1, 3600), false));
-
-        struct edc_tool *tool = edc_tool_new("grep",
+        static const char *const params =
+            "{\"type\":\"object\","
+            "\"properties\":{"
+            "\"pattern\":{\"type\":\"string\",\"description\":\"Search pattern (PCRE2 regex, or a literal string when `literal` is set)\"},"
+            "\"path\":{\"type\":\"string\",\"description\":\"Directory to search (default: the session's directory)\"},"
+            "\"glob\":{\"type\":\"string\",\"description\":\"Only search files matching this glob, e.g. \\\"*.c\\\"\"},"
+            "\"ignore_case\":{\"type\":\"boolean\",\"description\":\"Case-insensitive match\"},"
+            "\"literal\":{\"type\":\"boolean\",\"description\":\"Treat the pattern as a literal string, not a regex\"},"
+            "\"limit\":{\"type\":\"integer\",\"description\":\"Maximum matches to return (default 100)\",\"minimum\":1,\"maximum\":100000},"
+            "\"timeout\":{\"type\":\"integer\",\"description\":\"Timeout in seconds (default 30)\",\"minimum\":1,\"maximum\":3600}"
+            "},\"required\":[\"pattern\"]}";
+        struct edc_tool *tool = edc_tool_new_json("grep",
                                              "Search file contents for a pattern. Returns matching lines as "
                                              "path:line:text, relative to the searched directory. Skips binary "
                                              "files, VCS metadata and build output. Prefer this over exec_shell "
@@ -602,13 +605,15 @@ void edc_tools_search_register(struct edc_toolbox *tb)
         edc_toolbox_register(tb, tool);
     }
     {
-        struct edc_tool_param *params = NULL;
-        EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("glob", edc_param_str_type("File name glob, e.g. \"*.c\" (default: every file)", NULL), false));
-        EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("path", edc_param_str_type("Directory to walk (default: the session's directory)", NULL), false));
-        EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("limit", edc_param_int_type("Maximum paths to return (default 100)", 1, 100000), false));
-        EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("timeout", edc_param_int_type("Timeout in seconds (default 30)", 1, 3600), false));
-
-        struct edc_tool *tool = edc_tool_new("find",
+        static const char *const params =
+            "{\"type\":\"object\","
+            "\"properties\":{"
+            "\"glob\":{\"type\":\"string\",\"description\":\"File name glob, e.g. \\\"*.c\\\" (default: every file)\"},"
+            "\"path\":{\"type\":\"string\",\"description\":\"Directory to walk (default: the session's directory)\"},"
+            "\"limit\":{\"type\":\"integer\",\"description\":\"Maximum paths to return (default 100)\",\"minimum\":1,\"maximum\":100000},"
+            "\"timeout\":{\"type\":\"integer\",\"description\":\"Timeout in seconds (default 30)\",\"minimum\":1,\"maximum\":3600}"
+            "},\"required\":[]}";
+        struct edc_tool *tool = edc_tool_new_json("find",
                                              "List files under a directory, optionally filtered by a name glob. "
                                              "Skips VCS metadata and build output. Prefer this over exec_shell "
                                              "for listing files -- do not run find/ls through the shell.",

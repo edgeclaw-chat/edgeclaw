@@ -1,1 +1,2 @@
-CompilationDatabase: .
+CompileFlags:
+  CompilationDatabase: .

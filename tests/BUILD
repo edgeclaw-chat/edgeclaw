@@ -2923,3 +2923,37 @@ cc_binary(
 )
 
 
+
+cc_test(
+    name = "test_lua_plugin_e2e",
+    srcs = ["test_lua_plugin_e2e.c"],
+    deps = [
+        "//src/app:api",
+        "//src/app:app",
+        "//src/common:common",
+        "//src/lua:lua_runtime",
+        "//src/toolbox:toolbox",
+        "@cjson//:cjson",
+        "@libuv",
+        "@log.c//:log.c",
+        "@sds//:sds",
+    ],
+    linkopts = LINK_OPTS,
+)
+
+cc_test(
+    name = "test_lua_task_api",
+    srcs = ["test_lua_task_api.c"],
+    deps = [
+        "//src/app:api",
+        "//src/app:app",
+        "//src/common:common",
+        "//src/lua:lua_runtime",
+        "//src/toolbox:toolbox",
+        "@cjson//:cjson",
+        "@libuv",
+        "@log.c//:log.c",
+        "@sds//:sds",
+    ],
+    linkopts = LINK_OPTS,
+)

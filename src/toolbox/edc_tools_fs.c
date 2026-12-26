@@ -1,20 +1,21 @@
 #include "edc_compat.h"
 #include "edc_error.h"
 #include "edc_file_utils.h"
+#include "edc_list.h"
 #include "edc_platform.h"
 #include "edc_sandbox.h"
 #include "edc_scheduler.h"
-#include "edc_syntax_lang.h"
 #include "edc_string_utils.h"
+#include "edc_syntax_lang.h"
+#include "edc_tool_params_json.h"
 #include "edc_toolbox.h"
-#include "edc_utf8.h"
 #include "edc_tools.h"
+#include "edc_utf8.h"
 #include "sds.h"
 #include "utarray.h"
 #include <edc_param_types.h>
 #include <inttypes.h> /* PRId64 */
 #include <string.h>
-#include "edc_list.h"
 
 static UT_icd ut_size_t_icd = {sizeof(size_t), NULL, NULL, NULL};
 static UT_icd ut_int64_icd = {sizeof(int64_t), NULL, NULL, NULL};
@@ -32,7 +33,7 @@ struct fs_job
     const char *highlight_lang;
     bool highlight_result;
     sds content;
-    sds old_text;                            /* edit_file */
+    sds old_text; /* edit_file */
     sds new_text;
     int64_t offset;
     int64_t limit;
@@ -64,8 +65,7 @@ static void edc_fs_after_cb(uv_work_t *req, int status)
         if (job->diff)
         {
             content = job->diff;
-            diff_tag = job->highlight_lang ? sdscatprintf(sdsempty(), "diff:%s", job->highlight_lang)
-                                           : sdsnew("diff");
+            diff_tag = job->highlight_lang ? sdscatprintf(sdsempty(), "diff:%s", job->highlight_lang) : sdsnew("diff");
             lang = diff_tag;
         }
         else if (job->result)
@@ -119,13 +119,11 @@ static struct fs_job *edc_fs_job_new(struct edc_toolbox_call_ctx *ctx,
 
 static void edc_fs_kick_path_tool(struct edc_toolbox_call_ctx *ctx, cJSON *args, const char *tool_name, bool write,
                                   void (*callback)(struct edc_toolbox_call_ctx *, sds, EdcError *),
-                                  sds (*io)(struct fs_job *, EdcError **),
-                                  void (*fill)(struct fs_job *, cJSON *))
+                                  sds (*io)(struct fs_job *, EdcError **), void (*fill)(struct fs_job *, cJSON *))
 {
     const char *path = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(args, "path"));
     EdcError *error = NULL;
-    sds safe = edc_sandbox_verify_path_at(ctx->tb->conf, edc_scheduler_task_workdir(ctx->task),
-                                          path, write, &error);
+    sds safe = edc_sandbox_verify_path_at(ctx->tb->conf, edc_scheduler_task_workdir(ctx->task), path, write, &error);
     if (!safe)
     {
         callback(ctx, NULL, error);
@@ -181,15 +179,15 @@ static int64_t count_lines(const char *p, size_t len)
     return (p[len - 1] == '\n') ? n : n + 1;
 }
 
-static sds edc_fs_format_file_window(const char *body, size_t body_len, int64_t offset, int64_t taken,
-                                     int64_t total, bool line_cut, bool whole, bool has_more)
+static sds edc_fs_format_file_window(const char *body, size_t body_len, int64_t offset, int64_t taken, int64_t total,
+                                     bool line_cut, bool whole, bool has_more)
 {
     sds out = sdsempty();
     if (!whole)
     {
         if (total >= 0)
-            out = sdscatprintf(out, "[lines %" PRId64 "-%" PRId64 " of %" PRId64 "%s]\n", offset,
-                               offset + taken - 1, total, line_cut ? ", cut at 64 KiB" : "");
+            out = sdscatprintf(out, "[lines %" PRId64 "-%" PRId64 " of %" PRId64 "%s]\n", offset, offset + taken - 1,
+                               total, line_cut ? ", cut at 64 KiB" : "");
         else
             out = sdscatprintf(out, "[lines %" PRId64 "-%" PRId64 "%s]\n", offset, offset + taken - 1,
                                line_cut ? ", cut at 64 KiB" : "");
@@ -258,15 +256,14 @@ static sds edc_tool_read_file_io(struct fs_job *job, EdcError **error)
     int64_t total = 0;
     bool line_cut = false;
     bool at_eof = false;
-    sds body = edc_file_read_line_window(job->safe_path, offset, limit, EDC_READ_MAX_BYTES, &taken, &total,
-                                         &line_cut, false, &at_eof, error);
+    sds body = edc_file_read_line_window(job->safe_path, offset, limit, EDC_READ_MAX_BYTES, &taken, &total, &line_cut,
+                                         false, &at_eof, error);
     if (!body)
         return NULL;
 
     if (taken == 0 || total == 0)
     {
-        sds msg = sdscatprintf(sdsempty(), "[no line %" PRId64 ": the file has %" PRId64 " line(s)]\n",
-                               offset, total);
+        sds msg = sdscatprintf(sdsempty(), "[no line %" PRId64 ": the file has %" PRId64 " line(s)]\n", offset, total);
         sdsfree(body);
         return msg;
     }
@@ -337,11 +334,15 @@ static void edc_tool_create_read_file(struct edc_toolbox *tb)
 {
     const char *name = "read_file";
     const char *desc = "Read the contents of a file at the given path.";
-    struct edc_tool_param *params = NULL;
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("path", edc_param_str_type("The file path to read", NULL), true));
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("offset", edc_param_int_type("1-based line to start from (default 1)", 1, G_MAXINT64), false));
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("limit", edc_param_int_type("How many lines to read (default 2000)", 1, 100000), false));
-    struct edc_tool *tool = edc_tool_new(name, desc, params, edc_tool_exec_read_file_async);
+    static const char *const params =
+        "{\"type\":\"object\","
+        "\"properties\":{"
+        "\"path\":{\"type\":\"string\",\"description\":\"The file path to read\"},"
+        "\"offset\":{\"type\":\"integer\",\"description\":\"1-based line to start from (default 1)\",\"minimum\":1},"
+        "\"limit\":{\"type\":\"integer\",\"description\":\"How many lines to read (default "
+        "2000)\",\"minimum\":1,\"maximum\":100000}"
+        "},\"required\":[\"path\"]}";
+    struct edc_tool *tool = edc_tool_new_json(name, desc, params, edc_tool_exec_read_file_async);
     edc_tool_set_snippet(tool, "Read a file (whole or a line range); preferred over cat/head/tail");
     edc_tool_set_guidelines(tool, "A read returns at most 2000 lines or 64 KiB regardless of the file's "
                                   "size; when a file is longer the first line says which lines you got, and "
@@ -357,8 +358,7 @@ static void edc_tool_exec_write_file_async(struct edc_toolbox_call_ctx *ctx, str
     const char *path = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(args, "path"));
     const char *content = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(args, "content"));
     EdcError *error = NULL;
-    sds safe = edc_sandbox_verify_path_at(ctx->tb->conf, edc_scheduler_task_workdir(ctx->task),
-                                          path, true, &error);
+    sds safe = edc_sandbox_verify_path_at(ctx->tb->conf, edc_scheduler_task_workdir(ctx->task), path, true, &error);
     if (!safe)
     {
         callback(ctx, NULL, error);
@@ -374,11 +374,12 @@ static void edc_tool_create_write_file(struct edc_toolbox *tb)
     const char *name = "write_file";
     const char *desc = "Write the contents of a file at the given path.";
 
-    struct edc_tool_param *params = NULL;
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("path", edc_param_str_type("The file path to write", NULL), true));
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("content", edc_param_str_type("The content to write", NULL), true));
-
-    struct edc_tool *tool = edc_tool_new(name, desc, params, edc_tool_exec_write_file_async);
+    static const char *const params = "{\"type\":\"object\","
+                                      "\"properties\":{"
+                                      "\"path\":{\"type\":\"string\",\"description\":\"The file path to write\"},"
+                                      "\"content\":{\"type\":\"string\",\"description\":\"The content to write\"}"
+                                      "},\"required\":[\"path\",\"content\"]}";
+    struct edc_tool *tool = edc_tool_new_json(name, desc, params, edc_tool_exec_write_file_async);
     edc_tool_set_snippet(tool, "Write a file; preferred over a shell heredoc (nothing to escape)");
     edc_tool_set_guidelines(tool, "The content is written as given, with no shell quoting or heredoc delimiter to "
                                   "escape, and missing parent directories are created.");
@@ -397,9 +398,11 @@ static void edc_tool_create_list_dir(struct edc_toolbox *tb)
     const char *name = "list_dir";
     const char *desc = "List the contents of a directory at the given path.";
 
-    struct edc_tool_param *params = NULL;
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("path", edc_param_str_type("The directory path to list", NULL), true));
-    struct edc_tool *tool = edc_tool_new(name, desc, params, edc_tool_exec_list_dir_async);
+    static const char *const params = "{\"type\":\"object\","
+                                      "\"properties\":{"
+                                      "\"path\":{\"type\":\"string\",\"description\":\"The directory path to list\"}"
+                                      "},\"required\":[\"path\"]}";
+    struct edc_tool *tool = edc_tool_new_json(name, desc, params, edc_tool_exec_list_dir_async);
     edc_tool_set_snippet(tool, "List one directory level; preferred over ls");
     edc_tool_set_guidelines(tool, "One level only -- it does not recurse; use find to match names across a tree. "
                                   "Entries come out one per line, tagged [DIR]/[FILE], with no ls styling to read "
@@ -549,8 +552,7 @@ static void edc_edit_file_format_match_list(const char *path, const struct edc_f
 }
 
 static bool edc_edit_file_select_by_line_hint(const char *path, const struct edc_file_match *m, size_t count,
-                                              size_t old_len, int64_t line_hint, int64_t *out_index,
-                                              EdcError **error)
+                                              size_t old_len, int64_t line_hint, int64_t *out_index, EdcError **error)
 {
     int64_t best_dist = G_MAXINT64;
     int64_t best_idx = 0;
@@ -574,9 +576,8 @@ static bool edc_edit_file_select_by_line_hint(const char *path, const struct edc
     {
         sds msg = sdsempty();
         edc_edit_file_format_match_list(path, m, count, old_len, 5, &msg);
-        edc_error_set(error, EDC_ERR_EXEC,
-                      "Error: line_hint %" PRId64 " is ambiguous; old_text appears %zu times.%s", line_hint,
-                      count, msg);
+        edc_error_set(error, EDC_ERR_EXEC, "Error: line_hint %" PRId64 " is ambiguous; old_text appears %zu times.%s",
+                      line_hint, count, msg);
         sdsfree(msg);
         return false;
     }
@@ -585,9 +586,9 @@ static bool edc_edit_file_select_by_line_hint(const char *path, const struct edc
     return true;
 }
 
-static bool edc_edit_file_select_matches(const char *path, const struct edc_file_match *m, size_t count,
-                                         size_t old_len, bool replace_all, int64_t occurrence, int64_t line_hint,
-                                         size_t **selected, size_t *out_n, EdcError **error)
+static bool edc_edit_file_select_matches(const char *path, const struct edc_file_match *m, size_t count, size_t old_len,
+                                         bool replace_all, int64_t occurrence, int64_t line_hint, size_t **selected,
+                                         size_t *out_n, EdcError **error)
 {
     *selected = NULL;
     *out_n = 0;
@@ -609,8 +610,8 @@ static bool edc_edit_file_select_matches(const char *path, const struct edc_file
         wanted = count;
     else if (occurrence > 0 && (uint64_t)occurrence > count)
     {
-        edc_error_set(error, EDC_ERR_EXEC,
-                      "Error: occurrence %" PRId64 " out of range; old_text appears %zu times.", occurrence, count);
+        edc_error_set(error, EDC_ERR_EXEC, "Error: occurrence %" PRId64 " out of range; old_text appears %zu times.",
+                      occurrence, count);
         return false;
     }
 
@@ -660,7 +661,11 @@ static bool edc_edit_file_select_matches(const char *path, const struct edc_file
     return true;
 }
 
-struct diff_line { const char *p; size_t n; };
+struct diff_line
+{
+    const char *p;
+    size_t n;
+};
 
 static size_t split_diff_lines(const char *text, size_t len, struct diff_line **out)
 {
@@ -669,8 +674,13 @@ static size_t split_diff_lines(const char *text, size_t len, struct diff_line **
     size_t start = 0;
     for (size_t i = 0; i < len; ++i)
     {
-        if (text[i] != '\n') continue;
-        if (n == cap) { cap *= 2; arr = realloc(arr, cap * sizeof(*arr)); }
+        if (text[i] != '\n')
+            continue;
+        if (n == cap)
+        {
+            cap *= 2;
+            arr = realloc(arr, cap * sizeof(*arr));
+        }
         arr[n].p = text + start;
         arr[n].n = i - start;
         n++;
@@ -678,7 +688,11 @@ static size_t split_diff_lines(const char *text, size_t len, struct diff_line **
     }
     if (start < len)
     {
-        if (n == cap) { cap *= 2; arr = realloc(arr, cap * sizeof(*arr)); }
+        if (n == cap)
+        {
+            cap *= 2;
+            arr = realloc(arr, cap * sizeof(*arr));
+        }
         arr[n].p = text + start;
         arr[n].n = len - start;
         n++;
@@ -692,8 +706,7 @@ static bool same_line(const struct diff_line *a, const struct diff_line *b)
     return a->n == b->n && memcmp(a->p, b->p, a->n) == 0;
 }
 
-sds edc_fs_unified_diff(const char *path, const char *old_text, const char *new_text,
-                        int64_t first_line)
+sds edc_fs_unified_diff(const char *path, const char *old_text, const char *new_text, int64_t first_line)
 {
     size_t ol = strlen(old_text), nl = strlen(new_text);
     struct diff_line *old_lines = NULL, *new_lines = NULL;
@@ -701,39 +714,71 @@ sds edc_fs_unified_diff(const char *path, const char *old_text, const char *new_
     size_t nn = split_diff_lines(new_text, nl, &new_lines);
 
     size_t *dp = calloc((on + 1) * (nn + 1), sizeof(*dp));
-    if (!dp) { free(old_lines); free(new_lines); return NULL; }
+    if (!dp)
+    {
+        free(old_lines);
+        free(new_lines);
+        return NULL;
+    }
     for (size_t i = on; i-- > 0;)
         for (size_t j = nn; j-- > 0;)
-            dp[i * (nn + 1) + j] = same_line(&old_lines[i], &new_lines[j])
-                                       ? 1 + dp[(i + 1) * (nn + 1) + (j + 1)]
-                                       : (dp[(i + 1) * (nn + 1) + j] > dp[i * (nn + 1) + (j + 1)]
-                                              ? dp[(i + 1) * (nn + 1) + j]
-                                              : dp[i * (nn + 1) + (j + 1)]);
+            dp[i * (nn + 1) + j] =
+                same_line(&old_lines[i], &new_lines[j])
+                    ? 1 + dp[(i + 1) * (nn + 1) + (j + 1)]
+                    : (dp[(i + 1) * (nn + 1) + j] > dp[i * (nn + 1) + (j + 1)] ? dp[(i + 1) * (nn + 1) + j]
+                                                                               : dp[i * (nn + 1) + (j + 1)]);
 
     size_t ocount = 0, ncount = 0, i = 0, j = 0;
     while (i < on || j < nn)
     {
-        if (i < on && j < nn && same_line(&old_lines[i], &new_lines[j])) { ocount++; ncount++; i++; j++; }
-        else if (i < on && (j == nn || dp[(i + 1) * (nn + 1) + j] >= dp[i * (nn + 1) + (j + 1)])) { ocount++; i++; }
-        else { ncount++; j++; }
+        if (i < on && j < nn && same_line(&old_lines[i], &new_lines[j]))
+        {
+            ocount++;
+            ncount++;
+            i++;
+            j++;
+        }
+        else if (i < on && (j == nn || dp[(i + 1) * (nn + 1) + j] >= dp[i * (nn + 1) + (j + 1)]))
+        {
+            ocount++;
+            i++;
+        }
+        else
+        {
+            ncount++;
+            j++;
+        }
     }
-    if (first_line < 1) first_line = 1;
+    if (first_line < 1)
+        first_line = 1;
     sds out = sdscatprintf(sdsempty(), "--- a/%s\n+++ b/%s\n@@ -%" PRId64 ",%zu +%" PRId64 ",%zu @@\n",
-                           path ? path : "(file)", path ? path : "(file)",
-                           first_line, ocount, first_line, ncount);
+                           path ? path : "(file)", path ? path : "(file)", first_line, ocount, first_line, ncount);
 
-    i = 0; j = 0;
+    i = 0;
+    j = 0;
     while (i < on || j < nn)
     {
         if (i < on && j < nn && same_line(&old_lines[i], &new_lines[j]))
-        { out = sdscatprintf(out, " %.*s\n", (int)old_lines[i].n, old_lines[i].p); i++; j++; }
+        {
+            out = sdscatprintf(out, " %.*s\n", (int)old_lines[i].n, old_lines[i].p);
+            i++;
+            j++;
+        }
         else if (i < on && (j == nn || dp[(i + 1) * (nn + 1) + j] >= dp[i * (nn + 1) + (j + 1)]))
-        { out = sdscatprintf(out, "-%.*s\n", (int)old_lines[i].n, old_lines[i].p); i++; }
+        {
+            out = sdscatprintf(out, "-%.*s\n", (int)old_lines[i].n, old_lines[i].p);
+            i++;
+        }
         else
-        { out = sdscatprintf(out, "+%.*s\n", (int)new_lines[j].n, new_lines[j].p); j++; }
+        {
+            out = sdscatprintf(out, "+%.*s\n", (int)new_lines[j].n, new_lines[j].p);
+            j++;
+        }
     }
 
-    free(dp); free(old_lines); free(new_lines);
+    free(dp);
+    free(old_lines);
+    free(new_lines);
     return out;
 }
 
@@ -819,9 +864,8 @@ static sds edc_tool_edit_file_io(struct fs_job *job, EdcError **error)
 
     if (expected_replacements > 0 && selected_n != (size_t)expected_replacements)
     {
-        edc_error_set(error, EDC_ERR_EXEC,
-                      "Error: expected %" PRId64 " replacements but would make %zu.", expected_replacements,
-                      selected_n);
+        edc_error_set(error, EDC_ERR_EXEC, "Error: expected %" PRId64 " replacements but would make %zu.",
+                      expected_replacements, selected_n);
         goto cleanup;
     }
 
@@ -861,7 +905,7 @@ static sds edc_tool_edit_file_io(struct fs_job *job, EdcError **error)
         result = sdscatprintf(sdsempty(), "Successfully edited %s", path);
     }
 
- cleanup:
+cleanup:
     free(matches);
     free(selected);
     if (old_text_eol)
@@ -911,8 +955,7 @@ static void edc_tool_exec_edit_file_async(struct edc_toolbox_call_ctx *ctx, stru
         return;
     }
 
-    sds safe = edc_sandbox_verify_path_at(ctx->tb->conf, edc_scheduler_task_workdir(ctx->task),
-                                          path, true, &error);
+    sds safe = edc_sandbox_verify_path_at(ctx->tb->conf, edc_scheduler_task_workdir(ctx->task), path, true, &error);
     if (!safe)
     {
         callback(ctx, NULL, error);
@@ -938,33 +981,23 @@ static void edc_tool_create_edit_file(struct edc_toolbox *tb)
         "file rather than rewriting whole files. If old_text matches multiple times, provide more context or set "
         "occurrence, line_hint, replace_all, and expected_replacements. Shows closest-match diagnostics on failure.";
 
-    struct edc_tool_param *path = edc_tool_param_new("path", edc_param_str_type("The file path to edit", NULL), true);
-    struct edc_tool_param *old_text =
-        edc_tool_param_new("old_text", edc_param_str_type("The text to find and replace", NULL), true);
-    struct edc_tool_param *new_text =
-        edc_tool_param_new("new_text", edc_param_str_type("The text to replace with", NULL), true);
-    struct edc_tool_param *replace_all =
-        edc_tool_param_new("replace_all", edc_param_bool_type("Replace all occurrences (default false)"), false);
-
-    struct edc_tool_param *occurrence = edc_tool_param_new(
-        "occurrence",
-        edc_param_int_type("Optional 1-based occurrence to replace when old_text appears multiple times.", 1,
-                           G_MAXINT64),
-        false);
-
-    struct edc_tool_param *line_hint = edc_tool_param_new(
-        "line_hint", edc_param_int_type("Optional 1-based line hint used to choose the nearest match.", 1, G_MAXINT64),
-        false);
-
-    struct edc_tool_param *expected_replacements = edc_tool_param_new(
-        "expected_replacements",
-        edc_param_int_type("Optional guard for the number of replacements that must be made.", 1, G_MAXINT64), false);
-
-    struct edc_tool_param *params[] = {
-        path, old_text, new_text, replace_all, occurrence, line_hint, expected_replacements, NULL};
-    struct edc_tool *tool = edc_tool_new_v(name, desc, params, edc_tool_exec_edit_file_async);
+    static const char *const params =
+        "{\"type\":\"object\","
+        "\"properties\":{"
+        "\"path\":{\"type\":\"string\",\"description\":\"The file path to edit\"},"
+        "\"old_text\":{\"type\":\"string\",\"description\":\"The text to find and replace\"},"
+        "\"new_text\":{\"type\":\"string\",\"description\":\"The text to replace with\"},"
+        "\"replace_all\":{\"type\":\"boolean\",\"description\":\"Replace all occurrences (default false)\"},"
+        "\"occurrence\":{\"type\":\"integer\",\"description\":\"Optional 1-based occurrence to replace when old_text "
+        "appears multiple times.\",\"minimum\":1},"
+        "\"line_hint\":{\"type\":\"integer\",\"description\":\"Optional 1-based line hint used to choose the nearest "
+        "match.\",\"minimum\":1},"
+        "\"expected_replacements\":{\"type\":\"integer\",\"description\":\"Optional guard for the number of "
+        "replacements that must be made.\",\"minimum\":1}"
+        "},\"required\":[\"path\",\"old_text\",\"new_text\"]}";
+    struct edc_tool *tool = edc_tool_new_json(name, desc, params, edc_tool_exec_edit_file_async);
     edc_tool_set_snippet(tool, "Replace an exact snippet in a file; preferred over sed -i (disambiguate when "
-                             "it repeats)");
+                               "it repeats)");
     edc_tool_set_guidelines(tool, "Read the file first: old_text must match it byte for byte.");
     edc_toolbox_register(tb, tool);
 }

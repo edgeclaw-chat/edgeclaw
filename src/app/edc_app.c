@@ -12,6 +12,7 @@
 #include "edc_endpoint_probe.h"
 #include "edc_file_utils.h"
 #include "edc_init_env.h"
+#include "edc_lua_runtime.h"
 #include "edc_llm_actor.h"
 #include "edc_llm_request.h"
 #include "edc_sandbox.h"
@@ -579,6 +580,14 @@ struct edc_app *edc_app_new(bool setup, int sandbox_override, int memo_extract_o
         log_info("update check: disabled in config.json (update_check=false)");
     }
 
+    {
+        sds plugins_dir = edc_path_join(app->config->edc_home, "plugins", NULL);
+        int n_lua = edc_lua_plugins_load(app->toolbox, app->scheduler, plugins_dir);
+        if (n_lua > 0)
+            log_info("lua plugins: loaded %d tool plugin(s) from %s", n_lua, plugins_dir);
+        sdsfree(plugins_dir);
+    }
+
     edc_actor_runner_start(app->runner);
 
     sdsfree(edc_home);
@@ -671,6 +680,8 @@ void edc_app_shutdown(struct edc_app *app)
 
     edc_actor_runner_free(app->runner);
     app->runner = NULL;
+
+    edc_lua_plugins_free();
 
     edc_llm_request_unbind();
     edc_context_set_tool_section_provider(NULL, NULL);

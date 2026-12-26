@@ -9,6 +9,7 @@
 #include "edc_channel_actor.h"
 #include "edc_compat.h"
 #include "edc_error.h"
+#include "edc_tool_params_json.h"
 #include "edc_crontab_jobs.h"
 #include "edc_file_utils.h"
 #include "edc_scheduler.h"
@@ -615,29 +616,21 @@ static void edc_tool_crontab_exec_async(struct edc_toolbox_call_ctx *ctx, struct
 
 static void edc_tool_create_crontab(struct edc_toolbox *tb)
 {
-    struct edc_tool_param *params = NULL;
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("action",
-                                         edc_param_str_type("Action to perform", "add", "list", "remove", NULL), true));
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("message", edc_param_str_type("Reminder message (for add)", NULL), false));
-
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("every_seconds",
-                                 edc_param_int_type("Interval in seconds (for recurring task)", 1, G_MAXINT64), false));
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new(
-                          "cron_expr",
-                          edc_param_str_type("Cron expression like '0 2 * * *' (for scheduled tasks)", NULL), false));
-
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new(
-                  "tz", edc_param_str_type("IANA timezone for cron expressions (e.g. 'China/Beijing')", NULL), false));
-
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new(
-            "at", edc_param_str_type("ISO datetime for one-time execution (e.g. '2026-05-01T12:00:00')", NULL), false));
-
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("job_id", edc_param_str_type("Job ID (for remove)", NULL), false));
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("name", edc_param_str_type("Job Name (for add)", NULL), false));
-
+    static const char *const params =
+        "{\"type\":\"object\","
+        "\"properties\":{"
+        "\"action\":{\"type\":\"string\",\"description\":\"Action to perform\",\"enum\":[\"add\",\"list\",\"remove\"]},"
+        "\"message\":{\"type\":\"string\",\"description\":\"Reminder message (for add)\"},"
+        "\"every_seconds\":{\"type\":\"integer\",\"description\":\"Interval in seconds (for recurring task)\",\"minimum\":1},"
+        "\"cron_expr\":{\"type\":\"string\",\"description\":\"Cron expression like '0 2 * * *' (for scheduled tasks)\"},"
+        "\"tz\":{\"type\":\"string\",\"description\":\"IANA timezone for cron expressions (e.g. 'China/Beijing')\"},"
+        "\"at\":{\"type\":\"string\",\"description\":\"ISO datetime for one-time execution (e.g. '2026-05-01T12:00:00')\"},"
+        "\"job_id\":{\"type\":\"string\",\"description\":\"Job ID (for remove)\"},"
+        "\"name\":{\"type\":\"string\",\"description\":\"Job Name (for add)\"}"
+        "},\"required\":[\"action\"]}";
     struct edc_tool *tool =
-        edc_tool_new("crontab", "Schedule reminders and recurring tasks. Actions: add, list, remove.", params,
-                     edc_tool_crontab_exec_async);
+        edc_tool_new_json("crontab", "Schedule reminders and recurring tasks. Actions: add, list, remove.", params,
+                          edc_tool_crontab_exec_async);
 
     struct edc_tool_crontab_svc *state = calloc(1, sizeof(*state));
     state->sched = tb->scheduler ? tb->scheduler->state : NULL;

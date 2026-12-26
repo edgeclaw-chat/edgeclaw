@@ -18,6 +18,7 @@ cc_library(
         "//src/common:update_run",
         "//src/common:update_cli",
             "//src/kernel:kernel",
+            "//src/lua:lua_runtime",
             "//src/sandbox:sandbox",
         "//src/shell:shell",
             "//src/toolbox:toolbox",

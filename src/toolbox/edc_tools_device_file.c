@@ -1,5 +1,6 @@
 ﻿#include "edc_tools_device_file.h"
 #include "edc_config.h"
+#include "edc_tool_params_json.h"
 #include "edc_toolbox.h"
 #include "edc_tools.h"
 #include "log.h"
@@ -1111,22 +1112,18 @@ static void edc_tool_device_download_exec_async(struct edc_toolbox_call_ctx *tb_
 
 static struct edc_tool *edc_tool_create_device_upload(struct edc_toolbox *tb)
 {
-    struct edc_tool_param *params = NULL;
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("local_path", edc_param_str_type("Local file path on host to upload", NULL), true));
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("remote_path",
-                                         edc_param_str_type("Remote file path on device destination", NULL), true));
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new(
-                          "mode",
-                          edc_param_str_type(
-                              "File permission mode in octal, e.g. \"644\" for rw-r--r-- (default \"644\")", NULL),
-                          false));
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new(
-                          "timeout", edc_param_int_type("Timeout per chunk in seconds (default 60)", 1, 3600), false));
-
+    static const char *const params =
+        "{\"type\":\"object\","
+        "\"properties\":{"
+        "\"local_path\":{\"type\":\"string\",\"description\":\"Local file path on host to upload\"},"
+        "\"remote_path\":{\"type\":\"string\",\"description\":\"Remote file path on device destination\"},"
+        "\"mode\":{\"type\":\"string\",\"description\":\"File permission mode in octal, e.g. \\\"644\\\" for rw-r--r-- (default \\\"644\\\")\"},"
+        "\"timeout\":{\"type\":\"integer\",\"description\":\"Timeout per chunk in seconds (default 60)\",\"minimum\":1,\"maximum\":3600}"
+        "},\"required\":[\"local_path\",\"remote_path\"]}";
     struct edc_tool *tool =
-        edc_tool_new("device_upload",
-                     "Upload a file from the host to a remote device agent (supports chunked transfer for large files)",
-                     params, edc_tool_device_upload_exec_async);
+        edc_tool_new_json("device_upload",
+                          "Upload a file from the host to a remote device agent (supports chunked transfer for large files)",
+                          params, edc_tool_device_upload_exec_async);
     edc_tool_set_snippet(tool, "Upload a file to the remote device");
     edc_tool_set_guidelines(tool, "Transfers to the device; the local path is read through the sandbox.");
     edc_toolbox_register(tb, tool);
@@ -1135,17 +1132,17 @@ static struct edc_tool *edc_tool_create_device_upload(struct edc_toolbox *tb)
 
 static struct edc_tool *edc_tool_create_device_download(struct edc_toolbox *tb)
 {
-    struct edc_tool_param *params = NULL;
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("remote_path",
-                                         edc_param_str_type("Remote file path on device to download", NULL), true));
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("local_path", edc_param_str_type("Local destination file path on host", NULL), true));
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new(
-                          "timeout", edc_param_int_type("Timeout per chunk in seconds (default 60)", 1, 3600), false));
-
-    struct edc_tool *tool = edc_tool_new(
+    static const char *const params =
+        "{\"type\":\"object\","
+        "\"properties\":{"
+        "\"remote_path\":{\"type\":\"string\",\"description\":\"Remote file path on device to download\"},"
+        "\"local_path\":{\"type\":\"string\",\"description\":\"Local destination file path on host\"},"
+        "\"timeout\":{\"type\":\"integer\",\"description\":\"Timeout per chunk in seconds (default 60)\",\"minimum\":1,\"maximum\":3600}"
+        "},\"required\":[\"remote_path\",\"local_path\"]}";
+    struct edc_tool *tool = edc_tool_new_json(
         "device_download",
-        "Download a file from a remote device agent to the host (supports chunked transfer for large files)", params,
-        edc_tool_device_download_exec_async);
+        "Download a file from a remote device agent to the host (supports chunked transfer for large files)",
+        params, edc_tool_device_download_exec_async);
     edc_tool_set_snippet(tool, "Download a file from the remote device");
     edc_tool_set_guidelines(tool, "Writes the local copy through the sandbox.");
     edc_toolbox_register(tb, tool);

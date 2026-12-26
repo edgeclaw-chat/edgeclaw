@@ -9,6 +9,7 @@
 #include "edc_state_store.h"
 #include "edc_task.h"
 #include "edc_task_group.h"
+#include "edc_tool_params_json.h"
 #include "edc_toolbox.h"
 #include "edc_tools.h"
 #include "sds.h"
@@ -725,25 +726,27 @@ void edc_tools_memory_register(struct edc_toolbox *tb)
         const char *desc = "Search this session's shared memory entries with one or more PCRE2 regexes "
                            "(case-insensitive), matched anywhere in title / summary / detail. "
                            "Returns one index line per hit, grouped per pattern; use memory_get for the full detail.";
-        struct edc_tool *tool = edc_tool_new(
-            "memory_search", desc,
-            edc_tool_param_new("patterns",
-                               edc_param_array_type("Regexes to look for, e.g. [\"bazel\",\"^m3\\\\b\"]",
-                                                    edc_param_str_type("PCRE2 regex", NULL)),
-                               true),
-            memory_search_exec);
+        static const char *const params =
+            "{\"type\":\"object\","
+            "\"properties\":{"
+            "\"patterns\":{\"type\":\"array\",\"description\":\"Regexes to look for, e.g. [\\\"bazel\\\",\\\"^m3\\\\\\\\b\\\"]\","
+            "\"items\":{\"type\":\"string\",\"description\":\"PCRE2 regex\"}}"
+            "},\"required\":[\"patterns\"]}";
+        struct edc_tool *tool = edc_tool_new_json("memory_search", desc, params, memory_search_exec);
         edc_tool_set_snippet(tool, "Search this session's durable notes");
         edc_tool_set_keep_full_output(tool, true);
         edc_tool_set_scope(tool, EDC_TOOL_SCOPE_NORMAL | EDC_TOOL_SCOPE_MEMORY);
         edc_toolbox_register(tb, tool);
     }
     {
-        const char *desc = "List this session's shared memory entries as index lines, newest ids included. Page "
-                           "through with offset/n (n is capped at 50).";
-        struct edc_tool_param *params = edc_tool_param_new("offset", edc_param_int_type("Start index (0 = first)", 0, 100000), false);
-        params->next = edc_tool_param_new("n", edc_param_int_type("How many to list (default 20, max 50)", 1, 50), false);
+        static const char *const params =
+            "{\"type\":\"object\","
+            "\"properties\":{"
+            "\"offset\":{\"type\":\"integer\",\"description\":\"Start index (0 = first)\",\"minimum\":0,\"maximum\":100000},"
+            "\"n\":{\"type\":\"integer\",\"description\":\"How many to list (default 20, max 50)\",\"minimum\":1,\"maximum\":50}"
+            "},\"required\":[]}";
         const char *d2 = "List this session's shared memory entries (index lines: id, title, summary).";
-        struct edc_tool *tool = edc_tool_new("memory_list", d2, params, memory_list_exec);
+        struct edc_tool *tool = edc_tool_new_json("memory_list", d2, params, memory_list_exec);
         edc_tool_set_snippet(tool, "List this session's durable notes");
         edc_tool_set_keep_full_output(tool, true);
         edc_tool_set_scope(tool, EDC_TOOL_SCOPE_NORMAL | EDC_TOOL_SCOPE_MEMORY);
@@ -752,13 +755,13 @@ void edc_tools_memory_register(struct edc_toolbox *tb)
     {
         const char *desc = "Fetch the full detail (and rev) of one or more session-memory entries by id. Ids come "
                            "from memory_list / memory_search / the session memory notice.";
-        struct edc_tool *tool = edc_tool_new(
-            "memory_get", desc,
-            edc_tool_param_new("ids",
-                               edc_param_array_type("Entry ids, e.g. [\"m1\",\"m12\"]",
-                                                    edc_param_str_type("Entry id, e.g. \"m12\"", NULL)),
-                               true),
-            memory_get_exec);
+        static const char *const params =
+            "{\"type\":\"object\","
+            "\"properties\":{"
+            "\"ids\":{\"type\":\"array\",\"description\":\"Entry ids, e.g. [\\\"m1\\\",\\\"m12\\\"]\","
+            "\"items\":{\"type\":\"string\",\"description\":\"Entry id, e.g. \\\"m12\\\"\"}}"
+            "},\"required\":[\"ids\"]}";
+        struct edc_tool *tool = edc_tool_new_json("memory_get", desc, params, memory_get_exec);
         edc_tool_set_snippet(tool, "Read notes in full, by id");
         edc_tool_set_keep_full_output(tool, true);
         edc_tool_set_scope(tool, EDC_TOOL_SCOPE_NORMAL | EDC_TOOL_SCOPE_MEMORY);
@@ -770,19 +773,14 @@ void edc_tools_memory_register(struct edc_toolbox *tb)
                                 "reasoning / error text in detail; never a progress log. To change or merge into an "
                                 "existing entry use memory_update; to retire one use memory_supersede.",
                                 scope_note);
-        struct edc_tool_param *params = edc_tool_param_new("title", edc_param_str_type("One-line title", NULL), true);
-        params->next = edc_tool_param_new(
-            "summary",
-            edc_param_str_type("One or two sentences. Every fact it names (commit ids, snake_case identifiers) must "
-                               "also appear in detail, or the write is refused",
-                               NULL),
-            false);
-        params->next->next = edc_tool_param_new(
-            "detail",
-            edc_param_str_type("Full detail: paths, commands, error text. Must contain every fact named in summary",
-                               NULL),
-            false);
-        struct edc_tool *tool = edc_tool_new("memory_write", desc, params, memory_write_exec);
+        static const char *const params =
+            "{\"type\":\"object\","
+            "\"properties\":{"
+            "\"title\":{\"type\":\"string\",\"description\":\"One-line title\"},"
+            "\"summary\":{\"type\":\"string\",\"description\":\"One or two sentences. Every fact it names (commit ids, snake_case identifiers) must also appear in detail, or the write is refused\"},"
+            "\"detail\":{\"type\":\"string\",\"description\":\"Full detail: paths, commands, error text. Must contain every fact named in summary\"}"
+            "},\"required\":[\"title\"]}";
+        struct edc_tool *tool = edc_tool_new_json("memory_write", desc, params, memory_write_exec);
         sdsfree(desc);
         edc_tool_set_snippet(tool, "Record a durable note");
         edc_tool_set_keep_full_output(tool, true);
@@ -794,21 +792,20 @@ void edc_tools_memory_register(struct edc_toolbox *tb)
                            "entry needs its `id` and the `expected_rev` you read (from memory_get) plus any of "
                            "title / summary / detail to overwrite; omitted fields keep their old value. ATOMIC: if "
                            "any item is unknown or stale, none is updated.";
-        struct edc_param_object_property props[] = {
-            {"id", edc_param_str_type("Entry id, e.g. \"m12\"", NULL), true},
-            {"expected_rev", edc_param_int_type("The entry's rev from memory_get", 1, 2000000000), true},
-            {"title", edc_param_str_type("New title (omit to keep)", NULL), false},
-            {"summary", edc_param_str_type("New summary (omit to keep)", NULL), false},
-            {"detail", edc_param_str_type("New detail (omit to keep)", NULL), false},
-        };
-        struct edc_tool *tool = edc_tool_new(
-            "memory_update", desc,
-            edc_tool_param_new(
-                "entries",
-                edc_param_array_type("Updates, e.g. [{\"id\":\"m12\",\"expected_rev\":47,\"summary\":\"...\"}]",
-                                     edc_param_object_type("One entry update", props, G_N_ELEMENTS(props))),
-                true),
-            memory_update_exec);
+        static const char *const params =
+            "{\"type\":\"object\","
+            "\"properties\":{"
+            "\"entries\":{\"type\":\"array\",\"description\":\"Updates, e.g. [{\\\"id\\\":\\\"m12\\\",\\\"expected_rev\\\":47,\\\"summary\\\":\\\"...\\\"}]\","
+            "\"items\":{\"type\":\"object\",\"description\":\"One entry update\","
+            "\"properties\":{"
+            "\"id\":{\"type\":\"string\",\"description\":\"Entry id, e.g. \\\"m12\\\"\"},"
+            "\"expected_rev\":{\"type\":\"integer\",\"description\":\"The entry's rev from memory_get\",\"minimum\":1,\"maximum\":2000000000},"
+            "\"title\":{\"type\":\"string\",\"description\":\"New title (omit to keep)\"},"
+            "\"summary\":{\"type\":\"string\",\"description\":\"New summary (omit to keep)\"},"
+            "\"detail\":{\"type\":\"string\",\"description\":\"New detail (omit to keep)\"}"
+            "},\"required\":[\"id\",\"expected_rev\"]}}"
+            "},\"required\":[\"entries\"]}";
+        struct edc_tool *tool = edc_tool_new_json("memory_update", desc, params, memory_update_exec);
         edc_tool_set_snippet(tool, "Revise a note in place");
         edc_tool_set_keep_full_output(tool, true);
         edc_tool_set_scope(tool, EDC_TOOL_SCOPE_NORMAL | EDC_TOOL_SCOPE_MEMORY);
@@ -821,17 +818,15 @@ void edc_tools_memory_register(struct edc_toolbox *tb)
                            "retire cannot hide a fact another task just wrote; a mismatched rev refuses the whole "
                            "batch. ATOMIC: if any id is unknown or any rev is stale, none is retired. Ids come from "
                            "memory_search / memory_list / memory_get.";
-        struct edc_tool_param *sp = edc_tool_param_new(
-            "ids",
-            edc_param_array_type("Entry ids to retire, e.g. [\"m9\",\"m12\"]",
-                                 edc_param_str_type("Entry id, e.g. \"m9\"", NULL)),
-            true);
-        sp->next = edc_tool_param_new(
-            "expected_revs",
-            edc_param_array_type("Rev of each id from memory_get, same order as ids, e.g. [47,12]",
-                                 edc_param_int_type("The entry's rev from memory_get", 1, 2000000000)),
-            false);
-        struct edc_tool *tool = edc_tool_new("memory_supersede", desc, sp, memory_supersede_exec);
+        static const char *const params =
+            "{\"type\":\"object\","
+            "\"properties\":{"
+            "\"ids\":{\"type\":\"array\",\"description\":\"Entry ids to retire, e.g. [\\\"m9\\\",\\\"m12\\\"]\","
+            "\"items\":{\"type\":\"string\",\"description\":\"Entry id, e.g. \\\"m9\\\"\"}},"
+            "\"expected_revs\":{\"type\":\"array\",\"description\":\"Rev of each id from memory_get, same order as ids, e.g. [47,12]\","
+            "\"items\":{\"type\":\"integer\",\"description\":\"The entry's rev from memory_get\",\"minimum\":1,\"maximum\":2000000000}}"
+            "},\"required\":[\"ids\"]}";
+        struct edc_tool *tool = edc_tool_new_json("memory_supersede", desc, params, memory_supersede_exec);
         edc_tool_set_snippet(tool, "Retire a note (kept, marked obsolete)");
         edc_tool_set_keep_full_output(tool, true);
         edc_tool_set_scope(tool, EDC_TOOL_SCOPE_NORMAL | EDC_TOOL_SCOPE_MEMORY);
@@ -845,17 +840,15 @@ void edc_tools_memory_register(struct edc_toolbox *tb)
                            "id from memory_get — so a stale delete cannot swallow a fact another task just wrote; a "
                            "mismatched rev refuses the whole batch. ATOMIC: if any id is unknown or any rev is stale, "
                            "none is deleted. Ids come from memory_search / memory_list / memory_get.";
-        struct edc_tool_param *dp = edc_tool_param_new(
-            "ids",
-            edc_param_array_type("Entry ids to delete, e.g. [\"m9\",\"m12\"]",
-                                 edc_param_str_type("Entry id, e.g. \"m9\"", NULL)),
-            true);
-        dp->next = edc_tool_param_new(
-            "expected_revs",
-            edc_param_array_type("Rev of each id from memory_get, same order as ids, e.g. [47,12]",
-                                 edc_param_int_type("The entry's rev from memory_get", 1, 2000000000)),
-            false);
-        struct edc_tool *tool = edc_tool_new("memory_delete", desc, dp, memory_delete_exec);
+        static const char *const params =
+            "{\"type\":\"object\","
+            "\"properties\":{"
+            "\"ids\":{\"type\":\"array\",\"description\":\"Entry ids to delete, e.g. [\\\"m9\\\",\\\"m12\\\"]\","
+            "\"items\":{\"type\":\"string\",\"description\":\"Entry id, e.g. \\\"m9\\\"\"}},"
+            "\"expected_revs\":{\"type\":\"array\",\"description\":\"Rev of each id from memory_get, same order as ids, e.g. [47,12]\","
+            "\"items\":{\"type\":\"integer\",\"description\":\"The entry's rev from memory_get\",\"minimum\":1,\"maximum\":2000000000}}"
+            "},\"required\":[\"ids\"]}";
+        struct edc_tool *tool = edc_tool_new_json("memory_delete", desc, params, memory_delete_exec);
         edc_tool_set_snippet(tool, "Delete a note for real");
         edc_tool_set_keep_full_output(tool, true);
         edc_tool_set_scope(tool, EDC_TOOL_SCOPE_NORMAL | EDC_TOOL_SCOPE_MEMORY);

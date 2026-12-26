@@ -1,6 +1,7 @@
 #include "edc_tools_device_shell.h"
 #include "edc_compat.h"
 #include "edc_config.h"
+#include "edc_tool_params_json.h"
 #include "edc_toolbox.h"
 #include "edc_tools.h"
 #include "log.h"
@@ -552,14 +553,15 @@ static void edc_tool_device_shell_exec_async(struct edc_toolbox_call_ctx *tb_ctx
 
 struct edc_tool *edc_tool_create_device_shell(struct edc_toolbox *tb)
 {
-    struct edc_tool_param *params = NULL;
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("command",
-                                         edc_param_str_type("Shell command to execute on remote device", NULL), true));
-    EDC_LL_APPEND(struct edc_tool_param, params, edc_tool_param_new("timeout", edc_param_int_type("Timeout in seconds (default 30)", 1, 3600), false));
-
+    static const char *const params =
+        "{\"type\":\"object\","
+        "\"properties\":{"
+        "\"command\":{\"type\":\"string\",\"description\":\"Shell command to execute on remote device\"},"
+        "\"timeout\":{\"type\":\"integer\",\"description\":\"Timeout in seconds (default 30)\",\"minimum\":1,\"maximum\":3600}"
+        "},\"required\":[\"command\"]}";
     struct edc_tool *tool =
-        edc_tool_new("device_shell", "Execute a shell command on a remote device agent (PPPoS or TCP socket)", params,
-                     edc_tool_device_shell_exec_async);
+        edc_tool_new_json("device_shell", "Execute a shell command on a remote device agent (PPPoS or TCP socket)",
+                          params, edc_tool_device_shell_exec_async);
     edc_tool_set_snippet(tool, "Run a command on the remote device");
     edc_tool_set_guidelines(tool, "Runs on the device over PPPoS/TCP, not in this sandbox.");
     edc_toolbox_register(tb, tool);
