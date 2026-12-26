@@ -483,7 +483,15 @@ struct edc_mcp_transport *edc_mcp_transport_stdio_new(struct uv_loop_s *loop, co
     int rc = uv_spawn((uv_loop_t *)loop, &im->proc, &opts);
     if (helper_file) { sdsfree(helper_file); free(helper_args); }
     if (helper_cmdline) sdsfree(helper_cmdline);
-    for (int i = 0; merged[i]; i++) free(merged[i]);
+    /* merged[] holds two allocators: [0, base) are malloc'd by edc_shell_env_build(),
+     * [base, m) are sds strings from sdscatprintf(). Free each with its own allocator. */
+    for (int i = 0; i < m; i++)
+    {
+        if (i < base)
+            free(merged[i]);
+        else
+            sdsfree(merged[i]);
+    }
     free(merged);
     if (rc != 0)
     {
