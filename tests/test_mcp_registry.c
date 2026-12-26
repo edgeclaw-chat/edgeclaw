@@ -56,7 +56,9 @@ static const char *kServer =
     "        who=(req.get('params',{}).get('arguments') or {}).get('who')\n"
     "        if who=='crash':\n"
     "            sys.exit(1)\n"
-    "        if who=='error':\n"
+    "        if who=='env':\n"
+    "            res={'content':[{'type':'text','text':os.environ.get('TEST_MCP_ENV','missing')}],'isError':False}\n"
+    "        elif who=='error':\n"
     "            res={'content':[{'type':'text','text':'boom'}],'isError':True}\n"
     "        elif who=='delay':\n"
     "            import time; time.sleep(0.4)\n"
@@ -162,7 +164,8 @@ int main(void)
     snprintf(empty_path, sizeof(empty_path), "%s/empty", home);
     snprintf(cfgpath, sizeof(cfgpath), "%s/mcp.json", edcdir);
     f = fopen(cfgpath, "w");
-    fprintf(f, "{\"mcpServers\":{\"fake\":{\"command\":\"python3\",\"args\":[\"%s\",\"%s\",\"%s\"]},"
+    fprintf(f, "{\"mcpServers\":{\"fake\":{\"command\":\"python3\",\"args\":[\"%s\",\"%s\",\"%s\"],"
+              "\"env\":{\"TEST_MCP_ENV\":\"from-config\"}}},"
               "\"off\":{\"command\":\"python3\",\"args\":[\"%s\"],\"enabled\":false}}}", script,
             extra_path, empty_path, script);
     fclose(f);
@@ -291,6 +294,26 @@ int main(void)
             }
             CHECK(seen_call && got_text && strcmp(got_text, "hello-world") == 0,
                   "tool call returned server result: '%s'", got_text ? got_text : "(null)");
+            free(ctx);
+            if (got_text) sdsfree(got_text); got_text = NULL;
+
+            /* stdio MCP server env: merged[] holds both malloc'd base env strings and SDS
+             * strings from sdscatprintf(). Releasing the SDS ones with free() aborted with
+             * "free(): invalid pointer" right after uv_spawn(). Verify the child also
+             * actually received the injected variable. */
+            seen_call = false; got_error = 0;
+            ctx = edc_toolbox_call_ctx_new(tb, 0, NULL, NULL, NULL);
+            args = cJSON_CreateObject();
+            cJSON_AddStringToObject(args, "who", "env");
+            edc_toolbox_exec(ctx, "mcp__fake__hello", args, tool_done);
+            cJSON_Delete(args);
+            for (int i = 0; i < 300 && !seen_call; i++)
+            {
+                uv_run(&loop, UV_RUN_NOWAIT);
+                uv_sleep(10);
+            }
+            CHECK(seen_call && got_text && strcmp(got_text, "from-config") == 0,
+                  "stdio env reached the MCP server: '%s'", got_text ? got_text : "(null)");
             free(ctx);
             if (got_text) sdsfree(got_text); got_text = NULL;
 
