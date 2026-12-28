@@ -108,6 +108,7 @@ struct edc_history_slot
 };
 
 extern void edc_task_group_history_add_owned(struct edc_task_group *group, cJSON *msg);
+extern void edc_task_group_history_add_ref(struct edc_task_group *group, const char *msg_id, int64_t tokens);
 extern void edc_task_group_history_add_turn(struct edc_task_group *group, struct edc_turn *turn);
 
 extern void edc_task_group_history_reset(struct edc_task_group *group);

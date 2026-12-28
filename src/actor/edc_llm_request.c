@@ -252,8 +252,14 @@ void edc_llm_request_send(struct edc_scheduler *sched, struct edc_task *task, cJ
         const int from = task->active_turn->folded_prefix > 0 ? task->active_turn->folded_prefix : 0;
         req->turn_tail = edc_turn_msgs(task->active_turn, from, task->active_turn->msg_count);
     }
-    if (!is_memory_sink && task->group && task->group->group_id)
-        req->cache_key = sdscatprintf(sdsempty(), "%" PRId64, task->group->group_id);
+    if (!is_memory_sink)
+    {
+        int64_t cache_group = task->cache_lineage_group_id > 0
+                                  ? task->cache_lineage_group_id
+                                  : (task->group ? task->group->group_id : 0);
+        if (cache_group > 0)
+            req->cache_key = sdscatprintf(sdsempty(), "%" PRId64, cache_group);
+    }
     if (is_memory_sink && task->sink != EDC_SINK_GROUP_TITLE)
         /* Title tasks leave max_tokens unset (provider default): reasoning models spend part of
          * the budget on hidden thinking before the label, and a 1024 cap truncated that thinking

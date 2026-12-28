@@ -185,9 +185,12 @@ int main(void)
         }
         CHECK(child->group && (size_t)edc_task_group_history_count(child->group) == 2,
               "inherits the system prompt + the snapshot message");
-        CHECK(child->turns.tail - child->turns.head == 1, "the snapshot turn is attached to the child");
+        CHECK(child->turns.tail - child->turns.head == 0,
+              "fork history lives in child group history, not in a synthetic child turn");
         CHECK(child->forked_from == parent, "it remembers the parent");
         CHECK(child->fork_point_completion_seq == 0, "fork point = the parent group's watermark");
+        CHECK(child->cache_lineage_group_id == parent->group->group_id,
+              "fork inherits parent group's prompt_cache_key lineage");
 
         /* ── ③ 输入 ─────────────────────────────────────────────── */
 
