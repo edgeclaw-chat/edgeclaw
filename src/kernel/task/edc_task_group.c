@@ -205,12 +205,10 @@ void edc_task_group_history_add_owned(struct edc_task_group *group, cJSON *msg)
 
 void edc_task_group_history_add_ref(struct edc_task_group *group, const char *msg_id, int64_t tokens)
 {
-    if (!group || !msg_id || !*msg_id)
-        return;
     struct edc_history_slot *slot = history_slot_new(group);
     if (!slot)
         return;
-    slot->msg_id = sdsnew(msg_id);
+    slot->msg_id = msg_id && *msg_id ? sdsnew(msg_id) : NULL;
     slot->tokens = tokens;
 }
 

@@ -2013,13 +2013,9 @@ static void edc_commands_handle_task_fork(struct edc_session_manager *sm, struct
         {
             slot = &parent->group->history[i];
             if (slot->owned)
-            {
                 edc_task_group_history_add_owned(child_group, cJSON_Duplicate(slot->owned, 1));
-            }
-            else if (slot->msg_id && slot->msg_id[0])
-            {
+            else
                 edc_task_group_history_add_ref(child_group, slot->msg_id, slot->tokens);
-            }
         }
     }
 
