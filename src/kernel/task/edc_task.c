@@ -646,6 +646,9 @@ struct edc_task *edc_task_fork(struct edc_task *parent, int64_t task_id, const c
     struct edc_task *child = edc_task_new(task_id, parent->session_id, parent->group_id, desc, channel_type);
     child->forked_from = parent;
     child->fork_point_completion_seq = fork_point_completion_seq;
+    child->cache_lineage_group_id = parent->cache_lineage_group_id > 0
+                                        ? parent->cache_lineage_group_id
+                                        : (parent->group ? parent->group->group_id : 0);
     return child;
 }
 

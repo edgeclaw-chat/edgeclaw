@@ -177,6 +177,7 @@ struct edc_task
 
     struct edc_task *forked_from;
     uint32_t fork_point_completion_seq;
+    int64_t cache_lineage_group_id; /* fork 时继承父 group_id，供 OpenAI prompt_cache_key 复用前缀缓存 */
 
     struct edc_task_dep *deps;
     struct edc_task_dep *dependents;

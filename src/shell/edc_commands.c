@@ -655,8 +655,7 @@ static bool edc_commands_handle_session_memo(struct edc_session_manager *sm, str
 
 /* The shared tail of switching the active session: tell the frontend which
  * session is now displayed. Since ①b snapshots are pulled, this must be said
- * explicitly. Only sent when the session really changed, after the reply, so the
- * "Switched" text lands in the old session's transcript. */
+ * explicitly. Only sent when the session really changed. */
 static void cmd_notify_if_active_session_changed(struct edc_session_manager *sm, struct edc_actor *channel_actor,
                                                  struct edc_session *before)
 {
@@ -779,11 +778,6 @@ static bool edc_commands_handle_session_switch(struct edc_session_manager *sm, s
      * session keeps its in-memory object. */
     if (!new_sess->state_loaded)
         edc_session_store_load_session(sm, sched, new_sess);
-    sds reply =
-        sdscatprintf(sdsempty(), "**Switched** — `[%s]` %s", edc_id_str(new_sess->session_id),
-                     edc_session_get_name(new_sess));
-    edc_commands_reply(to, reply);
-    sdsfree(reply);
     cmd_notify_if_active_session_changed(sm, to.channel_actor, old);
     /* A reopened session added a tab: tell the frontend to refresh the tab strip too. */
     if (reopened)
@@ -1989,16 +1983,18 @@ static void edc_commands_handle_task_fork(struct edc_session_manager *sm, struct
         /* Inherit the parent group's memory summary (body + tracked-file lists): the child
          * continues the same work. The body is DB-only, so copy the parent's row into the
          * child's row; only the token estimate stays resident. */
-        if (parent->group->memory_tokens > 0 && session)
+        if (session)
         {
+            uint64_t created = 0, updated = 0, covers = 0;
             sds pbody = edc_state_store_group_memory_load(session->session_id, parent->group->group_id,
-                                                          NULL, NULL, NULL);
+                                                          &created, &updated, &covers);
             if (pbody)
             {
                 edc_state_store_group_memory_save(session->session_id, child_group->group_id, pbody,
-                                                  parent->group->memory_created_at,
-                                                  parent->group->memory_updated_at,
-                                                  parent->group->memory_covers_to);
+                                                  created, updated, covers);
+                child_group->memory_created_at = created;
+                child_group->memory_updated_at = updated;
+                child_group->memory_covers_to = covers;
                 child_group->memory_tokens = parent->group->memory_tokens;
                 sdsfree(pbody);
             }
@@ -2006,58 +2002,24 @@ static void edc_commands_handle_task_fork(struct edc_session_manager *sm, struct
         if (parent->group->fold_files)
             child_group->fold_files = edc_fold_files_dup(parent->group->fold_files);
 
-        /* The system prompt takes history[0] first, so the snapshot's first message is not mistaken for the system
-         * prompt by cb_send_llm */
-        /* The slot API hands out an owned copy, so it is moved straight into the child. */
-        cJSON *sys = edc_task_group_history_at(parent->group, 0);
-        if (sys)
-            edc_task_group_history_add_owned(child_group, sys);
-
-        /* Synthesize a turn: deep-copy the parent group's unfolded messages
-         * [1 .. fork_point) -- folded messages are not in history (pruned at landing). */
-        size_t snap_begin = 1;
-        struct edc_turn *snap = NULL;
-
-        if (edc_task_has_folded_turns(parent))
+        /* Fork semantics: the child group starts with an exact copy of the parent group's
+         * history up to the fork point (including the system history[0] and all owned
+         * toolset-delta entries). The child's own input turn (attached by adopt) is its
+         * next history item. Do NOT copy the parent's messages into a synthetic child turn:
+         * that would duplicate every inherited message into the child's per-task storage
+         * and make the fork's LLM input wrong. */
+        struct edc_history_slot *slot = NULL;
+        for (int i = 0; i < edc_task_group_history_count(parent->group) && (size_t)i < fork_point; i++)
         {
-            /* Rule 2: the parent's turns were folded by L1, so recover the parent's own
-             * full turns to keep the context at the fork point intact. Earlier folded
-             * history still relies only on the memory summary. */
-            snap = edc_task_snapshot_turns(parent, child->session_id, child->group_id, child->task_id,
-                                           child->active_turn ? 1 : 0);
-        }
-        else
-        {
-            /* Rule 1: the unfolded span [1+folded_count, fork_point) is the snapshot.
-             * appending each message writes it to the store under the child's turn 0. */
-            /* The child's input turn (attached by adopt) already holds ordinal 0; a second
-             * turn on the same ordinal would share its rows. */
-            snap = edc_turn_new_for(child->session_id, child->group_id, child->task_id,
-                                    child->active_turn ? 1 : 0);
-            if (snap_begin > fork_point)
-                snap_begin = fork_point;
-            for (size_t i = snap_begin; i < fork_point; i++)
+            slot = &parent->group->history[i];
+            if (slot->owned)
             {
-                cJSON *msg = edc_task_group_history_at(parent->group, (int)i);
-                if (!msg)
-                    break;
-                /* A copy MUST get a fresh identity: messages.id is the primary key, so
-                 * reusing it would replace the parent's row. */
-                cJSON_DeleteItemFromObject(msg, "id");
-                edc_turn_add_message(snap, msg);
+                edc_task_group_history_add_owned(child_group, cJSON_Duplicate(slot->owned, 1));
             }
-        }
-
-        if (snap && snap->msg_count > 0)
-        {
-            /* The child group's history is the derived view of the turns; rebuild it from
-             * the snapshot the same way every other path does. */
-            edc_task_group_history_add_turn(child_group, snap);
-            edc_task_add_turn(child, snap);
-        }
-        else if (snap)
-        {
-            edc_turn_free(snap);
+            else if (slot->msg_id && slot->msg_id[0])
+            {
+                edc_task_group_history_add_ref(child_group, slot->msg_id, slot->tokens);
+            }
         }
     }
 
