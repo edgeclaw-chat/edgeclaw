@@ -70,6 +70,17 @@ static void test_fork(void)
     CHECK(child->fork_point_completion_seq == 42, "fork_point_completion_seq set");
     CHECK(edc_task_is_ready(child), "forked task starts at READY");
 
+    parent->last_total_tokens = 600000;
+    parent->last_fold_epoch = 3;
+    parent->last_hist_len = 400;
+    parent->last_turn_len = 12;
+    struct edc_task *child2 = edc_task_fork(parent, edc_test_id("task-child2"), "child task 2", 42, edc_channel_adapter);
+    CHECK(child2->last_total_tokens == 600000, "fork inherits parent last_total_tokens");
+    CHECK(child2->last_fold_epoch == 3, "fork inherits parent last_fold_epoch");
+    CHECK(child2->last_hist_len == 400, "fork inherits parent last_hist_len");
+    CHECK(child2->last_turn_len == 12, "fork inherits parent last_turn_len");
+    edc_task_free(child2);
+
     edc_task_free(parent);
     edc_task_free(child);
 }

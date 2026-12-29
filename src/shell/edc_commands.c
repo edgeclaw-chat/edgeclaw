@@ -1974,8 +1974,6 @@ static void edc_commands_handle_task_fork(struct edc_session_manager *sm, struct
         return;
     }
 
-    /* The child group inherits the parent's transcript snapshot as a synthetic
-     * initial turn. */
     struct edc_task_group *child_group = child->group;
 
     if (parent->group)
@@ -2001,6 +1999,9 @@ static void edc_commands_handle_task_fork(struct edc_session_manager *sm, struct
         }
         if (parent->group->fold_files)
             child_group->fold_files = edc_fold_files_dup(parent->group->fold_files);
+        /* Inherited history was measured under the parent's fold epoch; keep the same epoch
+         * so the child's copied last_total_tokens anchor stays valid. */
+        child_group->fold_epoch = parent->group->fold_epoch;
 
         /* Fork semantics: the child group starts with an exact copy of the parent group's
          * history up to the fork point (including the system history[0] and all owned
