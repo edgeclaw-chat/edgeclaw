@@ -649,6 +649,16 @@ struct edc_task *edc_task_fork(struct edc_task *parent, int64_t task_id, const c
     child->cache_lineage_group_id = parent->cache_lineage_group_id > 0
                                         ? parent->cache_lineage_group_id
                                         : (parent->group ? parent->group->group_id : 0);
+
+    /* Inherit the parent's context-window anchors. The child group starts with an exact copy
+     * of the parent group's history up to the fork point, so the parent's last_total_tokens
+     * measures that same prefix. edc_context_group_ctx_tokens() then adds the child's own
+     * input turn as a tail instead of falling back to a cheap token estimate of the whole
+     * copied history (which made a 600k context look like 10k after fork). */
+    child->last_total_tokens = parent->last_total_tokens;
+    child->last_fold_epoch = parent->last_fold_epoch;
+    child->last_hist_len = parent->last_hist_len;
+    child->last_turn_len = parent->last_turn_len;
     return child;
 }
 
